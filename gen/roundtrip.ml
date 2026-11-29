@@ -12,8 +12,8 @@ type skipped_check = {
 
 type output = {
   contents : string;
-  emitted : int;
-  enum_checks : int;
+  roundtrip_check_count : int;
+  enum_check_count : int;
   skipped : skipped_check list;
 }
 
@@ -69,7 +69,7 @@ let emit ~revision ~type_index ~(codecs : Model.Codec.t list) =
   in
   {
     contents = String.concat "" parts;
-    emitted = List.length check_texts;
-    enum_checks = List.length enum_check_texts;
+    roundtrip_check_count = List.length check_texts;
+    enum_check_count = List.length enum_check_texts;
     skipped;
   }
