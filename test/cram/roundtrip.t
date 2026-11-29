@@ -20,11 +20,23 @@ encode/decode checks for every generated type.
      from the protocol schema, encode it back, decode again, and compare.
      The encoded JSON must also equal the input, keys sorted. *)
   
-  let failures = ref 0
+  (* the only code that sees the failure count: checks call record, the last line calls report *)
+  module Check_failures : sig
+    val record : name:string -> reason:string -> unit
+    val report : unit -> unit
+  end = struct
+    let failures = ref 0
   
-  let fail name what =
-    incr failures;
-    Printf.printf "FAIL %s: %s\n" name what
+    let record ~name ~reason =
+      incr failures;
+      Printf.printf "FAIL %s: %s\n" name reason
+  
+    (* once every check ran: fails the test run when any check failed *)
+    let report () =
+      match !failures with
+      | 0 -> print_endline "all roundtrip tests passed"
+      | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+  end
   
   let rec sort_keys (json : Yojson.Basic.t) : Yojson.Basic.t =
     match json with
@@ -36,43 +48,42 @@ encode/decode checks for every generated type.
     | `List items -> `List (List.map sort_keys items)
     | scalar -> scalar
   
-  let check name of_json to_json equal raw =
+  let check ~name ~of_json ~to_json ~equal ~raw =
     let json = Yojson.Basic.from_string raw in
     let decoded = of_json json in
     let encoded = to_json decoded in
     (match Yojson.Basic.equal (sort_keys encoded) (sort_keys json) with
     | true -> ()
-    | false -> fail name ("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
+    | false ->
+      Check_failures.record ~name ~reason:("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
     let redecoded = of_json encoded in
     match equal decoded redecoded with
     | true -> ()
-    | false -> fail name "value changed after an encode/decode roundtrip"
+    | false -> Check_failures.record ~name ~reason:"value changed after an encode/decode roundtrip"
   
   (* every wire value of an enum decodes to its own constructor, never to
      the Other fallback, and encodes back to the same string *)
-  let check_enum name of_json to_json is_other values =
+  let check_enum ~name ~of_json ~to_json ~is_other ~values =
     List.iter
       (fun value ->
         let decoded = of_json (`String value) in
         (match is_other decoded with
         | false -> ()
-        | true -> fail name ("value " ^ value ^ " decodes to Other"));
+        | true -> Check_failures.record ~name ~reason:("value " ^ value ^ " decodes to Other"));
         match to_json decoded with
         | `String encoded when String.equal encoded value -> ()
-        | encoded -> fail name ("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
+        | encoded ->
+          Check_failures.record ~name ~reason:("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
       values
   
   let () =
-    check_enum "Demo.Mood" Cdp.Demo.mood_of_json Cdp.Demo.mood_to_json
-      (fun (value : Cdp.Demo.mood) -> match value with Cdp.Demo.Other _ -> true | _known -> false)
-      [ "happy"; "sad" ]
-  let () = check "Demo.Mood" Cdp.Demo.mood_of_json Cdp.Demo.mood_to_json Cdp.Demo.equal_mood "\"happy\""
-  let () = check "Demo.Point" Cdp.Demo.point_of_json Cdp.Demo.point_to_json Cdp.Demo.equal_point "{\"x\":7,\"y\":1.5}"
+    check_enum ~name:"Demo.Mood" ~of_json:Cdp.Demo.mood_of_json ~to_json:Cdp.Demo.mood_to_json
+      ~is_other:(fun (value : Cdp.Demo.mood) -> match value with Cdp.Demo.Other _ -> true | _known -> false)
+      ~values:[ "happy"; "sad" ]
+  let () = check ~name:"Demo.Mood" ~of_json:Cdp.Demo.mood_of_json ~to_json:Cdp.Demo.mood_to_json ~equal:Cdp.Demo.equal_mood ~raw:"\"happy\""
+  let () = check ~name:"Demo.Point" ~of_json:Cdp.Demo.point_of_json ~to_json:Cdp.Demo.point_to_json ~equal:Cdp.Demo.equal_point ~raw:"{\"x\":7,\"y\":1.5}"
   
-  let () =
-    match !failures with
-    | 0 -> print_endline "all roundtrip tests passed"
-    | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+  let () = Check_failures.report ()
 
 A type with a required array of itself gets an empty list as its sample, so
 the recursion ends and the type is still checked.
@@ -87,7 +98,7 @@ the recursion ends and the type is still checked.
   $ cdp-gen roundtrip browser.json js.json tree_out.ml Demo
   generated tree_out.ml: 1 roundtrip checks, 0 enum checks, 0 skipped
   $ grep "let () = check" tree_out.ml
-  let () = check "Demo.Tree" Cdp.Demo.tree_of_json Cdp.Demo.tree_to_json Cdp.Demo.equal_tree "{\"children\":[]}"
+  let () = check ~name:"Demo.Tree" ~of_json:Cdp.Demo.tree_of_json ~to_json:Cdp.Demo.tree_to_json ~equal:Cdp.Demo.equal_tree ~raw:"{\"children\":[]}"
 
 A type whose required non-array field cycles back to itself has no finite
 sample; it is skipped loudly instead of looping forever, and no check is emitted.
@@ -104,3 +115,18 @@ sample; it is skipped loudly instead of looping forever, and no check is emitted
   skipped Demo.Chain: cdp-gen: required-field cycle through Demo.Chain
   $ grep "let () = check" chain_out.ml
   [1]
+
+A type whose optional field cycles back to itself leaves that field out of its
+sample, so the type is still checked.
+
+  $ cat > browser.json << 'EOF4'
+  > {"domains":[{"domain":"Demo","types":[
+  >   {"id":"Node","type":"object","properties":[
+  >     {"name":"parent","$ref":"Node","optional":true}
+  >   ]}
+  > ]}]}
+  > EOF4
+  $ cdp-gen roundtrip browser.json js.json node_out.ml Demo
+  generated node_out.ml: 1 roundtrip checks, 0 enum checks, 0 skipped
+  $ grep "let () = check" node_out.ml
+  let () = check ~name:"Demo.Node" ~of_json:Cdp.Demo.node_of_json ~to_json:Cdp.Demo.node_to_json ~equal:Cdp.Demo.equal_node ~raw:"{}"

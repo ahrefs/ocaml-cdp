@@ -194,13 +194,14 @@ let generate ~protocol_files ~outdir ~domains_arg =
   Library.write_files ~outdir library;
   Library.print_report ~removed_files library
 
-let print_roundtrip_report ~outfile ({ contents = _; emitted; enum_checks; skipped } : Roundtrip.output) =
+let print_roundtrip_report ~outfile
+  ({ contents = _; roundtrip_check_count; enum_check_count; skipped } : Roundtrip.output) =
   let print_skipped_check ({ label; reason } : Roundtrip.skipped_check) =
     Printf.eprintf "skipped %s: %s\n" label reason
   in
   List.iter print_skipped_check skipped;
-  Printf.printf "generated %s: %d roundtrip checks, %d enum checks, %d skipped\n" outfile emitted enum_checks
-    (List.length skipped)
+  Printf.printf "generated %s: %d roundtrip checks, %d enum checks, %d skipped\n" outfile roundtrip_check_count
+    enum_check_count (List.length skipped)
 
 (* tests the same Library that generate writes to lib/ *)
 let roundtrip ~protocol_files ~outfile ~domains_arg =

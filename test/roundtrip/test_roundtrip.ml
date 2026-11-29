@@ -4,11 +4,23 @@
    from the protocol schema, encode it back, decode again, and compare.
    The encoded JSON must also equal the input, keys sorted. *)
 
-let failures = ref 0
+(* the only code that sees the failure count: checks call record, the last line calls report *)
+module Check_failures : sig
+  val record : name:string -> reason:string -> unit
+  val report : unit -> unit
+end = struct
+  let failures = ref 0
 
-let fail name what =
-  incr failures;
-  Printf.printf "FAIL %s: %s\n" name what
+  let record ~name ~reason =
+    incr failures;
+    Printf.printf "FAIL %s: %s\n" name reason
+
+  (* once every check ran: fails the test run when any check failed *)
+  let report () =
+    match !failures with
+    | 0 -> print_endline "all roundtrip tests passed"
+    | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+end
 
 let rec sort_keys (json : Yojson.Basic.t) : Yojson.Basic.t =
   match json with
@@ -20,4517 +32,5086 @@ let rec sort_keys (json : Yojson.Basic.t) : Yojson.Basic.t =
   | `List items -> `List (List.map sort_keys items)
   | scalar -> scalar
 
-let check name of_json to_json equal raw =
+let check ~name ~of_json ~to_json ~equal ~raw =
   let json = Yojson.Basic.from_string raw in
   let decoded = of_json json in
   let encoded = to_json decoded in
   (match Yojson.Basic.equal (sort_keys encoded) (sort_keys json) with
   | true -> ()
-  | false -> fail name ("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
+  | false ->
+    Check_failures.record ~name ~reason:("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
   let redecoded = of_json encoded in
   match equal decoded redecoded with
   | true -> ()
-  | false -> fail name "value changed after an encode/decode roundtrip"
+  | false -> Check_failures.record ~name ~reason:"value changed after an encode/decode roundtrip"
 
 (* every wire value of an enum decodes to its own constructor, never to
    the Other fallback, and encodes back to the same string *)
-let check_enum name of_json to_json is_other values =
+let check_enum ~name ~of_json ~to_json ~is_other ~values =
   List.iter
     (fun value ->
       let decoded = of_json (`String value) in
       (match is_other decoded with
       | false -> ()
-      | true -> fail name ("value " ^ value ^ " decodes to Other"));
+      | true -> Check_failures.record ~name ~reason:("value " ^ value ^ " decodes to Other"));
       match to_json decoded with
       | `String encoded when String.equal encoded value -> ()
-      | encoded -> fail name ("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
+      | encoded ->
+        Check_failures.record ~name ~reason:("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
     values
 
 let () =
-  check_enum "Browser.WindowState" Cdp.Browser.window_state_of_json Cdp.Browser.window_state_to_json
-    (fun (value : Cdp.Browser.window_state) ->
+  check_enum ~name:"Browser.WindowState" ~of_json:Cdp.Browser.window_state_of_json
+    ~to_json:Cdp.Browser.window_state_to_json
+    ~is_other:(fun (value : Cdp.Browser.window_state) ->
       match value with
       | Cdp.Browser.Other _ -> true
       | _known -> false)
-    [ "normal"; "minimized"; "maximized"; "fullscreen" ]
+    ~values:[ "normal"; "minimized"; "maximized"; "fullscreen" ]
 let () =
-  check_enum "Browser.PermissionType" Cdp.Browser.permission_type_of_json Cdp.Browser.permission_type_to_json
-    (fun (value : Cdp.Browser.permission_type) ->
+  check_enum ~name:"Browser.PermissionType" ~of_json:Cdp.Browser.permission_type_of_json
+    ~to_json:Cdp.Browser.permission_type_to_json
+    ~is_other:(fun (value : Cdp.Browser.permission_type) ->
       match value with
       | Cdp.Browser.Other _ -> true
       | _known -> false)
-    [
-      "ar";
-      "audioCapture";
-      "automaticFullscreen";
-      "backgroundFetch";
-      "backgroundSync";
-      "cameraPanTiltZoom";
-      "capturedSurfaceControl";
-      "clipboardReadWrite";
-      "clipboardSanitizedWrite";
-      "displayCapture";
-      "durableStorage";
-      "geolocation";
-      "handTracking";
-      "idleDetection";
-      "keyboardLock";
-      "localFonts";
-      "localNetwork";
-      "localNetworkAccess";
-      "loopbackNetwork";
-      "midi";
-      "midiSysex";
-      "nfc";
-      "notifications";
-      "paymentHandler";
-      "periodicBackgroundSync";
-      "pointerLock";
-      "protectedMediaIdentifier";
-      "sensors";
-      "smartCard";
-      "speakerSelection";
-      "storageAccess";
-      "videoCapture";
-      "vr";
-      "wakeLockScreen";
-      "wakeLockSystem";
-      "webAppInstallation";
-      "webPrinting";
-      "windowManagement";
-    ]
+    ~values:
+      [
+        "ar";
+        "audioCapture";
+        "automaticFullscreen";
+        "backgroundFetch";
+        "backgroundSync";
+        "cameraPanTiltZoom";
+        "capturedSurfaceControl";
+        "clipboardReadWrite";
+        "clipboardSanitizedWrite";
+        "displayCapture";
+        "durableStorage";
+        "geolocation";
+        "handTracking";
+        "idleDetection";
+        "keyboardLock";
+        "localFonts";
+        "localNetwork";
+        "localNetworkAccess";
+        "loopbackNetwork";
+        "midi";
+        "midiSysex";
+        "nfc";
+        "notifications";
+        "paymentHandler";
+        "periodicBackgroundSync";
+        "pointerLock";
+        "protectedMediaIdentifier";
+        "sensors";
+        "smartCard";
+        "speakerSelection";
+        "storageAccess";
+        "videoCapture";
+        "vr";
+        "wakeLockScreen";
+        "wakeLockSystem";
+        "webAppInstallation";
+        "webPrinting";
+        "windowManagement";
+      ]
 let () =
-  check_enum "Browser.PermissionSetting" Cdp.Browser.permission_setting_of_json Cdp.Browser.permission_setting_to_json
-    (fun (value : Cdp.Browser.permission_setting) ->
+  check_enum ~name:"Browser.PermissionSetting" ~of_json:Cdp.Browser.permission_setting_of_json
+    ~to_json:Cdp.Browser.permission_setting_to_json
+    ~is_other:(fun (value : Cdp.Browser.permission_setting) ->
       match value with
       | Cdp.Browser.Other _ -> true
       | _known -> false)
-    [ "granted"; "denied"; "prompt" ]
+    ~values:[ "granted"; "denied"; "prompt" ]
 let () =
-  check_enum "Browser.BrowserCommandId" Cdp.Browser.browser_command_id_of_json Cdp.Browser.browser_command_id_to_json
-    (fun (value : Cdp.Browser.browser_command_id) ->
+  check_enum ~name:"Browser.BrowserCommandId" ~of_json:Cdp.Browser.browser_command_id_of_json
+    ~to_json:Cdp.Browser.browser_command_id_to_json
+    ~is_other:(fun (value : Cdp.Browser.browser_command_id) ->
       match value with
       | Cdp.Browser.Other _ -> true
       | _known -> false)
-    [ "openTabSearch"; "closeTabSearch"; "openGlic" ]
+    ~values:[ "openTabSearch"; "closeTabSearch"; "openGlic" ]
 let () =
-  check_enum "Browser.Set_download_behavior.behavior" Cdp.Browser.Set_download_behavior.behavior_of_json
-    Cdp.Browser.Set_download_behavior.behavior_to_json
-    (fun (value : Cdp.Browser.Set_download_behavior.behavior) ->
+  check_enum ~name:"Browser.Set_download_behavior.behavior" ~of_json:Cdp.Browser.Set_download_behavior.behavior_of_json
+    ~to_json:Cdp.Browser.Set_download_behavior.behavior_to_json
+    ~is_other:(fun (value : Cdp.Browser.Set_download_behavior.behavior) ->
       match value with
       | Cdp.Browser.Set_download_behavior.Other _ -> true
       | _known -> false)
-    [ "deny"; "allow"; "allowAndName"; "default" ]
+    ~values:[ "deny"; "allow"; "allowAndName"; "default" ]
 let () =
-  check_enum "Browser.Download_progress.state" Cdp.Browser.Download_progress.state_of_json
-    Cdp.Browser.Download_progress.state_to_json
-    (fun (value : Cdp.Browser.Download_progress.state) ->
+  check_enum ~name:"Browser.Download_progress.state" ~of_json:Cdp.Browser.Download_progress.state_of_json
+    ~to_json:Cdp.Browser.Download_progress.state_to_json
+    ~is_other:(fun (value : Cdp.Browser.Download_progress.state) ->
       match value with
       | Cdp.Browser.Download_progress.Other _ -> true
       | _known -> false)
-    [ "inProgress"; "completed"; "canceled" ]
+    ~values:[ "inProgress"; "completed"; "canceled" ]
 let () =
-  check_enum "DOM.PseudoType" Cdp.Dom.pseudo_type_of_json Cdp.Dom.pseudo_type_to_json
-    (fun (value : Cdp.Dom.pseudo_type) ->
+  check_enum ~name:"DOM.PseudoType" ~of_json:Cdp.Dom.pseudo_type_of_json ~to_json:Cdp.Dom.pseudo_type_to_json
+    ~is_other:(fun (value : Cdp.Dom.pseudo_type) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [
-      "first-line";
-      "first-letter";
-      "checkmark";
-      "before";
-      "after";
-      "expand-icon";
-      "picker-icon";
-      "interest-button";
-      "marker";
-      "backdrop";
-      "column";
-      "selection";
-      "search-text";
-      "target-text";
-      "spelling-error";
-      "grammar-error";
-      "highlight";
-      "first-line-inherited";
-      "scroll-marker";
-      "scroll-marker-group";
-      "scroll-button";
-      "scrollbar";
-      "scrollbar-thumb";
-      "scrollbar-button";
-      "scrollbar-track";
-      "scrollbar-track-piece";
-      "scrollbar-corner";
-      "resizer";
-      "input-list-button";
-      "view-transition";
-      "view-transition-group";
-      "view-transition-image-pair";
-      "view-transition-group-children";
-      "view-transition-old";
-      "view-transition-new";
-      "placeholder";
-      "file-selector-button";
-      "details-content";
-      "picker";
-      "select-listbox";
-      "permission-icon";
-      "overscroll-area-parent";
-      "skeleton";
-    ]
+    ~values:
+      [
+        "first-line";
+        "first-letter";
+        "checkmark";
+        "before";
+        "after";
+        "expand-icon";
+        "picker-icon";
+        "interest-button";
+        "marker";
+        "backdrop";
+        "column";
+        "selection";
+        "search-text";
+        "target-text";
+        "spelling-error";
+        "grammar-error";
+        "highlight";
+        "first-line-inherited";
+        "scroll-marker";
+        "scroll-marker-group";
+        "scroll-button";
+        "scrollbar";
+        "scrollbar-thumb";
+        "scrollbar-button";
+        "scrollbar-track";
+        "scrollbar-track-piece";
+        "scrollbar-corner";
+        "resizer";
+        "input-list-button";
+        "view-transition";
+        "view-transition-group";
+        "view-transition-image-pair";
+        "view-transition-group-children";
+        "view-transition-old";
+        "view-transition-new";
+        "placeholder";
+        "file-selector-button";
+        "details-content";
+        "picker";
+        "select-listbox";
+        "permission-icon";
+        "overscroll-area-parent";
+        "skeleton";
+      ]
 let () =
-  check_enum "DOM.ShadowRootType" Cdp.Dom.shadow_root_type_of_json Cdp.Dom.shadow_root_type_to_json
-    (fun (value : Cdp.Dom.shadow_root_type) ->
+  check_enum ~name:"DOM.ShadowRootType" ~of_json:Cdp.Dom.shadow_root_type_of_json
+    ~to_json:Cdp.Dom.shadow_root_type_to_json
+    ~is_other:(fun (value : Cdp.Dom.shadow_root_type) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [ "user-agent"; "open"; "closed" ]
+    ~values:[ "user-agent"; "open"; "closed" ]
 let () =
-  check_enum "DOM.CompatibilityMode" Cdp.Dom.compatibility_mode_of_json Cdp.Dom.compatibility_mode_to_json
-    (fun (value : Cdp.Dom.compatibility_mode) ->
+  check_enum ~name:"DOM.CompatibilityMode" ~of_json:Cdp.Dom.compatibility_mode_of_json
+    ~to_json:Cdp.Dom.compatibility_mode_to_json
+    ~is_other:(fun (value : Cdp.Dom.compatibility_mode) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [ "QuirksMode"; "LimitedQuirksMode"; "NoQuirksMode" ]
+    ~values:[ "QuirksMode"; "LimitedQuirksMode"; "NoQuirksMode" ]
 let () =
-  check_enum "DOM.PhysicalAxes" Cdp.Dom.physical_axes_of_json Cdp.Dom.physical_axes_to_json
-    (fun (value : Cdp.Dom.physical_axes) ->
+  check_enum ~name:"DOM.PhysicalAxes" ~of_json:Cdp.Dom.physical_axes_of_json ~to_json:Cdp.Dom.physical_axes_to_json
+    ~is_other:(fun (value : Cdp.Dom.physical_axes) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [ "Horizontal"; "Vertical"; "Both" ]
+    ~values:[ "Horizontal"; "Vertical"; "Both" ]
 let () =
-  check_enum "DOM.LogicalAxes" Cdp.Dom.logical_axes_of_json Cdp.Dom.logical_axes_to_json
-    (fun (value : Cdp.Dom.logical_axes) ->
+  check_enum ~name:"DOM.LogicalAxes" ~of_json:Cdp.Dom.logical_axes_of_json ~to_json:Cdp.Dom.logical_axes_to_json
+    ~is_other:(fun (value : Cdp.Dom.logical_axes) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [ "Inline"; "Block"; "Both" ]
+    ~values:[ "Inline"; "Block"; "Both" ]
 let () =
-  check_enum "DOM.ScrollOrientation" Cdp.Dom.scroll_orientation_of_json Cdp.Dom.scroll_orientation_to_json
-    (fun (value : Cdp.Dom.scroll_orientation) ->
+  check_enum ~name:"DOM.ScrollOrientation" ~of_json:Cdp.Dom.scroll_orientation_of_json
+    ~to_json:Cdp.Dom.scroll_orientation_to_json
+    ~is_other:(fun (value : Cdp.Dom.scroll_orientation) ->
       match value with
       | Cdp.Dom.Other _ -> true
       | _known -> false)
-    [ "horizontal"; "vertical" ]
+    ~values:[ "horizontal"; "vertical" ]
 let () =
-  check_enum "DOM.Enable.includeWhitespace" Cdp.Dom.Enable.include_whitespace_of_json
-    Cdp.Dom.Enable.include_whitespace_to_json
-    (fun (value : Cdp.Dom.Enable.include_whitespace) ->
+  check_enum ~name:"DOM.Enable.includeWhitespace" ~of_json:Cdp.Dom.Enable.include_whitespace_of_json
+    ~to_json:Cdp.Dom.Enable.include_whitespace_to_json
+    ~is_other:(fun (value : Cdp.Dom.Enable.include_whitespace) ->
       match value with
       | Cdp.Dom.Enable.Other _ -> true
       | _known -> false)
-    [ "none"; "all" ]
+    ~values:[ "none"; "all" ]
 let () =
-  check_enum "DOM.Get_element_by_relation.relation" Cdp.Dom.Get_element_by_relation.relation_of_json
-    Cdp.Dom.Get_element_by_relation.relation_to_json
-    (fun (value : Cdp.Dom.Get_element_by_relation.relation) ->
+  check_enum ~name:"DOM.Get_element_by_relation.relation" ~of_json:Cdp.Dom.Get_element_by_relation.relation_of_json
+    ~to_json:Cdp.Dom.Get_element_by_relation.relation_to_json
+    ~is_other:(fun (value : Cdp.Dom.Get_element_by_relation.relation) ->
       match value with
       | Cdp.Dom.Get_element_by_relation.Other _ -> true
       | _known -> false)
-    [ "PopoverTarget"; "InterestTarget"; "CommandFor" ]
+    ~values:[ "PopoverTarget"; "InterestTarget"; "CommandFor" ]
 let () =
-  check_enum "DOM.Set_text_marker.type" Cdp.Dom.Set_text_marker.type__of_json Cdp.Dom.Set_text_marker.type__to_json
-    (fun (value : Cdp.Dom.Set_text_marker.type_) ->
+  check_enum ~name:"DOM.Set_text_marker.type" ~of_json:Cdp.Dom.Set_text_marker.type__of_json
+    ~to_json:Cdp.Dom.Set_text_marker.type__to_json
+    ~is_other:(fun (value : Cdp.Dom.Set_text_marker.type_) ->
       match value with
       | Cdp.Dom.Set_text_marker.Other _ -> true
       | _known -> false)
-    [ "spelling"; "grammar" ]
+    ~values:[ "spelling"; "grammar" ]
 let () =
-  check_enum "Emulation.ScreenOrientation.type" Cdp.Emulation.screen_orientation_type_of_json
-    Cdp.Emulation.screen_orientation_type_to_json
-    (fun (value : Cdp.Emulation.screen_orientation_type) ->
+  check_enum ~name:"Emulation.ScreenOrientation.type" ~of_json:Cdp.Emulation.screen_orientation_type_of_json
+    ~to_json:Cdp.Emulation.screen_orientation_type_to_json
+    ~is_other:(fun (value : Cdp.Emulation.screen_orientation_type) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "portraitPrimary"; "portraitSecondary"; "landscapePrimary"; "landscapeSecondary" ]
+    ~values:[ "portraitPrimary"; "portraitSecondary"; "landscapePrimary"; "landscapeSecondary" ]
 let () =
-  check_enum "Emulation.DisplayFeature.orientation" Cdp.Emulation.display_feature_orientation_of_json
-    Cdp.Emulation.display_feature_orientation_to_json
-    (fun (value : Cdp.Emulation.display_feature_orientation) ->
+  check_enum ~name:"Emulation.DisplayFeature.orientation" ~of_json:Cdp.Emulation.display_feature_orientation_of_json
+    ~to_json:Cdp.Emulation.display_feature_orientation_to_json
+    ~is_other:(fun (value : Cdp.Emulation.display_feature_orientation) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "vertical"; "horizontal" ]
+    ~values:[ "vertical"; "horizontal" ]
 let () =
-  check_enum "Emulation.DevicePosture.type" Cdp.Emulation.device_posture_type_of_json
-    Cdp.Emulation.device_posture_type_to_json
-    (fun (value : Cdp.Emulation.device_posture_type) ->
+  check_enum ~name:"Emulation.DevicePosture.type" ~of_json:Cdp.Emulation.device_posture_type_of_json
+    ~to_json:Cdp.Emulation.device_posture_type_to_json
+    ~is_other:(fun (value : Cdp.Emulation.device_posture_type) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "continuous"; "folded" ]
+    ~values:[ "continuous"; "folded" ]
 let () =
-  check_enum "Emulation.VirtualTimePolicy" Cdp.Emulation.virtual_time_policy_of_json
-    Cdp.Emulation.virtual_time_policy_to_json
-    (fun (value : Cdp.Emulation.virtual_time_policy) ->
+  check_enum ~name:"Emulation.VirtualTimePolicy" ~of_json:Cdp.Emulation.virtual_time_policy_of_json
+    ~to_json:Cdp.Emulation.virtual_time_policy_to_json
+    ~is_other:(fun (value : Cdp.Emulation.virtual_time_policy) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "advance"; "pause"; "pauseIfNetworkFetchesPending" ]
+    ~values:[ "advance"; "pause"; "pauseIfNetworkFetchesPending" ]
 let () =
-  check_enum "Emulation.SensorType" Cdp.Emulation.sensor_type_of_json Cdp.Emulation.sensor_type_to_json
-    (fun (value : Cdp.Emulation.sensor_type) ->
+  check_enum ~name:"Emulation.SensorType" ~of_json:Cdp.Emulation.sensor_type_of_json
+    ~to_json:Cdp.Emulation.sensor_type_to_json
+    ~is_other:(fun (value : Cdp.Emulation.sensor_type) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [
-      "absolute-orientation";
-      "accelerometer";
-      "ambient-light";
-      "gravity";
-      "gyroscope";
-      "linear-acceleration";
-      "magnetometer";
-      "relative-orientation";
-    ]
+    ~values:
+      [
+        "absolute-orientation";
+        "accelerometer";
+        "ambient-light";
+        "gravity";
+        "gyroscope";
+        "linear-acceleration";
+        "magnetometer";
+        "relative-orientation";
+      ]
 let () =
-  check_enum "Emulation.PressureSource" Cdp.Emulation.pressure_source_of_json Cdp.Emulation.pressure_source_to_json
-    (fun (value : Cdp.Emulation.pressure_source) ->
+  check_enum ~name:"Emulation.PressureSource" ~of_json:Cdp.Emulation.pressure_source_of_json
+    ~to_json:Cdp.Emulation.pressure_source_to_json
+    ~is_other:(fun (value : Cdp.Emulation.pressure_source) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "cpu" ]
+    ~values:[ "cpu" ]
 let () =
-  check_enum "Emulation.PressureState" Cdp.Emulation.pressure_state_of_json Cdp.Emulation.pressure_state_to_json
-    (fun (value : Cdp.Emulation.pressure_state) ->
+  check_enum ~name:"Emulation.PressureState" ~of_json:Cdp.Emulation.pressure_state_of_json
+    ~to_json:Cdp.Emulation.pressure_state_to_json
+    ~is_other:(fun (value : Cdp.Emulation.pressure_state) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "nominal"; "fair"; "serious"; "critical" ]
+    ~values:[ "nominal"; "fair"; "serious"; "critical" ]
 let () =
-  check_enum "Emulation.DisabledImageType" Cdp.Emulation.disabled_image_type_of_json
-    Cdp.Emulation.disabled_image_type_to_json
-    (fun (value : Cdp.Emulation.disabled_image_type) ->
+  check_enum ~name:"Emulation.DisabledImageType" ~of_json:Cdp.Emulation.disabled_image_type_of_json
+    ~to_json:Cdp.Emulation.disabled_image_type_to_json
+    ~is_other:(fun (value : Cdp.Emulation.disabled_image_type) ->
       match value with
       | Cdp.Emulation.Other _ -> true
       | _known -> false)
-    [ "avif"; "jxl"; "webp" ]
+    ~values:[ "avif"; "jxl"; "webp" ]
 let () =
-  check_enum "Emulation.Set_device_metrics_override.scrollbarType"
-    Cdp.Emulation.Set_device_metrics_override.scrollbar_type_of_json
-    Cdp.Emulation.Set_device_metrics_override.scrollbar_type_to_json
-    (fun (value : Cdp.Emulation.Set_device_metrics_override.scrollbar_type) ->
+  check_enum ~name:"Emulation.Set_device_metrics_override.scrollbarType"
+    ~of_json:Cdp.Emulation.Set_device_metrics_override.scrollbar_type_of_json
+    ~to_json:Cdp.Emulation.Set_device_metrics_override.scrollbar_type_to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_device_metrics_override.scrollbar_type) ->
       match value with
       | Cdp.Emulation.Set_device_metrics_override.Other _ -> true
       | _known -> false)
-    [ "overlay"; "default" ]
+    ~values:[ "overlay"; "default" ]
 let () =
-  check_enum "Emulation.Set_device_metrics_override.viewportMeta"
-    Cdp.Emulation.Set_device_metrics_override.viewport_meta_of_json
-    Cdp.Emulation.Set_device_metrics_override.viewport_meta_to_json
-    (fun (value : Cdp.Emulation.Set_device_metrics_override.viewport_meta) ->
+  check_enum ~name:"Emulation.Set_device_metrics_override.viewportMeta"
+    ~of_json:Cdp.Emulation.Set_device_metrics_override.viewport_meta_of_json
+    ~to_json:Cdp.Emulation.Set_device_metrics_override.viewport_meta_to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_device_metrics_override.viewport_meta) ->
       match value with
       | Cdp.Emulation.Set_device_metrics_override.Other _ -> true
       | _known -> false)
-    [ "enable"; "default" ]
+    ~values:[ "enable"; "default" ]
 let () =
-  check_enum "Emulation.Set_device_metrics_override.textLayoutMode"
-    Cdp.Emulation.Set_device_metrics_override.text_layout_mode_of_json
-    Cdp.Emulation.Set_device_metrics_override.text_layout_mode_to_json
-    (fun (value : Cdp.Emulation.Set_device_metrics_override.text_layout_mode) ->
+  check_enum ~name:"Emulation.Set_device_metrics_override.textLayoutMode"
+    ~of_json:Cdp.Emulation.Set_device_metrics_override.text_layout_mode_of_json
+    ~to_json:Cdp.Emulation.Set_device_metrics_override.text_layout_mode_to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_device_metrics_override.text_layout_mode) ->
       match value with
       | Cdp.Emulation.Set_device_metrics_override.Other _ -> true
       | _known -> false)
-    [ "mobile"; "default" ]
+    ~values:[ "mobile"; "default" ]
 let () =
-  check_enum "Emulation.Set_emit_touch_events_for_mouse.configuration"
-    Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration_of_json
-    Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration_to_json
-    (fun (value : Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration) ->
+  check_enum ~name:"Emulation.Set_emit_touch_events_for_mouse.configuration"
+    ~of_json:Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration_of_json
+    ~to_json:Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration_to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_emit_touch_events_for_mouse.configuration) ->
       match value with
       | Cdp.Emulation.Set_emit_touch_events_for_mouse.Other _ -> true
       | _known -> false)
-    [ "mobile"; "desktop" ]
+    ~values:[ "mobile"; "desktop" ]
 let () =
-  check_enum "Emulation.Set_emulated_vision_deficiency.type" Cdp.Emulation.Set_emulated_vision_deficiency.type__of_json
-    Cdp.Emulation.Set_emulated_vision_deficiency.type__to_json
-    (fun (value : Cdp.Emulation.Set_emulated_vision_deficiency.type_) ->
+  check_enum ~name:"Emulation.Set_emulated_vision_deficiency.type"
+    ~of_json:Cdp.Emulation.Set_emulated_vision_deficiency.type__of_json
+    ~to_json:Cdp.Emulation.Set_emulated_vision_deficiency.type__to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_emulated_vision_deficiency.type_) ->
       match value with
       | Cdp.Emulation.Set_emulated_vision_deficiency.Other _ -> true
       | _known -> false)
-    [ "none"; "blurredVision"; "reducedContrast"; "achromatopsia"; "deuteranopia"; "protanopia"; "tritanopia" ]
+    ~values:[ "none"; "blurredVision"; "reducedContrast"; "achromatopsia"; "deuteranopia"; "protanopia"; "tritanopia" ]
 let () =
-  check_enum "Emulation.Set_cpu_performance_override.performanceTier"
-    Cdp.Emulation.Set_cpu_performance_override.performance_tier_of_json
-    Cdp.Emulation.Set_cpu_performance_override.performance_tier_to_json
-    (fun (value : Cdp.Emulation.Set_cpu_performance_override.performance_tier) ->
+  check_enum ~name:"Emulation.Set_cpu_performance_override.performanceTier"
+    ~of_json:Cdp.Emulation.Set_cpu_performance_override.performance_tier_of_json
+    ~to_json:Cdp.Emulation.Set_cpu_performance_override.performance_tier_to_json
+    ~is_other:(fun (value : Cdp.Emulation.Set_cpu_performance_override.performance_tier) ->
       match value with
       | Cdp.Emulation.Set_cpu_performance_override.Other _ -> true
       | _known -> false)
-    [ "unknown"; "low"; "mid"; "high"; "ultra" ]
+    ~values:[ "unknown"; "low"; "mid"; "high"; "ultra" ]
 let () =
-  check_enum "Network.ResourceType" Cdp.Network.resource_type_of_json Cdp.Network.resource_type_to_json
-    (fun (value : Cdp.Network.resource_type) ->
+  check_enum ~name:"Network.ResourceType" ~of_json:Cdp.Network.resource_type_of_json
+    ~to_json:Cdp.Network.resource_type_to_json
+    ~is_other:(fun (value : Cdp.Network.resource_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "Document";
-      "Stylesheet";
-      "Image";
-      "Media";
-      "Font";
-      "Script";
-      "TextTrack";
-      "XHR";
-      "Fetch";
-      "Prefetch";
-      "EventSource";
-      "WebSocket";
-      "Manifest";
-      "SignedExchange";
-      "Ping";
-      "CSPViolationReport";
-      "Preflight";
-      "FedCM";
-      "EmailVerification";
-      "Other";
-    ]
+    ~values:
+      [
+        "Document";
+        "Stylesheet";
+        "Image";
+        "Media";
+        "Font";
+        "Script";
+        "TextTrack";
+        "XHR";
+        "Fetch";
+        "Prefetch";
+        "EventSource";
+        "WebSocket";
+        "Manifest";
+        "SignedExchange";
+        "Ping";
+        "CSPViolationReport";
+        "Preflight";
+        "FedCM";
+        "EmailVerification";
+        "Other";
+      ]
 let () =
-  check_enum "Network.ErrorReason" Cdp.Network.error_reason_of_json Cdp.Network.error_reason_to_json
-    (fun (value : Cdp.Network.error_reason) ->
+  check_enum ~name:"Network.ErrorReason" ~of_json:Cdp.Network.error_reason_of_json
+    ~to_json:Cdp.Network.error_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.error_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "Failed";
-      "Aborted";
-      "TimedOut";
-      "AccessDenied";
-      "ConnectionClosed";
-      "ConnectionReset";
-      "ConnectionRefused";
-      "ConnectionAborted";
-      "ConnectionFailed";
-      "NameNotResolved";
-      "InternetDisconnected";
-      "AddressUnreachable";
-      "BlockedByClient";
-      "BlockedByResponse";
-    ]
+    ~values:
+      [
+        "Failed";
+        "Aborted";
+        "TimedOut";
+        "AccessDenied";
+        "ConnectionClosed";
+        "ConnectionReset";
+        "ConnectionRefused";
+        "ConnectionAborted";
+        "ConnectionFailed";
+        "NameNotResolved";
+        "InternetDisconnected";
+        "AddressUnreachable";
+        "BlockedByClient";
+        "BlockedByResponse";
+      ]
 let () =
-  check_enum "Network.ConnectionType" Cdp.Network.connection_type_of_json Cdp.Network.connection_type_to_json
-    (fun (value : Cdp.Network.connection_type) ->
+  check_enum ~name:"Network.ConnectionType" ~of_json:Cdp.Network.connection_type_of_json
+    ~to_json:Cdp.Network.connection_type_to_json
+    ~is_other:(fun (value : Cdp.Network.connection_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "none"; "cellular2g"; "cellular3g"; "cellular4g"; "bluetooth"; "ethernet"; "wifi"; "wimax"; "other" ]
+    ~values:[ "none"; "cellular2g"; "cellular3g"; "cellular4g"; "bluetooth"; "ethernet"; "wifi"; "wimax"; "other" ]
 let () =
-  check_enum "Network.CookieSameSite" Cdp.Network.cookie_same_site_of_json Cdp.Network.cookie_same_site_to_json
-    (fun (value : Cdp.Network.cookie_same_site) ->
+  check_enum ~name:"Network.CookieSameSite" ~of_json:Cdp.Network.cookie_same_site_of_json
+    ~to_json:Cdp.Network.cookie_same_site_to_json
+    ~is_other:(fun (value : Cdp.Network.cookie_same_site) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Strict"; "Lax"; "None" ]
+    ~values:[ "Strict"; "Lax"; "None" ]
 let () =
-  check_enum "Network.CookiePriority" Cdp.Network.cookie_priority_of_json Cdp.Network.cookie_priority_to_json
-    (fun (value : Cdp.Network.cookie_priority) ->
+  check_enum ~name:"Network.CookiePriority" ~of_json:Cdp.Network.cookie_priority_of_json
+    ~to_json:Cdp.Network.cookie_priority_to_json
+    ~is_other:(fun (value : Cdp.Network.cookie_priority) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Low"; "Medium"; "High" ]
+    ~values:[ "Low"; "Medium"; "High" ]
 let () =
-  check_enum "Network.CookieSourceScheme" Cdp.Network.cookie_source_scheme_of_json
-    Cdp.Network.cookie_source_scheme_to_json
-    (fun (value : Cdp.Network.cookie_source_scheme) ->
+  check_enum ~name:"Network.CookieSourceScheme" ~of_json:Cdp.Network.cookie_source_scheme_of_json
+    ~to_json:Cdp.Network.cookie_source_scheme_to_json
+    ~is_other:(fun (value : Cdp.Network.cookie_source_scheme) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Unset"; "NonSecure"; "Secure" ]
+    ~values:[ "Unset"; "NonSecure"; "Secure" ]
 let () =
-  check_enum "Network.ResourcePriority" Cdp.Network.resource_priority_of_json Cdp.Network.resource_priority_to_json
-    (fun (value : Cdp.Network.resource_priority) ->
+  check_enum ~name:"Network.ResourcePriority" ~of_json:Cdp.Network.resource_priority_of_json
+    ~to_json:Cdp.Network.resource_priority_to_json
+    ~is_other:(fun (value : Cdp.Network.resource_priority) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "VeryLow"; "Low"; "Medium"; "High"; "VeryHigh" ]
+    ~values:[ "VeryLow"; "Low"; "Medium"; "High"; "VeryHigh" ]
 let () =
-  check_enum "Network.RenderBlockingBehavior" Cdp.Network.render_blocking_behavior_of_json
-    Cdp.Network.render_blocking_behavior_to_json
-    (fun (value : Cdp.Network.render_blocking_behavior) ->
+  check_enum ~name:"Network.RenderBlockingBehavior" ~of_json:Cdp.Network.render_blocking_behavior_of_json
+    ~to_json:Cdp.Network.render_blocking_behavior_to_json
+    ~is_other:(fun (value : Cdp.Network.render_blocking_behavior) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Blocking"; "InBodyParserBlocking"; "NonBlocking"; "NonBlockingDynamic"; "PotentiallyBlocking" ]
+    ~values:[ "Blocking"; "InBodyParserBlocking"; "NonBlocking"; "NonBlockingDynamic"; "PotentiallyBlocking" ]
 let () =
-  check_enum "Network.Request.referrerPolicy" Cdp.Network.request_referrer_policy_of_json
-    Cdp.Network.request_referrer_policy_to_json
-    (fun (value : Cdp.Network.request_referrer_policy) ->
+  check_enum ~name:"Network.Request.referrerPolicy" ~of_json:Cdp.Network.request_referrer_policy_of_json
+    ~to_json:Cdp.Network.request_referrer_policy_to_json
+    ~is_other:(fun (value : Cdp.Network.request_referrer_policy) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "unsafe-url";
-      "no-referrer-when-downgrade";
-      "no-referrer";
-      "origin";
-      "origin-when-cross-origin";
-      "same-origin";
-      "strict-origin";
-      "strict-origin-when-cross-origin";
-    ]
+    ~values:
+      [
+        "unsafe-url";
+        "no-referrer-when-downgrade";
+        "no-referrer";
+        "origin";
+        "origin-when-cross-origin";
+        "same-origin";
+        "strict-origin";
+        "strict-origin-when-cross-origin";
+      ]
 let () =
-  check_enum "Network.CertificateTransparencyCompliance" Cdp.Network.certificate_transparency_compliance_of_json
-    Cdp.Network.certificate_transparency_compliance_to_json
-    (fun (value : Cdp.Network.certificate_transparency_compliance) ->
+  check_enum ~name:"Network.CertificateTransparencyCompliance"
+    ~of_json:Cdp.Network.certificate_transparency_compliance_of_json
+    ~to_json:Cdp.Network.certificate_transparency_compliance_to_json
+    ~is_other:(fun (value : Cdp.Network.certificate_transparency_compliance) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "unknown"; "not-compliant"; "compliant" ]
+    ~values:[ "unknown"; "not-compliant"; "compliant" ]
 let () =
-  check_enum "Network.BlockedReason" Cdp.Network.blocked_reason_of_json Cdp.Network.blocked_reason_to_json
-    (fun (value : Cdp.Network.blocked_reason) ->
+  check_enum ~name:"Network.BlockedReason" ~of_json:Cdp.Network.blocked_reason_of_json
+    ~to_json:Cdp.Network.blocked_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.blocked_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "other";
-      "csp";
-      "mixed-content";
-      "origin";
-      "inspector";
-      "integrity";
-      "subresource-filter";
-      "content-type";
-      "coep-frame-resource-needs-coep-header";
-      "coop-sandboxed-iframe-cannot-navigate-to-coop-page";
-      "corp-not-same-origin";
-      "corp-not-same-origin-after-defaulted-to-same-origin-by-coep";
-      "corp-not-same-origin-after-defaulted-to-same-origin-by-dip";
-      "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip";
-      "corp-not-same-site";
-      "sri-message-signature-mismatch";
-    ]
+    ~values:
+      [
+        "other";
+        "csp";
+        "mixed-content";
+        "origin";
+        "inspector";
+        "integrity";
+        "subresource-filter";
+        "content-type";
+        "coep-frame-resource-needs-coep-header";
+        "coop-sandboxed-iframe-cannot-navigate-to-coop-page";
+        "corp-not-same-origin";
+        "corp-not-same-origin-after-defaulted-to-same-origin-by-coep";
+        "corp-not-same-origin-after-defaulted-to-same-origin-by-dip";
+        "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip";
+        "corp-not-same-site";
+        "sri-message-signature-mismatch";
+      ]
 let () =
-  check_enum "Network.CorsError" Cdp.Network.cors_error_of_json Cdp.Network.cors_error_to_json
-    (fun (value : Cdp.Network.cors_error) ->
+  check_enum ~name:"Network.CorsError" ~of_json:Cdp.Network.cors_error_of_json ~to_json:Cdp.Network.cors_error_to_json
+    ~is_other:(fun (value : Cdp.Network.cors_error) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "DisallowedByMode";
-      "InvalidResponse";
-      "WildcardOriginNotAllowed";
-      "MissingAllowOriginHeader";
-      "MultipleAllowOriginValues";
-      "InvalidAllowOriginValue";
-      "AllowOriginMismatch";
-      "InvalidAllowCredentials";
-      "CorsDisabledScheme";
-      "PreflightInvalidStatus";
-      "PreflightDisallowedRedirect";
-      "PreflightWildcardOriginNotAllowed";
-      "PreflightMissingAllowOriginHeader";
-      "PreflightMultipleAllowOriginValues";
-      "PreflightInvalidAllowOriginValue";
-      "PreflightAllowOriginMismatch";
-      "PreflightInvalidAllowCredentials";
-      "PreflightMissingAllowExternal";
-      "PreflightInvalidAllowExternal";
-      "InvalidAllowMethodsPreflightResponse";
-      "InvalidAllowHeadersPreflightResponse";
-      "MethodDisallowedByPreflightResponse";
-      "HeaderDisallowedByPreflightResponse";
-      "RedirectContainsCredentials";
-      "InsecureLocalNetwork";
-      "InvalidLocalNetworkAccess";
-      "NoCorsRedirectModeNotFollow";
-      "LocalNetworkAccessPermissionDenied";
-    ]
+    ~values:
+      [
+        "DisallowedByMode";
+        "InvalidResponse";
+        "WildcardOriginNotAllowed";
+        "MissingAllowOriginHeader";
+        "MultipleAllowOriginValues";
+        "InvalidAllowOriginValue";
+        "AllowOriginMismatch";
+        "InvalidAllowCredentials";
+        "CorsDisabledScheme";
+        "PreflightInvalidStatus";
+        "PreflightDisallowedRedirect";
+        "PreflightWildcardOriginNotAllowed";
+        "PreflightMissingAllowOriginHeader";
+        "PreflightMultipleAllowOriginValues";
+        "PreflightInvalidAllowOriginValue";
+        "PreflightAllowOriginMismatch";
+        "PreflightInvalidAllowCredentials";
+        "PreflightMissingAllowExternal";
+        "PreflightInvalidAllowExternal";
+        "InvalidAllowMethodsPreflightResponse";
+        "InvalidAllowHeadersPreflightResponse";
+        "MethodDisallowedByPreflightResponse";
+        "HeaderDisallowedByPreflightResponse";
+        "RedirectContainsCredentials";
+        "InsecureLocalNetwork";
+        "InvalidLocalNetworkAccess";
+        "NoCorsRedirectModeNotFollow";
+        "LocalNetworkAccessPermissionDenied";
+      ]
 let () =
-  check_enum "Network.ServiceWorkerResponseSource" Cdp.Network.service_worker_response_source_of_json
-    Cdp.Network.service_worker_response_source_to_json
-    (fun (value : Cdp.Network.service_worker_response_source) ->
+  check_enum ~name:"Network.ServiceWorkerResponseSource" ~of_json:Cdp.Network.service_worker_response_source_of_json
+    ~to_json:Cdp.Network.service_worker_response_source_to_json
+    ~is_other:(fun (value : Cdp.Network.service_worker_response_source) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "cache-storage"; "http-cache"; "fallback-code"; "network" ]
+    ~values:[ "cache-storage"; "http-cache"; "fallback-code"; "network" ]
 let () =
-  check_enum "Network.TrustTokenParams.refreshPolicy" Cdp.Network.trust_token_params_refresh_policy_of_json
-    Cdp.Network.trust_token_params_refresh_policy_to_json
-    (fun (value : Cdp.Network.trust_token_params_refresh_policy) ->
+  check_enum ~name:"Network.TrustTokenParams.refreshPolicy"
+    ~of_json:Cdp.Network.trust_token_params_refresh_policy_of_json
+    ~to_json:Cdp.Network.trust_token_params_refresh_policy_to_json
+    ~is_other:(fun (value : Cdp.Network.trust_token_params_refresh_policy) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "UseCached"; "Refresh" ]
+    ~values:[ "UseCached"; "Refresh" ]
 let () =
-  check_enum "Network.TrustTokenOperationType" Cdp.Network.trust_token_operation_type_of_json
-    Cdp.Network.trust_token_operation_type_to_json
-    (fun (value : Cdp.Network.trust_token_operation_type) ->
+  check_enum ~name:"Network.TrustTokenOperationType" ~of_json:Cdp.Network.trust_token_operation_type_of_json
+    ~to_json:Cdp.Network.trust_token_operation_type_to_json
+    ~is_other:(fun (value : Cdp.Network.trust_token_operation_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Issuance"; "Redemption"; "Signing" ]
+    ~values:[ "Issuance"; "Redemption"; "Signing" ]
 let () =
-  check_enum "Network.AlternateProtocolUsage" Cdp.Network.alternate_protocol_usage_of_json
-    Cdp.Network.alternate_protocol_usage_to_json
-    (fun (value : Cdp.Network.alternate_protocol_usage) ->
+  check_enum ~name:"Network.AlternateProtocolUsage" ~of_json:Cdp.Network.alternate_protocol_usage_of_json
+    ~to_json:Cdp.Network.alternate_protocol_usage_to_json
+    ~is_other:(fun (value : Cdp.Network.alternate_protocol_usage) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "alternativeJobWonWithoutRace";
-      "alternativeJobWonRace";
-      "mainJobWonRace";
-      "mappingMissing";
-      "broken";
-      "dnsAlpnH3JobWonWithoutRace";
-      "dnsAlpnH3JobWonRace";
-      "unspecifiedReason";
-    ]
+    ~values:
+      [
+        "alternativeJobWonWithoutRace";
+        "alternativeJobWonRace";
+        "mainJobWonRace";
+        "mappingMissing";
+        "broken";
+        "dnsAlpnH3JobWonWithoutRace";
+        "dnsAlpnH3JobWonRace";
+        "unspecifiedReason";
+      ]
 let () =
-  check_enum "Network.ServiceWorkerRouterSource" Cdp.Network.service_worker_router_source_of_json
-    Cdp.Network.service_worker_router_source_to_json
-    (fun (value : Cdp.Network.service_worker_router_source) ->
+  check_enum ~name:"Network.ServiceWorkerRouterSource" ~of_json:Cdp.Network.service_worker_router_source_of_json
+    ~to_json:Cdp.Network.service_worker_router_source_to_json
+    ~is_other:(fun (value : Cdp.Network.service_worker_router_source) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "network"; "cache"; "fetch-event"; "race-network-and-fetch-handler"; "race-network-and-cache" ]
+    ~values:[ "network"; "cache"; "fetch-event"; "race-network-and-fetch-handler"; "race-network-and-cache" ]
 let () =
-  check_enum "Network.Initiator.type" Cdp.Network.initiator_type_of_json Cdp.Network.initiator_type_to_json
-    (fun (value : Cdp.Network.initiator_type) ->
+  check_enum ~name:"Network.Initiator.type" ~of_json:Cdp.Network.initiator_type_of_json
+    ~to_json:Cdp.Network.initiator_type_to_json
+    ~is_other:(fun (value : Cdp.Network.initiator_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "parser"; "script"; "preload"; "SignedExchange"; "preflight"; "FedCM"; "EmailVerification"; "other" ]
+    ~values:[ "parser"; "script"; "preload"; "SignedExchange"; "preflight"; "FedCM"; "EmailVerification"; "other" ]
 let () =
-  check_enum "Network.SetCookieBlockedReason" Cdp.Network.set_cookie_blocked_reason_of_json
-    Cdp.Network.set_cookie_blocked_reason_to_json
-    (fun (value : Cdp.Network.set_cookie_blocked_reason) ->
+  check_enum ~name:"Network.SetCookieBlockedReason" ~of_json:Cdp.Network.set_cookie_blocked_reason_of_json
+    ~to_json:Cdp.Network.set_cookie_blocked_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.set_cookie_blocked_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "SecureOnly";
-      "SameSiteStrict";
-      "SameSiteLax";
-      "SameSiteUnspecifiedTreatedAsLax";
-      "SameSiteNoneInsecure";
-      "UserPreferences";
-      "ThirdPartyPhaseout";
-      "SyntaxError";
-      "SchemeNotSupported";
-      "OverwriteSecure";
-      "InvalidDomain";
-      "InvalidPrefix";
-      "UnknownError";
-      "SchemefulSameSiteStrict";
-      "SchemefulSameSiteLax";
-      "SchemefulSameSiteUnspecifiedTreatedAsLax";
-      "NameValuePairExceedsMaxSize";
-      "DisallowedCharacter";
-      "NoCookieContent";
-    ]
+    ~values:
+      [
+        "SecureOnly";
+        "SameSiteStrict";
+        "SameSiteLax";
+        "SameSiteUnspecifiedTreatedAsLax";
+        "SameSiteNoneInsecure";
+        "UserPreferences";
+        "ThirdPartyPhaseout";
+        "SyntaxError";
+        "SchemeNotSupported";
+        "OverwriteSecure";
+        "InvalidDomain";
+        "InvalidPrefix";
+        "UnknownError";
+        "SchemefulSameSiteStrict";
+        "SchemefulSameSiteLax";
+        "SchemefulSameSiteUnspecifiedTreatedAsLax";
+        "NameValuePairExceedsMaxSize";
+        "DisallowedCharacter";
+        "NoCookieContent";
+      ]
 let () =
-  check_enum "Network.CookieBlockedReason" Cdp.Network.cookie_blocked_reason_of_json
-    Cdp.Network.cookie_blocked_reason_to_json
-    (fun (value : Cdp.Network.cookie_blocked_reason) ->
+  check_enum ~name:"Network.CookieBlockedReason" ~of_json:Cdp.Network.cookie_blocked_reason_of_json
+    ~to_json:Cdp.Network.cookie_blocked_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.cookie_blocked_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "SecureOnly";
-      "NotOnPath";
-      "DomainMismatch";
-      "SameSiteStrict";
-      "SameSiteLax";
-      "SameSiteUnspecifiedTreatedAsLax";
-      "SameSiteNoneInsecure";
-      "UserPreferences";
-      "ThirdPartyPhaseout";
-      "UnknownError";
-      "SchemefulSameSiteStrict";
-      "SchemefulSameSiteLax";
-      "SchemefulSameSiteUnspecifiedTreatedAsLax";
-      "NameValuePairExceedsMaxSize";
-      "PortMismatch";
-      "SchemeMismatch";
-      "AnonymousContext";
-    ]
+    ~values:
+      [
+        "SecureOnly";
+        "NotOnPath";
+        "DomainMismatch";
+        "SameSiteStrict";
+        "SameSiteLax";
+        "SameSiteUnspecifiedTreatedAsLax";
+        "SameSiteNoneInsecure";
+        "UserPreferences";
+        "ThirdPartyPhaseout";
+        "UnknownError";
+        "SchemefulSameSiteStrict";
+        "SchemefulSameSiteLax";
+        "SchemefulSameSiteUnspecifiedTreatedAsLax";
+        "NameValuePairExceedsMaxSize";
+        "PortMismatch";
+        "SchemeMismatch";
+        "AnonymousContext";
+      ]
 let () =
-  check_enum "Network.CookieExemptionReason" Cdp.Network.cookie_exemption_reason_of_json
-    Cdp.Network.cookie_exemption_reason_to_json
-    (fun (value : Cdp.Network.cookie_exemption_reason) ->
+  check_enum ~name:"Network.CookieExemptionReason" ~of_json:Cdp.Network.cookie_exemption_reason_of_json
+    ~to_json:Cdp.Network.cookie_exemption_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.cookie_exemption_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "None";
-      "UserSetting";
-      "EnterprisePolicy";
-      "StorageAccess";
-      "TopLevelStorageAccess";
-      "Scheme";
-      "SameSiteNoneCookiesInSandbox";
-    ]
+    ~values:
+      [
+        "None";
+        "UserSetting";
+        "EnterprisePolicy";
+        "StorageAccess";
+        "TopLevelStorageAccess";
+        "Scheme";
+        "SameSiteNoneCookiesInSandbox";
+      ]
 let () =
-  check_enum "Network.AuthChallenge.source" Cdp.Network.auth_challenge_source_of_json
-    Cdp.Network.auth_challenge_source_to_json
-    (fun (value : Cdp.Network.auth_challenge_source) ->
+  check_enum ~name:"Network.AuthChallenge.source" ~of_json:Cdp.Network.auth_challenge_source_of_json
+    ~to_json:Cdp.Network.auth_challenge_source_to_json
+    ~is_other:(fun (value : Cdp.Network.auth_challenge_source) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Server"; "Proxy" ]
+    ~values:[ "Server"; "Proxy" ]
 let () =
-  check_enum "Network.AuthChallengeResponse.response" Cdp.Network.auth_challenge_response_response_of_json
-    Cdp.Network.auth_challenge_response_response_to_json
-    (fun (value : Cdp.Network.auth_challenge_response_response) ->
+  check_enum ~name:"Network.AuthChallengeResponse.response"
+    ~of_json:Cdp.Network.auth_challenge_response_response_of_json
+    ~to_json:Cdp.Network.auth_challenge_response_response_to_json
+    ~is_other:(fun (value : Cdp.Network.auth_challenge_response_response) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Default"; "CancelAuth"; "ProvideCredentials" ]
+    ~values:[ "Default"; "CancelAuth"; "ProvideCredentials" ]
 let () =
-  check_enum "Network.SignedExchangeErrorField" Cdp.Network.signed_exchange_error_field_of_json
-    Cdp.Network.signed_exchange_error_field_to_json
-    (fun (value : Cdp.Network.signed_exchange_error_field) ->
+  check_enum ~name:"Network.SignedExchangeErrorField" ~of_json:Cdp.Network.signed_exchange_error_field_of_json
+    ~to_json:Cdp.Network.signed_exchange_error_field_to_json
+    ~is_other:(fun (value : Cdp.Network.signed_exchange_error_field) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "signatureSig";
-      "signatureIntegrity";
-      "signatureCertUrl";
-      "signatureCertSha256";
-      "signatureValidityUrl";
-      "signatureTimestamps";
-    ]
+    ~values:
+      [
+        "signatureSig";
+        "signatureIntegrity";
+        "signatureCertUrl";
+        "signatureCertSha256";
+        "signatureValidityUrl";
+        "signatureTimestamps";
+      ]
 let () =
-  check_enum "Network.DirectSocketDnsQueryType" Cdp.Network.direct_socket_dns_query_type_of_json
-    Cdp.Network.direct_socket_dns_query_type_to_json
-    (fun (value : Cdp.Network.direct_socket_dns_query_type) ->
+  check_enum ~name:"Network.DirectSocketDnsQueryType" ~of_json:Cdp.Network.direct_socket_dns_query_type_of_json
+    ~to_json:Cdp.Network.direct_socket_dns_query_type_to_json
+    ~is_other:(fun (value : Cdp.Network.direct_socket_dns_query_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "ipv4"; "ipv6" ]
+    ~values:[ "ipv4"; "ipv6" ]
 let () =
-  check_enum "Network.LocalNetworkAccessRequestPolicy" Cdp.Network.local_network_access_request_policy_of_json
-    Cdp.Network.local_network_access_request_policy_to_json
-    (fun (value : Cdp.Network.local_network_access_request_policy) ->
+  check_enum ~name:"Network.LocalNetworkAccessRequestPolicy"
+    ~of_json:Cdp.Network.local_network_access_request_policy_of_json
+    ~to_json:Cdp.Network.local_network_access_request_policy_to_json
+    ~is_other:(fun (value : Cdp.Network.local_network_access_request_policy) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Allow"; "BlockFromInsecureToMorePrivate"; "WarnFromInsecureToMorePrivate"; "PermissionBlock"; "PermissionWarn" ]
+    ~values:
+      [
+        "Allow"; "BlockFromInsecureToMorePrivate"; "WarnFromInsecureToMorePrivate"; "PermissionBlock"; "PermissionWarn";
+      ]
 let () =
-  check_enum "Network.IPAddressSpace" Cdp.Network.ip_address_space_of_json Cdp.Network.ip_address_space_to_json
-    (fun (value : Cdp.Network.ip_address_space) ->
+  check_enum ~name:"Network.IPAddressSpace" ~of_json:Cdp.Network.ip_address_space_of_json
+    ~to_json:Cdp.Network.ip_address_space_to_json
+    ~is_other:(fun (value : Cdp.Network.ip_address_space) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Loopback"; "Local"; "Public"; "Unknown" ]
+    ~values:[ "Loopback"; "Local"; "Public"; "Unknown" ]
 let () =
-  check_enum "Network.CrossOriginOpenerPolicyValue" Cdp.Network.cross_origin_opener_policy_value_of_json
-    Cdp.Network.cross_origin_opener_policy_value_to_json
-    (fun (value : Cdp.Network.cross_origin_opener_policy_value) ->
+  check_enum ~name:"Network.CrossOriginOpenerPolicyValue" ~of_json:Cdp.Network.cross_origin_opener_policy_value_of_json
+    ~to_json:Cdp.Network.cross_origin_opener_policy_value_to_json
+    ~is_other:(fun (value : Cdp.Network.cross_origin_opener_policy_value) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "SameOrigin";
-      "SameOriginAllowPopups";
-      "RestrictProperties";
-      "UnsafeNone";
-      "SameOriginPlusCoep";
-      "RestrictPropertiesPlusCoep";
-      "NoopenerAllowPopups";
-    ]
+    ~values:
+      [
+        "SameOrigin";
+        "SameOriginAllowPopups";
+        "RestrictProperties";
+        "UnsafeNone";
+        "SameOriginPlusCoep";
+        "RestrictPropertiesPlusCoep";
+        "NoopenerAllowPopups";
+      ]
 let () =
-  check_enum "Network.CrossOriginEmbedderPolicyValue" Cdp.Network.cross_origin_embedder_policy_value_of_json
-    Cdp.Network.cross_origin_embedder_policy_value_to_json
-    (fun (value : Cdp.Network.cross_origin_embedder_policy_value) ->
+  check_enum ~name:"Network.CrossOriginEmbedderPolicyValue"
+    ~of_json:Cdp.Network.cross_origin_embedder_policy_value_of_json
+    ~to_json:Cdp.Network.cross_origin_embedder_policy_value_to_json
+    ~is_other:(fun (value : Cdp.Network.cross_origin_embedder_policy_value) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "None"; "Credentialless"; "RequireCorp" ]
+    ~values:[ "None"; "Credentialless"; "RequireCorp" ]
 let () =
-  check_enum "Network.ContentSecurityPolicySource" Cdp.Network.content_security_policy_source_of_json
-    Cdp.Network.content_security_policy_source_to_json
-    (fun (value : Cdp.Network.content_security_policy_source) ->
+  check_enum ~name:"Network.ContentSecurityPolicySource" ~of_json:Cdp.Network.content_security_policy_source_of_json
+    ~to_json:Cdp.Network.content_security_policy_source_to_json
+    ~is_other:(fun (value : Cdp.Network.content_security_policy_source) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "HTTP"; "Meta" ]
+    ~values:[ "HTTP"; "Meta" ]
 let () =
-  check_enum "Network.ReportStatus" Cdp.Network.report_status_of_json Cdp.Network.report_status_to_json
-    (fun (value : Cdp.Network.report_status) ->
+  check_enum ~name:"Network.ReportStatus" ~of_json:Cdp.Network.report_status_of_json
+    ~to_json:Cdp.Network.report_status_to_json
+    ~is_other:(fun (value : Cdp.Network.report_status) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Queued"; "Pending"; "MarkedForRemoval"; "Success" ]
+    ~values:[ "Queued"; "Pending"; "MarkedForRemoval"; "Success" ]
 let () =
-  check_enum "Network.DeviceBoundSessionWithUsage.usage" Cdp.Network.device_bound_session_with_usage_usage_of_json
-    Cdp.Network.device_bound_session_with_usage_usage_to_json
-    (fun (value : Cdp.Network.device_bound_session_with_usage_usage) ->
+  check_enum ~name:"Network.DeviceBoundSessionWithUsage.usage"
+    ~of_json:Cdp.Network.device_bound_session_with_usage_usage_of_json
+    ~to_json:Cdp.Network.device_bound_session_with_usage_usage_to_json
+    ~is_other:(fun (value : Cdp.Network.device_bound_session_with_usage_usage) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "NotInScope";
-      "InScopeRefreshNotYetNeeded";
-      "InScopeRefreshNotAllowed";
-      "ProactiveRefreshNotPossible";
-      "ProactiveRefreshAttempted";
-      "Deferred";
-    ]
+    ~values:
+      [
+        "NotInScope";
+        "InScopeRefreshNotYetNeeded";
+        "InScopeRefreshNotAllowed";
+        "ProactiveRefreshNotPossible";
+        "ProactiveRefreshAttempted";
+        "Deferred";
+      ]
 let () =
-  check_enum "Network.DeviceBoundSessionUrlRule.ruleType" Cdp.Network.device_bound_session_url_rule_rule_type_of_json
-    Cdp.Network.device_bound_session_url_rule_rule_type_to_json
-    (fun (value : Cdp.Network.device_bound_session_url_rule_rule_type) ->
+  check_enum ~name:"Network.DeviceBoundSessionUrlRule.ruleType"
+    ~of_json:Cdp.Network.device_bound_session_url_rule_rule_type_of_json
+    ~to_json:Cdp.Network.device_bound_session_url_rule_rule_type_to_json
+    ~is_other:(fun (value : Cdp.Network.device_bound_session_url_rule_rule_type) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Exclude"; "Include" ]
+    ~values:[ "Exclude"; "Include" ]
 let () =
-  check_enum "Network.DeviceBoundSessionFetchResult" Cdp.Network.device_bound_session_fetch_result_of_json
-    Cdp.Network.device_bound_session_fetch_result_to_json
-    (fun (value : Cdp.Network.device_bound_session_fetch_result) ->
+  check_enum ~name:"Network.DeviceBoundSessionFetchResult"
+    ~of_json:Cdp.Network.device_bound_session_fetch_result_of_json
+    ~to_json:Cdp.Network.device_bound_session_fetch_result_to_json
+    ~is_other:(fun (value : Cdp.Network.device_bound_session_fetch_result) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "Success";
-      "SigningKeyGenerationError";
-      "AttestationKeyGenerationError";
-      "SigningError";
-      "TransientSigningError";
-      "ServerRequestedTermination";
-      "InvalidSessionId";
-      "InvalidChallenge";
-      "TooManyChallenges";
-      "InvalidFetcherUrl";
-      "InvalidRefreshUrl";
-      "TransientHttpError";
-      "ScopeOriginSameSiteMismatch";
-      "RefreshUrlSameSiteMismatch";
-      "MismatchedSessionId";
-      "MissingScope";
-      "NoCredentials";
-      "SubdomainRegistrationWellKnownUnavailable";
-      "SubdomainRegistrationUnauthorized";
-      "SubdomainRegistrationWellKnownMalformed";
-      "SessionProviderWellKnownUnavailable";
-      "RelyingPartyWellKnownUnavailable";
-      "FederatedKeyThumbprintMismatch";
-      "InvalidFederatedSessionUrl";
-      "InvalidFederatedKey";
-      "TooManyRelyingOriginLabels";
-      "BoundCookieSetForbidden";
-      "NetError";
-      "ProxyError";
-      "EmptySessionConfig";
-      "InvalidCredentialsConfig";
-      "InvalidCredentialsType";
-      "InvalidCredentialsEmptyName";
-      "InvalidCredentialsCookie";
-      "PersistentHttpError";
-      "RegistrationAttemptedChallenge";
-      "InvalidScopeOrigin";
-      "ScopeOriginContainsPath";
-      "RefreshInitiatorNotString";
-      "RefreshInitiatorInvalidHostPattern";
-      "InvalidScopeSpecification";
-      "MissingScopeSpecificationType";
-      "EmptyScopeSpecificationDomain";
-      "EmptyScopeSpecificationPath";
-      "InvalidScopeSpecificationType";
-      "InvalidScopeIncludeSite";
-      "MissingScopeIncludeSite";
-      "FederatedNotAuthorizedByProvider";
-      "FederatedNotAuthorizedByRelyingParty";
-      "SessionProviderWellKnownMalformed";
-      "SessionProviderWellKnownHasProviderOrigin";
-      "RelyingPartyWellKnownMalformed";
-      "RelyingPartyWellKnownHasRelyingOrigins";
-      "InvalidFederatedSessionProviderSessionMissing";
-      "InvalidFederatedSessionWrongProviderOrigin";
-      "InvalidCredentialsCookieCreationTime";
-      "InvalidCredentialsCookieName";
-      "InvalidCredentialsCookieParsing";
-      "InvalidCredentialsCookieUnpermittedAttribute";
-      "InvalidCredentialsCookieInvalidDomain";
-      "InvalidCredentialsCookiePrefix";
-      "InvalidScopeRulePath";
-      "InvalidScopeRuleHostPattern";
-      "ScopeRuleOriginScopedHostPatternMismatch";
-      "ScopeRuleSiteScopedHostPatternMismatch";
-      "SigningQuotaExceeded";
-      "InvalidConfigJson";
-      "InvalidFederatedSessionProviderFailedToRestoreKey";
-      "FailedToUnwrapKey";
-      "SessionDeletedDuringRefresh";
-      "CrossOriginRegistrationSiteNotIncluded";
-      "InvalidPreProvisionedKeyInitiatorMissing";
-      "PreProvisionedKeyAccessNotGranted";
-      "PreProvisionedKeyNotFound";
-      "AttestationCertificationError";
-      "AttestationSigningError";
-      "FederatedRegistrationRedirected";
-      "CrossSiteRefreshSessionConfig";
-    ]
+    ~values:
+      [
+        "Success";
+        "SigningKeyGenerationError";
+        "AttestationKeyGenerationError";
+        "SigningError";
+        "TransientSigningError";
+        "ServerRequestedTermination";
+        "InvalidSessionId";
+        "InvalidChallenge";
+        "TooManyChallenges";
+        "InvalidFetcherUrl";
+        "InvalidRefreshUrl";
+        "TransientHttpError";
+        "ScopeOriginSameSiteMismatch";
+        "RefreshUrlSameSiteMismatch";
+        "MismatchedSessionId";
+        "MissingScope";
+        "NoCredentials";
+        "SubdomainRegistrationWellKnownUnavailable";
+        "SubdomainRegistrationUnauthorized";
+        "SubdomainRegistrationWellKnownMalformed";
+        "SessionProviderWellKnownUnavailable";
+        "RelyingPartyWellKnownUnavailable";
+        "FederatedKeyThumbprintMismatch";
+        "InvalidFederatedSessionUrl";
+        "InvalidFederatedKey";
+        "TooManyRelyingOriginLabels";
+        "BoundCookieSetForbidden";
+        "NetError";
+        "ProxyError";
+        "EmptySessionConfig";
+        "InvalidCredentialsConfig";
+        "InvalidCredentialsType";
+        "InvalidCredentialsEmptyName";
+        "InvalidCredentialsCookie";
+        "PersistentHttpError";
+        "RegistrationAttemptedChallenge";
+        "InvalidScopeOrigin";
+        "ScopeOriginContainsPath";
+        "RefreshInitiatorNotString";
+        "RefreshInitiatorInvalidHostPattern";
+        "InvalidScopeSpecification";
+        "MissingScopeSpecificationType";
+        "EmptyScopeSpecificationDomain";
+        "EmptyScopeSpecificationPath";
+        "InvalidScopeSpecificationType";
+        "InvalidScopeIncludeSite";
+        "MissingScopeIncludeSite";
+        "FederatedNotAuthorizedByProvider";
+        "FederatedNotAuthorizedByRelyingParty";
+        "SessionProviderWellKnownMalformed";
+        "SessionProviderWellKnownHasProviderOrigin";
+        "RelyingPartyWellKnownMalformed";
+        "RelyingPartyWellKnownHasRelyingOrigins";
+        "InvalidFederatedSessionProviderSessionMissing";
+        "InvalidFederatedSessionWrongProviderOrigin";
+        "InvalidCredentialsCookieCreationTime";
+        "InvalidCredentialsCookieName";
+        "InvalidCredentialsCookieParsing";
+        "InvalidCredentialsCookieUnpermittedAttribute";
+        "InvalidCredentialsCookieInvalidDomain";
+        "InvalidCredentialsCookiePrefix";
+        "InvalidScopeRulePath";
+        "InvalidScopeRuleHostPattern";
+        "ScopeRuleOriginScopedHostPatternMismatch";
+        "ScopeRuleSiteScopedHostPatternMismatch";
+        "SigningQuotaExceeded";
+        "InvalidConfigJson";
+        "InvalidFederatedSessionProviderFailedToRestoreKey";
+        "FailedToUnwrapKey";
+        "SessionDeletedDuringRefresh";
+        "CrossOriginRegistrationSiteNotIncluded";
+        "InvalidPreProvisionedKeyInitiatorMissing";
+        "PreProvisionedKeyAccessNotGranted";
+        "PreProvisionedKeyNotFound";
+        "AttestationCertificationError";
+        "AttestationSigningError";
+        "FederatedRegistrationRedirected";
+        "CrossSiteRefreshSessionConfig";
+      ]
 let () =
-  check_enum "Network.RefreshEventDetails.refreshResult" Cdp.Network.refresh_event_details_refresh_result_of_json
-    Cdp.Network.refresh_event_details_refresh_result_to_json
-    (fun (value : Cdp.Network.refresh_event_details_refresh_result) ->
+  check_enum ~name:"Network.RefreshEventDetails.refreshResult"
+    ~of_json:Cdp.Network.refresh_event_details_refresh_result_of_json
+    ~to_json:Cdp.Network.refresh_event_details_refresh_result_to_json
+    ~is_other:(fun (value : Cdp.Network.refresh_event_details_refresh_result) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "Refreshed";
-      "InitializedService";
-      "Unreachable";
-      "ServerError";
-      "FatalError";
-      "SigningQuotaExceeded";
-      "RefreshedAsWaiter";
-      "TransientSigningError";
-      "InScopeRefreshNotYetNeeded";
-      "Canceled";
-    ]
+    ~values:
+      [
+        "Refreshed";
+        "InitializedService";
+        "Unreachable";
+        "ServerError";
+        "FatalError";
+        "SigningQuotaExceeded";
+        "RefreshedAsWaiter";
+        "TransientSigningError";
+        "InScopeRefreshNotYetNeeded";
+        "Canceled";
+      ]
 let () =
-  check_enum "Network.TerminationEventDetails.deletionReason"
-    Cdp.Network.termination_event_details_deletion_reason_of_json
-    Cdp.Network.termination_event_details_deletion_reason_to_json
-    (fun (value : Cdp.Network.termination_event_details_deletion_reason) ->
+  check_enum ~name:"Network.TerminationEventDetails.deletionReason"
+    ~of_json:Cdp.Network.termination_event_details_deletion_reason_of_json
+    ~to_json:Cdp.Network.termination_event_details_deletion_reason_to_json
+    ~is_other:(fun (value : Cdp.Network.termination_event_details_deletion_reason) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [
-      "Expired";
-      "FailedToRestoreKey";
-      "FailedToUnwrapKey";
-      "StoragePartitionCleared";
-      "ClearBrowsingData";
-      "ServerRequested";
-      "InvalidSessionParams";
-      "RefreshFatalError";
-      "DevTools";
-      "Replaced";
-    ]
+    ~values:
+      [
+        "Expired";
+        "FailedToRestoreKey";
+        "FailedToUnwrapKey";
+        "StoragePartitionCleared";
+        "ClearBrowsingData";
+        "ServerRequested";
+        "InvalidSessionParams";
+        "RefreshFatalError";
+        "DevTools";
+        "Replaced";
+      ]
 let () =
-  check_enum "Network.ChallengeEventDetails.challengeResult"
-    Cdp.Network.challenge_event_details_challenge_result_of_json
-    Cdp.Network.challenge_event_details_challenge_result_to_json
-    (fun (value : Cdp.Network.challenge_event_details_challenge_result) ->
+  check_enum ~name:"Network.ChallengeEventDetails.challengeResult"
+    ~of_json:Cdp.Network.challenge_event_details_challenge_result_of_json
+    ~to_json:Cdp.Network.challenge_event_details_challenge_result_to_json
+    ~is_other:(fun (value : Cdp.Network.challenge_event_details_challenge_result) ->
       match value with
       | Cdp.Network.Other _ -> true
       | _known -> false)
-    [ "Success"; "NoSessionId"; "NoSessionMatch"; "CantSetBoundCookie" ]
+    ~values:[ "Success"; "NoSessionId"; "NoSessionMatch"; "CantSetBoundCookie" ]
 let () =
-  check_enum "Network.Trust_token_operation_done.status" Cdp.Network.Trust_token_operation_done.status_of_json
-    Cdp.Network.Trust_token_operation_done.status_to_json
-    (fun (value : Cdp.Network.Trust_token_operation_done.status) ->
+  check_enum ~name:"Network.Trust_token_operation_done.status"
+    ~of_json:Cdp.Network.Trust_token_operation_done.status_of_json
+    ~to_json:Cdp.Network.Trust_token_operation_done.status_to_json
+    ~is_other:(fun (value : Cdp.Network.Trust_token_operation_done.status) ->
       match value with
       | Cdp.Network.Trust_token_operation_done.Other _ -> true
       | _known -> false)
-    [
-      "Ok";
-      "InvalidArgument";
-      "MissingIssuerKeys";
-      "FailedPrecondition";
-      "ResourceExhausted";
-      "AlreadyExists";
-      "ResourceLimited";
-      "Unauthorized";
-      "BadResponse";
-      "InternalError";
-      "UnknownError";
-      "FulfilledLocally";
-      "SiteIssuerLimit";
-    ]
+    ~values:
+      [
+        "Ok";
+        "InvalidArgument";
+        "MissingIssuerKeys";
+        "FailedPrecondition";
+        "ResourceExhausted";
+        "AlreadyExists";
+        "ResourceLimited";
+        "Unauthorized";
+        "BadResponse";
+        "InternalError";
+        "UnknownError";
+        "FulfilledLocally";
+        "SiteIssuerLimit";
+      ]
 let () =
-  check_enum "Page.AdFrameType" Cdp.Page.ad_frame_type_of_json Cdp.Page.ad_frame_type_to_json
-    (fun (value : Cdp.Page.ad_frame_type) ->
+  check_enum ~name:"Page.AdFrameType" ~of_json:Cdp.Page.ad_frame_type_of_json ~to_json:Cdp.Page.ad_frame_type_to_json
+    ~is_other:(fun (value : Cdp.Page.ad_frame_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "none"; "child"; "root" ]
+    ~values:[ "none"; "child"; "root" ]
 let () =
-  check_enum "Page.AdFrameExplanation" Cdp.Page.ad_frame_explanation_of_json Cdp.Page.ad_frame_explanation_to_json
-    (fun (value : Cdp.Page.ad_frame_explanation) ->
+  check_enum ~name:"Page.AdFrameExplanation" ~of_json:Cdp.Page.ad_frame_explanation_of_json
+    ~to_json:Cdp.Page.ad_frame_explanation_to_json
+    ~is_other:(fun (value : Cdp.Page.ad_frame_explanation) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "ParentIsAd"; "CreatedByAdScript"; "MatchedBlockingRule" ]
+    ~values:[ "ParentIsAd"; "CreatedByAdScript"; "MatchedBlockingRule" ]
 let () =
-  check_enum "Page.SecureContextType" Cdp.Page.secure_context_type_of_json Cdp.Page.secure_context_type_to_json
-    (fun (value : Cdp.Page.secure_context_type) ->
+  check_enum ~name:"Page.SecureContextType" ~of_json:Cdp.Page.secure_context_type_of_json
+    ~to_json:Cdp.Page.secure_context_type_to_json
+    ~is_other:(fun (value : Cdp.Page.secure_context_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "Secure"; "SecureLocalhost"; "InsecureScheme"; "InsecureAncestor" ]
+    ~values:[ "Secure"; "SecureLocalhost"; "InsecureScheme"; "InsecureAncestor" ]
 let () =
-  check_enum "Page.CrossOriginIsolatedContextType" Cdp.Page.cross_origin_isolated_context_type_of_json
-    Cdp.Page.cross_origin_isolated_context_type_to_json
-    (fun (value : Cdp.Page.cross_origin_isolated_context_type) ->
+  check_enum ~name:"Page.CrossOriginIsolatedContextType" ~of_json:Cdp.Page.cross_origin_isolated_context_type_of_json
+    ~to_json:Cdp.Page.cross_origin_isolated_context_type_to_json
+    ~is_other:(fun (value : Cdp.Page.cross_origin_isolated_context_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "Isolated"; "NotIsolated"; "NotIsolatedFeatureDisabled" ]
+    ~values:[ "Isolated"; "NotIsolated"; "NotIsolatedFeatureDisabled" ]
 let () =
-  check_enum "Page.GatedAPIFeatures" Cdp.Page.gated_api_features_of_json Cdp.Page.gated_api_features_to_json
-    (fun (value : Cdp.Page.gated_api_features) ->
+  check_enum ~name:"Page.GatedAPIFeatures" ~of_json:Cdp.Page.gated_api_features_of_json
+    ~to_json:Cdp.Page.gated_api_features_to_json
+    ~is_other:(fun (value : Cdp.Page.gated_api_features) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "SharedArrayBuffers"; "SharedArrayBuffersTransferAllowed"; "PerformanceMeasureMemory"; "PerformanceProfile" ]
+    ~values:
+      [ "SharedArrayBuffers"; "SharedArrayBuffersTransferAllowed"; "PerformanceMeasureMemory"; "PerformanceProfile" ]
 let () =
-  check_enum "Page.PermissionsPolicyFeature" Cdp.Page.permissions_policy_feature_of_json
-    Cdp.Page.permissions_policy_feature_to_json
-    (fun (value : Cdp.Page.permissions_policy_feature) ->
+  check_enum ~name:"Page.PermissionsPolicyFeature" ~of_json:Cdp.Page.permissions_policy_feature_of_json
+    ~to_json:Cdp.Page.permissions_policy_feature_to_json
+    ~is_other:(fun (value : Cdp.Page.permissions_policy_feature) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "accelerometer";
-      "all-screens-capture";
-      "ambient-light-sensor";
-      "aria-notify";
-      "autofill";
-      "autoplay";
-      "bluetooth";
-      "camera";
-      "captured-surface-control";
-      "ch-dpr";
-      "ch-device-memory";
-      "ch-downlink";
-      "ch-ect";
-      "ch-prefers-color-scheme";
-      "ch-prefers-reduced-motion";
-      "ch-prefers-reduced-transparency";
-      "ch-rtt";
-      "ch-save-data";
-      "ch-ua";
-      "ch-ua-arch";
-      "ch-ua-bitness";
-      "ch-ua-high-entropy-values";
-      "ch-ua-platform";
-      "ch-ua-model";
-      "ch-ua-mobile";
-      "ch-ua-form-factors";
-      "ch-ua-full-version";
-      "ch-ua-full-version-list";
-      "ch-ua-platform-version";
-      "ch-ua-wow64";
-      "ch-viewport-height";
-      "ch-viewport-width";
-      "ch-width";
-      "clipboard-read";
-      "clipboard-write";
-      "compute-pressure";
-      "controlled-frame";
-      "cross-origin-isolated";
-      "deferred-fetch";
-      "deferred-fetch-minimal";
-      "device-attributes";
-      "digital-credentials-create";
-      "digital-credentials-get";
-      "direct-sockets";
-      "direct-sockets-multicast";
-      "display-capture";
-      "document-domain";
-      "encrypted-media";
-      "execution-while-out-of-viewport";
-      "execution-while-not-rendered";
-      "focus-without-user-activation";
-      "fullscreen";
-      "frobulate";
-      "gamepad";
-      "geolocation";
-      "gyroscope";
-      "haptics";
-      "hid";
-      "identity-credentials-get";
-      "idle-detection";
-      "keyboard-map";
-      "language-detector";
-      "language-model";
-      "local-fonts";
-      "local-network";
-      "local-network-access";
-      "loopback-network";
-      "magnetometer";
-      "manual-text";
-      "media-playback-while-not-visible";
-      "microphone";
-      "midi";
-      "on-device-speech-recognition";
-      "otp-credentials";
-      "payment";
-      "picture-in-picture";
-      "private-state-token-issuance";
-      "private-state-token-redemption";
-      "publickey-credentials-create";
-      "publickey-credentials-get";
-      "publickey-credentials-remote-client-data-json";
-      "rewriter";
-      "screen-wake-lock";
-      "semantic-embedder";
-      "serial";
-      "smart-card";
-      "speaker-selection";
-      "storage-access";
-      "sub-apps";
-      "summarizer";
-      "sync-xhr";
-      "tools";
-      "translator";
-      "unbounded-element";
-      "unload";
-      "usb";
-      "usb-unrestricted";
-      "vertical-scroll";
-      "web-app-installation";
-      "webnn";
-      "web-printing";
-      "web-share";
-      "window-management";
-      "writer";
-      "xr-spatial-tracking";
-    ]
+    ~values:
+      [
+        "accelerometer";
+        "all-screens-capture";
+        "ambient-light-sensor";
+        "aria-notify";
+        "autofill";
+        "autoplay";
+        "bluetooth";
+        "camera";
+        "captured-surface-control";
+        "ch-dpr";
+        "ch-device-memory";
+        "ch-downlink";
+        "ch-ect";
+        "ch-prefers-color-scheme";
+        "ch-prefers-reduced-motion";
+        "ch-prefers-reduced-transparency";
+        "ch-rtt";
+        "ch-save-data";
+        "ch-ua";
+        "ch-ua-arch";
+        "ch-ua-bitness";
+        "ch-ua-high-entropy-values";
+        "ch-ua-platform";
+        "ch-ua-model";
+        "ch-ua-mobile";
+        "ch-ua-form-factors";
+        "ch-ua-full-version";
+        "ch-ua-full-version-list";
+        "ch-ua-platform-version";
+        "ch-ua-wow64";
+        "ch-viewport-height";
+        "ch-viewport-width";
+        "ch-width";
+        "clipboard-read";
+        "clipboard-write";
+        "compute-pressure";
+        "controlled-frame";
+        "cross-origin-isolated";
+        "deferred-fetch";
+        "deferred-fetch-minimal";
+        "device-attributes";
+        "digital-credentials-create";
+        "digital-credentials-get";
+        "direct-sockets";
+        "direct-sockets-multicast";
+        "display-capture";
+        "document-domain";
+        "encrypted-media";
+        "execution-while-out-of-viewport";
+        "execution-while-not-rendered";
+        "focus-without-user-activation";
+        "fullscreen";
+        "frobulate";
+        "gamepad";
+        "geolocation";
+        "gyroscope";
+        "haptics";
+        "hid";
+        "identity-credentials-get";
+        "idle-detection";
+        "keyboard-map";
+        "language-detector";
+        "language-model";
+        "local-fonts";
+        "local-network";
+        "local-network-access";
+        "loopback-network";
+        "magnetometer";
+        "manual-text";
+        "media-playback-while-not-visible";
+        "microphone";
+        "midi";
+        "on-device-speech-recognition";
+        "otp-credentials";
+        "payment";
+        "picture-in-picture";
+        "private-state-token-issuance";
+        "private-state-token-redemption";
+        "publickey-credentials-create";
+        "publickey-credentials-get";
+        "publickey-credentials-remote-client-data-json";
+        "rewriter";
+        "screen-wake-lock";
+        "semantic-embedder";
+        "serial";
+        "smart-card";
+        "speaker-selection";
+        "storage-access";
+        "sub-apps";
+        "summarizer";
+        "sync-xhr";
+        "tools";
+        "translator";
+        "unbounded-element";
+        "unload";
+        "usb";
+        "usb-unrestricted";
+        "vertical-scroll";
+        "web-app-installation";
+        "webnn";
+        "web-printing";
+        "web-share";
+        "window-management";
+        "writer";
+        "xr-spatial-tracking";
+      ]
 let () =
-  check_enum "Page.PermissionsPolicyBlockReason" Cdp.Page.permissions_policy_block_reason_of_json
-    Cdp.Page.permissions_policy_block_reason_to_json
-    (fun (value : Cdp.Page.permissions_policy_block_reason) ->
+  check_enum ~name:"Page.PermissionsPolicyBlockReason" ~of_json:Cdp.Page.permissions_policy_block_reason_of_json
+    ~to_json:Cdp.Page.permissions_policy_block_reason_to_json
+    ~is_other:(fun (value : Cdp.Page.permissions_policy_block_reason) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "Header"; "IframeAttribute"; "InFencedFrameTree"; "InIsolatedApp" ]
+    ~values:[ "Header"; "IframeAttribute"; "InFencedFrameTree"; "InIsolatedApp" ]
 let () =
-  check_enum "Page.OriginTrialTokenStatus" Cdp.Page.origin_trial_token_status_of_json
-    Cdp.Page.origin_trial_token_status_to_json
-    (fun (value : Cdp.Page.origin_trial_token_status) ->
+  check_enum ~name:"Page.OriginTrialTokenStatus" ~of_json:Cdp.Page.origin_trial_token_status_of_json
+    ~to_json:Cdp.Page.origin_trial_token_status_to_json
+    ~is_other:(fun (value : Cdp.Page.origin_trial_token_status) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "Success";
-      "NotSupported";
-      "Insecure";
-      "Expired";
-      "WrongOrigin";
-      "InvalidSignature";
-      "Malformed";
-      "WrongVersion";
-      "FeatureDisabled";
-      "TokenDisabled";
-      "FeatureDisabledForUser";
-      "UnknownTrial";
-    ]
+    ~values:
+      [
+        "Success";
+        "NotSupported";
+        "Insecure";
+        "Expired";
+        "WrongOrigin";
+        "InvalidSignature";
+        "Malformed";
+        "WrongVersion";
+        "FeatureDisabled";
+        "TokenDisabled";
+        "FeatureDisabledForUser";
+        "UnknownTrial";
+      ]
 let () =
-  check_enum "Page.OriginTrialStatus" Cdp.Page.origin_trial_status_of_json Cdp.Page.origin_trial_status_to_json
-    (fun (value : Cdp.Page.origin_trial_status) ->
+  check_enum ~name:"Page.OriginTrialStatus" ~of_json:Cdp.Page.origin_trial_status_of_json
+    ~to_json:Cdp.Page.origin_trial_status_to_json
+    ~is_other:(fun (value : Cdp.Page.origin_trial_status) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "Enabled"; "ValidTokenNotProvided"; "OSNotSupported"; "TrialNotAllowed" ]
+    ~values:[ "Enabled"; "ValidTokenNotProvided"; "OSNotSupported"; "TrialNotAllowed" ]
 let () =
-  check_enum "Page.OriginTrialUsageRestriction" Cdp.Page.origin_trial_usage_restriction_of_json
-    Cdp.Page.origin_trial_usage_restriction_to_json
-    (fun (value : Cdp.Page.origin_trial_usage_restriction) ->
+  check_enum ~name:"Page.OriginTrialUsageRestriction" ~of_json:Cdp.Page.origin_trial_usage_restriction_of_json
+    ~to_json:Cdp.Page.origin_trial_usage_restriction_to_json
+    ~is_other:(fun (value : Cdp.Page.origin_trial_usage_restriction) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "None"; "Subset" ]
+    ~values:[ "None"; "Subset" ]
 let () =
-  check_enum "Page.TransitionType" Cdp.Page.transition_type_of_json Cdp.Page.transition_type_to_json
-    (fun (value : Cdp.Page.transition_type) ->
+  check_enum ~name:"Page.TransitionType" ~of_json:Cdp.Page.transition_type_of_json
+    ~to_json:Cdp.Page.transition_type_to_json
+    ~is_other:(fun (value : Cdp.Page.transition_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "link";
-      "typed";
-      "address_bar";
-      "auto_bookmark";
-      "auto_subframe";
-      "manual_subframe";
-      "generated";
-      "auto_toplevel";
-      "form_submit";
-      "reload";
-      "keyword";
-      "keyword_generated";
-      "other";
-    ]
+    ~values:
+      [
+        "link";
+        "typed";
+        "address_bar";
+        "auto_bookmark";
+        "auto_subframe";
+        "manual_subframe";
+        "generated";
+        "auto_toplevel";
+        "form_submit";
+        "reload";
+        "keyword";
+        "keyword_generated";
+        "other";
+      ]
 let () =
-  check_enum "Page.DialogType" Cdp.Page.dialog_type_of_json Cdp.Page.dialog_type_to_json
-    (fun (value : Cdp.Page.dialog_type) ->
+  check_enum ~name:"Page.DialogType" ~of_json:Cdp.Page.dialog_type_of_json ~to_json:Cdp.Page.dialog_type_to_json
+    ~is_other:(fun (value : Cdp.Page.dialog_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "alert"; "confirm"; "prompt"; "beforeunload" ]
+    ~values:[ "alert"; "confirm"; "prompt"; "beforeunload" ]
 let () =
-  check_enum "Page.ClientNavigationReason" Cdp.Page.client_navigation_reason_of_json
-    Cdp.Page.client_navigation_reason_to_json
-    (fun (value : Cdp.Page.client_navigation_reason) ->
+  check_enum ~name:"Page.ClientNavigationReason" ~of_json:Cdp.Page.client_navigation_reason_of_json
+    ~to_json:Cdp.Page.client_navigation_reason_to_json
+    ~is_other:(fun (value : Cdp.Page.client_navigation_reason) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "anchorClick";
-      "formSubmissionGet";
-      "formSubmissionPost";
-      "httpHeaderRefresh";
-      "initialFrameNavigation";
-      "metaTagRefresh";
-      "other";
-      "pageBlockInterstitial";
-      "reload";
-      "scriptInitiated";
-    ]
+    ~values:
+      [
+        "anchorClick";
+        "formSubmissionGet";
+        "formSubmissionPost";
+        "httpHeaderRefresh";
+        "initialFrameNavigation";
+        "metaTagRefresh";
+        "other";
+        "pageBlockInterstitial";
+        "reload";
+        "scriptInitiated";
+      ]
 let () =
-  check_enum "Page.ClientNavigationDisposition" Cdp.Page.client_navigation_disposition_of_json
-    Cdp.Page.client_navigation_disposition_to_json
-    (fun (value : Cdp.Page.client_navigation_disposition) ->
+  check_enum ~name:"Page.ClientNavigationDisposition" ~of_json:Cdp.Page.client_navigation_disposition_of_json
+    ~to_json:Cdp.Page.client_navigation_disposition_to_json
+    ~is_other:(fun (value : Cdp.Page.client_navigation_disposition) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "currentTab"; "newTab"; "newWindow"; "download" ]
+    ~values:[ "currentTab"; "newTab"; "newWindow"; "download" ]
 let () =
-  check_enum "Page.ReferrerPolicy" Cdp.Page.referrer_policy_of_json Cdp.Page.referrer_policy_to_json
-    (fun (value : Cdp.Page.referrer_policy) ->
+  check_enum ~name:"Page.ReferrerPolicy" ~of_json:Cdp.Page.referrer_policy_of_json
+    ~to_json:Cdp.Page.referrer_policy_to_json
+    ~is_other:(fun (value : Cdp.Page.referrer_policy) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "noReferrer";
-      "noReferrerWhenDowngrade";
-      "origin";
-      "originWhenCrossOrigin";
-      "sameOrigin";
-      "strictOrigin";
-      "strictOriginWhenCrossOrigin";
-      "unsafeUrl";
-    ]
+    ~values:
+      [
+        "noReferrer";
+        "noReferrerWhenDowngrade";
+        "origin";
+        "originWhenCrossOrigin";
+        "sameOrigin";
+        "strictOrigin";
+        "strictOriginWhenCrossOrigin";
+        "unsafeUrl";
+      ]
 let () =
-  check_enum "Page.NavigationType" Cdp.Page.navigation_type_of_json Cdp.Page.navigation_type_to_json
-    (fun (value : Cdp.Page.navigation_type) ->
+  check_enum ~name:"Page.NavigationType" ~of_json:Cdp.Page.navigation_type_of_json
+    ~to_json:Cdp.Page.navigation_type_to_json
+    ~is_other:(fun (value : Cdp.Page.navigation_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "Navigation"; "BackForwardCacheRestore" ]
+    ~values:[ "Navigation"; "BackForwardCacheRestore" ]
 let () =
-  check_enum "Page.BackForwardCacheNotRestoredReason" Cdp.Page.back_forward_cache_not_restored_reason_of_json
-    Cdp.Page.back_forward_cache_not_restored_reason_to_json
-    (fun (value : Cdp.Page.back_forward_cache_not_restored_reason) ->
+  check_enum ~name:"Page.BackForwardCacheNotRestoredReason"
+    ~of_json:Cdp.Page.back_forward_cache_not_restored_reason_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_reason_to_json
+    ~is_other:(fun (value : Cdp.Page.back_forward_cache_not_restored_reason) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [
-      "NotPrimaryMainFrame";
-      "BackForwardCacheDisabled";
-      "RelatedActiveContentsExist";
-      "HTTPStatusNotOK";
-      "SchemeNotHTTPOrHTTPS";
-      "Loading";
-      "WasGrantedMediaAccess";
-      "DisableForRenderFrameHostCalled";
-      "DomainNotAllowed";
-      "HTTPMethodNotGET";
-      "SubframeIsNavigating";
-      "Timeout";
-      "CacheLimit";
-      "JavaScriptExecution";
-      "RendererProcessKilled";
-      "RendererProcessCrashed";
-      "SchedulerTrackedFeatureUsed";
-      "ConflictingBrowsingInstance";
-      "CacheFlushed";
-      "ServiceWorkerVersionActivation";
-      "SessionRestored";
-      "ServiceWorkerPostMessage";
-      "EnteredBackForwardCacheBeforeServiceWorkerHostAdded";
-      "RenderFrameHostReused_SameSite";
-      "RenderFrameHostReused_CrossSite";
-      "ServiceWorkerClaim";
-      "IgnoreEventAndEvict";
-      "HaveInnerContents";
-      "TimeoutPuttingInCache";
-      "BackForwardCacheDisabledByLowMemory";
-      "BackForwardCacheDisabledByCommandLine";
-      "NetworkRequestDatapipeDrainedAsBytesConsumer";
-      "NetworkRequestRedirected";
-      "NetworkRequestTimeout";
-      "NetworkExceedsBufferLimit";
-      "NavigationCancelledWhileRestoring";
-      "NotMostRecentNavigationEntry";
-      "BackForwardCacheDisabledForPrerender";
-      "UserAgentOverrideDiffers";
-      "ForegroundCacheLimit";
-      "ForwardCacheDisabled";
-      "BrowsingInstanceNotSwapped";
-      "BackForwardCacheDisabledForDelegate";
-      "UnloadHandlerExistsInMainFrame";
-      "UnloadHandlerExistsInSubFrame";
-      "ServiceWorkerUnregistration";
-      "CacheControlNoStore";
-      "CacheControlNoStoreCookieModified";
-      "CacheControlNoStoreHTTPOnlyCookieModified";
-      "NoResponseHead";
-      "Unknown";
-      "ActivationNavigationsDisallowedForBug1234857";
-      "ErrorDocument";
-      "FencedFramesEmbedder";
-      "CookieDisabled";
-      "HTTPAuthRequired";
-      "CookieFlushed";
-      "BroadcastChannelOnMessage";
-      "WebViewSettingsChanged";
-      "WebViewJavaScriptObjectChanged";
-      "WebViewMessageListenerInjected";
-      "WebViewSafeBrowsingAllowlistChanged";
-      "WebViewDocumentStartJavascriptChanged";
-      "WebSocket";
-      "WebTransport";
-      "WebRTC";
-      "MainResourceHasCacheControlNoStore";
-      "MainResourceHasCacheControlNoCache";
-      "SubresourceHasCacheControlNoStore";
-      "SubresourceHasCacheControlNoCache";
-      "ContainsPlugins";
-      "DocumentLoaded";
-      "OutstandingNetworkRequestOthers";
-      "RequestedMIDIPermission";
-      "RequestedAudioCapturePermission";
-      "RequestedVideoCapturePermission";
-      "RequestedBackForwardCacheBlockedSensors";
-      "RequestedBackgroundWorkPermission";
-      "BroadcastChannel";
-      "WebXR";
-      "SharedWorker";
-      "SharedWorkerMessage";
-      "SharedWorkerWithNoActiveClient";
-      "WebLocks";
-      "WebLocksContention";
-      "WebHID";
-      "WebBluetooth";
-      "WebShare";
-      "RequestedStorageAccessGrant";
-      "WebNfc";
-      "OutstandingNetworkRequestFetch";
-      "OutstandingNetworkRequestXHR";
-      "AppBanner";
-      "Printing";
-      "WebDatabase";
-      "PictureInPicture";
-      "SpeechRecognizer";
-      "IdleManager";
-      "PaymentManager";
-      "SpeechSynthesis";
-      "KeyboardLock";
-      "WebOTPService";
-      "OutstandingNetworkRequestDirectSocket";
-      "InjectedJavascript";
-      "InjectedStyleSheet";
-      "KeepaliveRequest";
-      "IndexedDBEvent";
-      "Dummy";
-      "JsNetworkRequestReceivedCacheControlNoStoreResource";
-      "WebRTCUsedWithCCNS";
-      "WebTransportUsedWithCCNS";
-      "WebSocketUsedWithCCNS";
-      "SmartCard";
-      "LiveMediaStreamTrack";
-      "UnloadHandler";
-      "ParserAborted";
-      "ContentSecurityHandler";
-      "ContentWebAuthenticationAPI";
-      "ContentFileChooser";
-      "ContentSerial";
-      "ContentFileSystemAccess";
-      "ContentMediaDevicesDispatcherHost";
-      "ContentWebBluetooth";
-      "ContentWebUSB";
-      "ContentMediaSessionService";
-      "ContentScreenReader";
-      "ContentDiscarded";
-      "EmbedderPopupBlockerTabHelper";
-      "EmbedderSafeBrowsingTriggeredPopupBlocker";
-      "EmbedderSafeBrowsingThreatDetails";
-      "EmbedderAppBannerManager";
-      "EmbedderDomDistillerViewerSource";
-      "EmbedderDomDistillerSelfDeletingRequestDelegate";
-      "EmbedderOomInterventionTabHelper";
-      "EmbedderOfflinePage";
-      "EmbedderChromePasswordManagerClientBindCredentialManager";
-      "EmbedderPermissionRequestManager";
-      "EmbedderModalDialog";
-      "EmbedderExtensions";
-      "EmbedderExtensionMessaging";
-      "EmbedderExtensionMessagingForOpenPort";
-      "EmbedderExtensionSentMessageToCachedFrame";
-      "EmbedderExtensionFrame";
-      "EmbedderPrivilegedWebContents";
-      "RequestedByWebViewClient";
-      "PostMessageByWebViewClient";
-      "CacheControlNoStoreDeviceBoundSessionTerminated";
-      "CacheLimitPrunedOnModerateMemoryPressure";
-      "CacheLimitPrunedOnCriticalMemoryPressure";
-    ]
+    ~values:
+      [
+        "NotPrimaryMainFrame";
+        "BackForwardCacheDisabled";
+        "RelatedActiveContentsExist";
+        "HTTPStatusNotOK";
+        "SchemeNotHTTPOrHTTPS";
+        "Loading";
+        "WasGrantedMediaAccess";
+        "DisableForRenderFrameHostCalled";
+        "DomainNotAllowed";
+        "HTTPMethodNotGET";
+        "SubframeIsNavigating";
+        "Timeout";
+        "CacheLimit";
+        "JavaScriptExecution";
+        "RendererProcessKilled";
+        "RendererProcessCrashed";
+        "SchedulerTrackedFeatureUsed";
+        "ConflictingBrowsingInstance";
+        "CacheFlushed";
+        "ServiceWorkerVersionActivation";
+        "SessionRestored";
+        "ServiceWorkerPostMessage";
+        "EnteredBackForwardCacheBeforeServiceWorkerHostAdded";
+        "RenderFrameHostReused_SameSite";
+        "RenderFrameHostReused_CrossSite";
+        "ServiceWorkerClaim";
+        "IgnoreEventAndEvict";
+        "HaveInnerContents";
+        "TimeoutPuttingInCache";
+        "BackForwardCacheDisabledByLowMemory";
+        "BackForwardCacheDisabledByCommandLine";
+        "NetworkRequestDatapipeDrainedAsBytesConsumer";
+        "NetworkRequestRedirected";
+        "NetworkRequestTimeout";
+        "NetworkExceedsBufferLimit";
+        "NavigationCancelledWhileRestoring";
+        "NotMostRecentNavigationEntry";
+        "BackForwardCacheDisabledForPrerender";
+        "UserAgentOverrideDiffers";
+        "ForegroundCacheLimit";
+        "ForwardCacheDisabled";
+        "BrowsingInstanceNotSwapped";
+        "BackForwardCacheDisabledForDelegate";
+        "UnloadHandlerExistsInMainFrame";
+        "UnloadHandlerExistsInSubFrame";
+        "ServiceWorkerUnregistration";
+        "CacheControlNoStore";
+        "CacheControlNoStoreCookieModified";
+        "CacheControlNoStoreHTTPOnlyCookieModified";
+        "NoResponseHead";
+        "Unknown";
+        "ActivationNavigationsDisallowedForBug1234857";
+        "ErrorDocument";
+        "FencedFramesEmbedder";
+        "CookieDisabled";
+        "HTTPAuthRequired";
+        "CookieFlushed";
+        "BroadcastChannelOnMessage";
+        "WebViewSettingsChanged";
+        "WebViewJavaScriptObjectChanged";
+        "WebViewMessageListenerInjected";
+        "WebViewSafeBrowsingAllowlistChanged";
+        "WebViewDocumentStartJavascriptChanged";
+        "WebSocket";
+        "WebTransport";
+        "WebRTC";
+        "MainResourceHasCacheControlNoStore";
+        "MainResourceHasCacheControlNoCache";
+        "SubresourceHasCacheControlNoStore";
+        "SubresourceHasCacheControlNoCache";
+        "ContainsPlugins";
+        "DocumentLoaded";
+        "OutstandingNetworkRequestOthers";
+        "RequestedMIDIPermission";
+        "RequestedAudioCapturePermission";
+        "RequestedVideoCapturePermission";
+        "RequestedBackForwardCacheBlockedSensors";
+        "RequestedBackgroundWorkPermission";
+        "BroadcastChannel";
+        "WebXR";
+        "SharedWorker";
+        "SharedWorkerMessage";
+        "SharedWorkerWithNoActiveClient";
+        "WebLocks";
+        "WebLocksContention";
+        "WebHID";
+        "WebBluetooth";
+        "WebShare";
+        "RequestedStorageAccessGrant";
+        "WebNfc";
+        "OutstandingNetworkRequestFetch";
+        "OutstandingNetworkRequestXHR";
+        "AppBanner";
+        "Printing";
+        "WebDatabase";
+        "PictureInPicture";
+        "SpeechRecognizer";
+        "IdleManager";
+        "PaymentManager";
+        "SpeechSynthesis";
+        "KeyboardLock";
+        "WebOTPService";
+        "OutstandingNetworkRequestDirectSocket";
+        "InjectedJavascript";
+        "InjectedStyleSheet";
+        "KeepaliveRequest";
+        "IndexedDBEvent";
+        "Dummy";
+        "JsNetworkRequestReceivedCacheControlNoStoreResource";
+        "WebRTCUsedWithCCNS";
+        "WebTransportUsedWithCCNS";
+        "WebSocketUsedWithCCNS";
+        "SmartCard";
+        "LiveMediaStreamTrack";
+        "UnloadHandler";
+        "ParserAborted";
+        "ContentSecurityHandler";
+        "ContentWebAuthenticationAPI";
+        "ContentFileChooser";
+        "ContentSerial";
+        "ContentFileSystemAccess";
+        "ContentMediaDevicesDispatcherHost";
+        "ContentWebBluetooth";
+        "ContentWebUSB";
+        "ContentMediaSessionService";
+        "ContentScreenReader";
+        "ContentDiscarded";
+        "EmbedderPopupBlockerTabHelper";
+        "EmbedderSafeBrowsingTriggeredPopupBlocker";
+        "EmbedderSafeBrowsingThreatDetails";
+        "EmbedderAppBannerManager";
+        "EmbedderDomDistillerViewerSource";
+        "EmbedderDomDistillerSelfDeletingRequestDelegate";
+        "EmbedderOomInterventionTabHelper";
+        "EmbedderOfflinePage";
+        "EmbedderChromePasswordManagerClientBindCredentialManager";
+        "EmbedderPermissionRequestManager";
+        "EmbedderModalDialog";
+        "EmbedderExtensions";
+        "EmbedderExtensionMessaging";
+        "EmbedderExtensionMessagingForOpenPort";
+        "EmbedderExtensionSentMessageToCachedFrame";
+        "EmbedderExtensionFrame";
+        "EmbedderPrivilegedWebContents";
+        "RequestedByWebViewClient";
+        "PostMessageByWebViewClient";
+        "CacheControlNoStoreDeviceBoundSessionTerminated";
+        "CacheLimitPrunedOnModerateMemoryPressure";
+        "CacheLimitPrunedOnCriticalMemoryPressure";
+      ]
 let () =
-  check_enum "Page.BackForwardCacheNotRestoredReasonType" Cdp.Page.back_forward_cache_not_restored_reason_type_of_json
-    Cdp.Page.back_forward_cache_not_restored_reason_type_to_json
-    (fun (value : Cdp.Page.back_forward_cache_not_restored_reason_type) ->
+  check_enum ~name:"Page.BackForwardCacheNotRestoredReasonType"
+    ~of_json:Cdp.Page.back_forward_cache_not_restored_reason_type_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_reason_type_to_json
+    ~is_other:(fun (value : Cdp.Page.back_forward_cache_not_restored_reason_type) ->
       match value with
       | Cdp.Page.Other _ -> true
       | _known -> false)
-    [ "SupportPending"; "PageSupportNeeded"; "Circumstantial" ]
+    ~values:[ "SupportPending"; "PageSupportNeeded"; "Circumstantial" ]
 let () =
-  check_enum "Page.Capture_screenshot.format" Cdp.Page.Capture_screenshot.format_of_json
-    Cdp.Page.Capture_screenshot.format_to_json
-    (fun (value : Cdp.Page.Capture_screenshot.format) ->
+  check_enum ~name:"Page.Capture_screenshot.format" ~of_json:Cdp.Page.Capture_screenshot.format_of_json
+    ~to_json:Cdp.Page.Capture_screenshot.format_to_json
+    ~is_other:(fun (value : Cdp.Page.Capture_screenshot.format) ->
       match value with
       | Cdp.Page.Capture_screenshot.Other _ -> true
       | _known -> false)
-    [ "jpeg"; "png"; "webp" ]
+    ~values:[ "jpeg"; "png"; "webp" ]
 let () =
-  check_enum "Page.Capture_snapshot.format" Cdp.Page.Capture_snapshot.format_of_json
-    Cdp.Page.Capture_snapshot.format_to_json
-    (fun (value : Cdp.Page.Capture_snapshot.format) ->
+  check_enum ~name:"Page.Capture_snapshot.format" ~of_json:Cdp.Page.Capture_snapshot.format_of_json
+    ~to_json:Cdp.Page.Capture_snapshot.format_to_json
+    ~is_other:(fun (value : Cdp.Page.Capture_snapshot.format) ->
       match value with
       | Cdp.Page.Capture_snapshot.Other _ -> true
       | _known -> false)
-    [ "mhtml" ]
+    ~values:[ "mhtml" ]
 let () =
-  check_enum "Page.Print_to_pdf.transferMode" Cdp.Page.Print_to_pdf.transfer_mode_of_json
-    Cdp.Page.Print_to_pdf.transfer_mode_to_json
-    (fun (value : Cdp.Page.Print_to_pdf.transfer_mode) ->
+  check_enum ~name:"Page.Print_to_pdf.transferMode" ~of_json:Cdp.Page.Print_to_pdf.transfer_mode_of_json
+    ~to_json:Cdp.Page.Print_to_pdf.transfer_mode_to_json
+    ~is_other:(fun (value : Cdp.Page.Print_to_pdf.transfer_mode) ->
       match value with
       | Cdp.Page.Print_to_pdf.Other _ -> true
       | _known -> false)
-    [ "ReturnAsBase64"; "ReturnAsStream" ]
+    ~values:[ "ReturnAsBase64"; "ReturnAsStream" ]
 let () =
-  check_enum "Page.Set_download_behavior.behavior" Cdp.Page.Set_download_behavior.behavior_of_json
-    Cdp.Page.Set_download_behavior.behavior_to_json
-    (fun (value : Cdp.Page.Set_download_behavior.behavior) ->
+  check_enum ~name:"Page.Set_download_behavior.behavior" ~of_json:Cdp.Page.Set_download_behavior.behavior_of_json
+    ~to_json:Cdp.Page.Set_download_behavior.behavior_to_json
+    ~is_other:(fun (value : Cdp.Page.Set_download_behavior.behavior) ->
       match value with
       | Cdp.Page.Set_download_behavior.Other _ -> true
       | _known -> false)
-    [ "deny"; "allow"; "default" ]
+    ~values:[ "deny"; "allow"; "default" ]
 let () =
-  check_enum "Page.Set_touch_emulation_enabled.configuration" Cdp.Page.Set_touch_emulation_enabled.configuration_of_json
-    Cdp.Page.Set_touch_emulation_enabled.configuration_to_json
-    (fun (value : Cdp.Page.Set_touch_emulation_enabled.configuration) ->
+  check_enum ~name:"Page.Set_touch_emulation_enabled.configuration"
+    ~of_json:Cdp.Page.Set_touch_emulation_enabled.configuration_of_json
+    ~to_json:Cdp.Page.Set_touch_emulation_enabled.configuration_to_json
+    ~is_other:(fun (value : Cdp.Page.Set_touch_emulation_enabled.configuration) ->
       match value with
       | Cdp.Page.Set_touch_emulation_enabled.Other _ -> true
       | _known -> false)
-    [ "mobile"; "desktop" ]
+    ~values:[ "mobile"; "desktop" ]
 let () =
-  check_enum "Page.Start_screencast.format" Cdp.Page.Start_screencast.format_of_json
-    Cdp.Page.Start_screencast.format_to_json
-    (fun (value : Cdp.Page.Start_screencast.format) ->
+  check_enum ~name:"Page.Start_screencast.format" ~of_json:Cdp.Page.Start_screencast.format_of_json
+    ~to_json:Cdp.Page.Start_screencast.format_to_json
+    ~is_other:(fun (value : Cdp.Page.Start_screencast.format) ->
       match value with
       | Cdp.Page.Start_screencast.Other _ -> true
       | _known -> false)
-    [ "jpeg"; "png" ]
+    ~values:[ "jpeg"; "png" ]
 let () =
-  check_enum "Page.Start_screen_recording.captureArea" Cdp.Page.Start_screen_recording.capture_area_of_json
-    Cdp.Page.Start_screen_recording.capture_area_to_json
-    (fun (value : Cdp.Page.Start_screen_recording.capture_area) ->
+  check_enum ~name:"Page.Start_screen_recording.captureArea"
+    ~of_json:Cdp.Page.Start_screen_recording.capture_area_of_json
+    ~to_json:Cdp.Page.Start_screen_recording.capture_area_to_json
+    ~is_other:(fun (value : Cdp.Page.Start_screen_recording.capture_area) ->
       match value with
       | Cdp.Page.Start_screen_recording.Other _ -> true
       | _known -> false)
-    [ "target"; "browserWindow" ]
+    ~values:[ "target"; "browserWindow" ]
 let () =
-  check_enum "Page.Set_web_lifecycle_state.state" Cdp.Page.Set_web_lifecycle_state.state_of_json
-    Cdp.Page.Set_web_lifecycle_state.state_to_json
-    (fun (value : Cdp.Page.Set_web_lifecycle_state.state) ->
+  check_enum ~name:"Page.Set_web_lifecycle_state.state" ~of_json:Cdp.Page.Set_web_lifecycle_state.state_of_json
+    ~to_json:Cdp.Page.Set_web_lifecycle_state.state_to_json
+    ~is_other:(fun (value : Cdp.Page.Set_web_lifecycle_state.state) ->
       match value with
       | Cdp.Page.Set_web_lifecycle_state.Other _ -> true
       | _known -> false)
-    [ "frozen"; "active" ]
+    ~values:[ "frozen"; "active" ]
 let () =
-  check_enum "Page.Set_spc_transaction_mode.mode" Cdp.Page.Set_spc_transaction_mode.mode_of_json
-    Cdp.Page.Set_spc_transaction_mode.mode_to_json
-    (fun (value : Cdp.Page.Set_spc_transaction_mode.mode) ->
+  check_enum ~name:"Page.Set_spc_transaction_mode.mode" ~of_json:Cdp.Page.Set_spc_transaction_mode.mode_of_json
+    ~to_json:Cdp.Page.Set_spc_transaction_mode.mode_to_json
+    ~is_other:(fun (value : Cdp.Page.Set_spc_transaction_mode.mode) ->
       match value with
       | Cdp.Page.Set_spc_transaction_mode.Other _ -> true
       | _known -> false)
-    [ "none"; "autoAccept"; "autoChooseToAuthAnotherWay"; "autoReject"; "autoOptOut" ]
+    ~values:[ "none"; "autoAccept"; "autoChooseToAuthAnotherWay"; "autoReject"; "autoOptOut" ]
 let () =
-  check_enum "Page.Set_rph_registration_mode.mode" Cdp.Page.Set_rph_registration_mode.mode_of_json
-    Cdp.Page.Set_rph_registration_mode.mode_to_json
-    (fun (value : Cdp.Page.Set_rph_registration_mode.mode) ->
+  check_enum ~name:"Page.Set_rph_registration_mode.mode" ~of_json:Cdp.Page.Set_rph_registration_mode.mode_of_json
+    ~to_json:Cdp.Page.Set_rph_registration_mode.mode_to_json
+    ~is_other:(fun (value : Cdp.Page.Set_rph_registration_mode.mode) ->
       match value with
       | Cdp.Page.Set_rph_registration_mode.Other _ -> true
       | _known -> false)
-    [ "none"; "autoAccept"; "autoReject" ]
+    ~values:[ "none"; "autoAccept"; "autoReject" ]
 let () =
-  check_enum "Page.File_chooser_opened.mode" Cdp.Page.File_chooser_opened.mode_of_json
-    Cdp.Page.File_chooser_opened.mode_to_json
-    (fun (value : Cdp.Page.File_chooser_opened.mode) ->
+  check_enum ~name:"Page.File_chooser_opened.mode" ~of_json:Cdp.Page.File_chooser_opened.mode_of_json
+    ~to_json:Cdp.Page.File_chooser_opened.mode_to_json
+    ~is_other:(fun (value : Cdp.Page.File_chooser_opened.mode) ->
       match value with
       | Cdp.Page.File_chooser_opened.Other _ -> true
       | _known -> false)
-    [ "selectSingle"; "selectMultiple" ]
+    ~values:[ "selectSingle"; "selectMultiple" ]
 let () =
-  check_enum "Page.Frame_detached.reason" Cdp.Page.Frame_detached.reason_of_json Cdp.Page.Frame_detached.reason_to_json
-    (fun (value : Cdp.Page.Frame_detached.reason) ->
+  check_enum ~name:"Page.Frame_detached.reason" ~of_json:Cdp.Page.Frame_detached.reason_of_json
+    ~to_json:Cdp.Page.Frame_detached.reason_to_json
+    ~is_other:(fun (value : Cdp.Page.Frame_detached.reason) ->
       match value with
       | Cdp.Page.Frame_detached.Other _ -> true
       | _known -> false)
-    [ "remove"; "swap" ]
+    ~values:[ "remove"; "swap" ]
 let () =
-  check_enum "Page.Frame_started_navigating.navigationType"
-    Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type_of_json
-    Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type_to_json
-    (fun (value : Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type) ->
+  check_enum ~name:"Page.Frame_started_navigating.navigationType"
+    ~of_json:Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type_of_json
+    ~to_json:Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type_to_json
+    ~is_other:(fun (value : Cdp.Page.Frame_started_navigating.frame_started_navigating_navigation_type) ->
       match value with
       | Cdp.Page.Frame_started_navigating.Other _ -> true
       | _known -> false)
-    [
-      "reload";
-      "reloadBypassingCache";
-      "restore";
-      "restoreWithPost";
-      "historySameDocument";
-      "historyDifferentDocument";
-      "sameDocument";
-      "differentDocument";
-    ]
+    ~values:
+      [
+        "reload";
+        "reloadBypassingCache";
+        "restore";
+        "restoreWithPost";
+        "historySameDocument";
+        "historyDifferentDocument";
+        "sameDocument";
+        "differentDocument";
+      ]
 let () =
-  check_enum "Page.Download_progress.state" Cdp.Page.Download_progress.state_of_json
-    Cdp.Page.Download_progress.state_to_json
-    (fun (value : Cdp.Page.Download_progress.state) ->
+  check_enum ~name:"Page.Download_progress.state" ~of_json:Cdp.Page.Download_progress.state_of_json
+    ~to_json:Cdp.Page.Download_progress.state_to_json
+    ~is_other:(fun (value : Cdp.Page.Download_progress.state) ->
       match value with
       | Cdp.Page.Download_progress.Other _ -> true
       | _known -> false)
-    [ "inProgress"; "completed"; "canceled" ]
+    ~values:[ "inProgress"; "completed"; "canceled" ]
 let () =
-  check_enum "Page.Navigated_within_document.navigationType"
-    Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type_of_json
-    Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type_to_json
-    (fun (value : Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type) ->
+  check_enum ~name:"Page.Navigated_within_document.navigationType"
+    ~of_json:Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type_of_json
+    ~to_json:Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type_to_json
+    ~is_other:(fun (value : Cdp.Page.Navigated_within_document.navigated_within_document_navigation_type) ->
       match value with
       | Cdp.Page.Navigated_within_document.Other _ -> true
       | _known -> false)
-    [ "fragment"; "historyApi"; "other" ]
+    ~values:[ "fragment"; "historyApi"; "other" ]
 let () =
-  check_enum "Security.MixedContentType" Cdp.Security.mixed_content_type_of_json Cdp.Security.mixed_content_type_to_json
-    (fun (value : Cdp.Security.mixed_content_type) ->
+  check_enum ~name:"Security.MixedContentType" ~of_json:Cdp.Security.mixed_content_type_of_json
+    ~to_json:Cdp.Security.mixed_content_type_to_json
+    ~is_other:(fun (value : Cdp.Security.mixed_content_type) ->
       match value with
       | Cdp.Security.Other _ -> true
       | _known -> false)
-    [ "blockable"; "optionally-blockable"; "none" ]
+    ~values:[ "blockable"; "optionally-blockable"; "none" ]
 let () =
-  check_enum "Security.SecurityState" Cdp.Security.security_state_of_json Cdp.Security.security_state_to_json
-    (fun (value : Cdp.Security.security_state) ->
+  check_enum ~name:"Security.SecurityState" ~of_json:Cdp.Security.security_state_of_json
+    ~to_json:Cdp.Security.security_state_to_json
+    ~is_other:(fun (value : Cdp.Security.security_state) ->
       match value with
       | Cdp.Security.Other _ -> true
       | _known -> false)
-    [ "unknown"; "neutral"; "insecure"; "secure"; "info"; "insecure-broken" ]
+    ~values:[ "unknown"; "neutral"; "insecure"; "secure"; "info"; "insecure-broken" ]
 let () =
-  check_enum "Security.SafetyTipStatus" Cdp.Security.safety_tip_status_of_json Cdp.Security.safety_tip_status_to_json
-    (fun (value : Cdp.Security.safety_tip_status) ->
+  check_enum ~name:"Security.SafetyTipStatus" ~of_json:Cdp.Security.safety_tip_status_of_json
+    ~to_json:Cdp.Security.safety_tip_status_to_json
+    ~is_other:(fun (value : Cdp.Security.safety_tip_status) ->
       match value with
       | Cdp.Security.Other _ -> true
       | _known -> false)
-    [ "badReputation"; "lookalike" ]
+    ~values:[ "badReputation"; "lookalike" ]
 let () =
-  check_enum "Security.CertificateErrorAction" Cdp.Security.certificate_error_action_of_json
-    Cdp.Security.certificate_error_action_to_json
-    (fun (value : Cdp.Security.certificate_error_action) ->
+  check_enum ~name:"Security.CertificateErrorAction" ~of_json:Cdp.Security.certificate_error_action_of_json
+    ~to_json:Cdp.Security.certificate_error_action_to_json
+    ~is_other:(fun (value : Cdp.Security.certificate_error_action) ->
       match value with
       | Cdp.Security.Other _ -> true
       | _known -> false)
-    [ "continue"; "cancel" ]
+    ~values:[ "continue"; "cancel" ]
 let () =
-  check_enum "Target.WindowState" Cdp.Target.window_state_of_json Cdp.Target.window_state_to_json
-    (fun (value : Cdp.Target.window_state) ->
+  check_enum ~name:"Target.WindowState" ~of_json:Cdp.Target.window_state_of_json
+    ~to_json:Cdp.Target.window_state_to_json
+    ~is_other:(fun (value : Cdp.Target.window_state) ->
       match value with
       | Cdp.Target.Other _ -> true
       | _known -> false)
-    [ "normal"; "minimized"; "maximized"; "fullscreen" ]
+    ~values:[ "normal"; "minimized"; "maximized"; "fullscreen" ]
 let () =
-  check_enum "Debugger.Scope.type" Cdp.Debugger.scope_type_of_json Cdp.Debugger.scope_type_to_json
-    (fun (value : Cdp.Debugger.scope_type) ->
+  check_enum ~name:"Debugger.Scope.type" ~of_json:Cdp.Debugger.scope_type_of_json
+    ~to_json:Cdp.Debugger.scope_type_to_json
+    ~is_other:(fun (value : Cdp.Debugger.scope_type) ->
       match value with
       | Cdp.Debugger.Other _ -> true
       | _known -> false)
-    [ "global"; "local"; "with"; "closure"; "catch"; "block"; "script"; "eval"; "module"; "wasm-expression-stack" ]
+    ~values:
+      [ "global"; "local"; "with"; "closure"; "catch"; "block"; "script"; "eval"; "module"; "wasm-expression-stack" ]
 let () =
-  check_enum "Debugger.Scope.emptyReason" Cdp.Debugger.scope_empty_reason_of_json
-    Cdp.Debugger.scope_empty_reason_to_json
-    (fun (value : Cdp.Debugger.scope_empty_reason) ->
+  check_enum ~name:"Debugger.Scope.emptyReason" ~of_json:Cdp.Debugger.scope_empty_reason_of_json
+    ~to_json:Cdp.Debugger.scope_empty_reason_to_json
+    ~is_other:(fun (value : Cdp.Debugger.scope_empty_reason) ->
       match value with
       | Cdp.Debugger.Other _ -> true
       | _known -> false)
-    [ "no-variables"; "all-unavailable" ]
+    ~values:[ "no-variables"; "all-unavailable" ]
 let () =
-  check_enum "Debugger.BreakLocation.type" Cdp.Debugger.break_location_type_of_json
-    Cdp.Debugger.break_location_type_to_json
-    (fun (value : Cdp.Debugger.break_location_type) ->
+  check_enum ~name:"Debugger.BreakLocation.type" ~of_json:Cdp.Debugger.break_location_type_of_json
+    ~to_json:Cdp.Debugger.break_location_type_to_json
+    ~is_other:(fun (value : Cdp.Debugger.break_location_type) ->
       match value with
       | Cdp.Debugger.Other _ -> true
       | _known -> false)
-    [ "debuggerStatement"; "call"; "return" ]
+    ~values:[ "debuggerStatement"; "call"; "return" ]
 let () =
-  check_enum "Debugger.ScriptLanguage" Cdp.Debugger.script_language_of_json Cdp.Debugger.script_language_to_json
-    (fun (value : Cdp.Debugger.script_language) ->
+  check_enum ~name:"Debugger.ScriptLanguage" ~of_json:Cdp.Debugger.script_language_of_json
+    ~to_json:Cdp.Debugger.script_language_to_json
+    ~is_other:(fun (value : Cdp.Debugger.script_language) ->
       match value with
       | Cdp.Debugger.Other _ -> true
       | _known -> false)
-    [ "JavaScript"; "WebAssembly" ]
+    ~values:[ "JavaScript"; "WebAssembly" ]
 let () =
-  check_enum "Debugger.DebugSymbols.type" Cdp.Debugger.debug_symbols_type_of_json
-    Cdp.Debugger.debug_symbols_type_to_json
-    (fun (value : Cdp.Debugger.debug_symbols_type) ->
+  check_enum ~name:"Debugger.DebugSymbols.type" ~of_json:Cdp.Debugger.debug_symbols_type_of_json
+    ~to_json:Cdp.Debugger.debug_symbols_type_to_json
+    ~is_other:(fun (value : Cdp.Debugger.debug_symbols_type) ->
       match value with
       | Cdp.Debugger.Other _ -> true
       | _known -> false)
-    [ "SourceMap"; "EmbeddedDWARF"; "ExternalDWARF" ]
+    ~values:[ "SourceMap"; "EmbeddedDWARF"; "ExternalDWARF" ]
 let () =
-  check_enum "Debugger.Continue_to_location.targetCallFrames"
-    Cdp.Debugger.Continue_to_location.target_call_frames_of_json
-    Cdp.Debugger.Continue_to_location.target_call_frames_to_json
-    (fun (value : Cdp.Debugger.Continue_to_location.target_call_frames) ->
+  check_enum ~name:"Debugger.Continue_to_location.targetCallFrames"
+    ~of_json:Cdp.Debugger.Continue_to_location.target_call_frames_of_json
+    ~to_json:Cdp.Debugger.Continue_to_location.target_call_frames_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Continue_to_location.target_call_frames) ->
       match value with
       | Cdp.Debugger.Continue_to_location.Other _ -> true
       | _known -> false)
-    [ "any"; "current" ]
+    ~values:[ "any"; "current" ]
 let () =
-  check_enum "Debugger.Restart_frame.mode" Cdp.Debugger.Restart_frame.mode_of_json
-    Cdp.Debugger.Restart_frame.mode_to_json
-    (fun (value : Cdp.Debugger.Restart_frame.mode) ->
+  check_enum ~name:"Debugger.Restart_frame.mode" ~of_json:Cdp.Debugger.Restart_frame.mode_of_json
+    ~to_json:Cdp.Debugger.Restart_frame.mode_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Restart_frame.mode) ->
       match value with
       | Cdp.Debugger.Restart_frame.Other _ -> true
       | _known -> false)
-    [ "StepInto" ]
+    ~values:[ "StepInto" ]
 let () =
-  check_enum "Debugger.Set_instrumentation_breakpoint.instrumentation"
-    Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation_of_json
-    Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation_to_json
-    (fun (value : Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation) ->
+  check_enum ~name:"Debugger.Set_instrumentation_breakpoint.instrumentation"
+    ~of_json:Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation_of_json
+    ~to_json:Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Set_instrumentation_breakpoint.instrumentation) ->
       match value with
       | Cdp.Debugger.Set_instrumentation_breakpoint.Other _ -> true
       | _known -> false)
-    [ "beforeScriptExecution"; "beforeScriptWithSourceMapExecution" ]
+    ~values:[ "beforeScriptExecution"; "beforeScriptWithSourceMapExecution" ]
 let () =
-  check_enum "Debugger.Set_pause_on_exceptions.state" Cdp.Debugger.Set_pause_on_exceptions.state_of_json
-    Cdp.Debugger.Set_pause_on_exceptions.state_to_json
-    (fun (value : Cdp.Debugger.Set_pause_on_exceptions.state) ->
+  check_enum ~name:"Debugger.Set_pause_on_exceptions.state" ~of_json:Cdp.Debugger.Set_pause_on_exceptions.state_of_json
+    ~to_json:Cdp.Debugger.Set_pause_on_exceptions.state_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Set_pause_on_exceptions.state) ->
       match value with
       | Cdp.Debugger.Set_pause_on_exceptions.Other _ -> true
       | _known -> false)
-    [ "none"; "caught"; "uncaught"; "all" ]
+    ~values:[ "none"; "caught"; "uncaught"; "all" ]
 let () =
-  check_enum "Debugger.Set_script_source.status" Cdp.Debugger.Set_script_source.status_of_json
-    Cdp.Debugger.Set_script_source.status_to_json
-    (fun (value : Cdp.Debugger.Set_script_source.status) ->
+  check_enum ~name:"Debugger.Set_script_source.status" ~of_json:Cdp.Debugger.Set_script_source.status_of_json
+    ~to_json:Cdp.Debugger.Set_script_source.status_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Set_script_source.status) ->
       match value with
       | Cdp.Debugger.Set_script_source.Other _ -> true
       | _known -> false)
-    [ "Ok"; "CompileError"; "BlockedByActiveGenerator"; "BlockedByActiveFunction"; "BlockedByTopLevelEsModuleChange" ]
+    ~values:
+      [ "Ok"; "CompileError"; "BlockedByActiveGenerator"; "BlockedByActiveFunction"; "BlockedByTopLevelEsModuleChange" ]
 let () =
-  check_enum "Debugger.Paused.reason" Cdp.Debugger.Paused.reason_of_json Cdp.Debugger.Paused.reason_to_json
-    (fun (value : Cdp.Debugger.Paused.reason) ->
+  check_enum ~name:"Debugger.Paused.reason" ~of_json:Cdp.Debugger.Paused.reason_of_json
+    ~to_json:Cdp.Debugger.Paused.reason_to_json
+    ~is_other:(fun (value : Cdp.Debugger.Paused.reason) ->
       match value with
       | Cdp.Debugger.Paused.Other _ -> true
       | _known -> false)
-    [
-      "ambiguous";
-      "assert";
-      "CSPViolation";
-      "debugCommand";
-      "DOM";
-      "EventListener";
-      "exception";
-      "instrumentation";
-      "OOM";
-      "other";
-      "promiseRejection";
-      "XHR";
-      "step";
-    ]
+    ~values:
+      [
+        "ambiguous";
+        "assert";
+        "CSPViolation";
+        "debugCommand";
+        "DOM";
+        "EventListener";
+        "exception";
+        "instrumentation";
+        "OOM";
+        "other";
+        "promiseRejection";
+        "XHR";
+        "step";
+      ]
 let () =
-  check_enum "Runtime.SerializationOptions.serialization" Cdp.Runtime.serialization_options_serialization_of_json
-    Cdp.Runtime.serialization_options_serialization_to_json
-    (fun (value : Cdp.Runtime.serialization_options_serialization) ->
+  check_enum ~name:"Runtime.SerializationOptions.serialization"
+    ~of_json:Cdp.Runtime.serialization_options_serialization_of_json
+    ~to_json:Cdp.Runtime.serialization_options_serialization_to_json
+    ~is_other:(fun (value : Cdp.Runtime.serialization_options_serialization) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [ "deep"; "json"; "idOnly" ]
+    ~values:[ "deep"; "json"; "idOnly" ]
 let () =
-  check_enum "Runtime.DeepSerializedValue.type" Cdp.Runtime.deep_serialized_value_type_of_json
-    Cdp.Runtime.deep_serialized_value_type_to_json
-    (fun (value : Cdp.Runtime.deep_serialized_value_type) ->
+  check_enum ~name:"Runtime.DeepSerializedValue.type" ~of_json:Cdp.Runtime.deep_serialized_value_type_of_json
+    ~to_json:Cdp.Runtime.deep_serialized_value_type_to_json
+    ~is_other:(fun (value : Cdp.Runtime.deep_serialized_value_type) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [
-      "undefined";
-      "null";
-      "string";
-      "number";
-      "boolean";
-      "bigint";
-      "regexp";
-      "date";
-      "symbol";
-      "array";
-      "object";
-      "function";
-      "map";
-      "set";
-      "weakmap";
-      "weakset";
-      "error";
-      "proxy";
-      "promise";
-      "typedarray";
-      "arraybuffer";
-      "node";
-      "window";
-      "generator";
-    ]
+    ~values:
+      [
+        "undefined";
+        "null";
+        "string";
+        "number";
+        "boolean";
+        "bigint";
+        "regexp";
+        "date";
+        "symbol";
+        "array";
+        "object";
+        "function";
+        "map";
+        "set";
+        "weakmap";
+        "weakset";
+        "error";
+        "proxy";
+        "promise";
+        "typedarray";
+        "arraybuffer";
+        "node";
+        "window";
+        "generator";
+      ]
 let () =
-  check_enum "Runtime.RemoteObject.type" Cdp.Runtime.remote_object_type_of_json Cdp.Runtime.remote_object_type_to_json
-    (fun (value : Cdp.Runtime.remote_object_type) ->
+  check_enum ~name:"Runtime.RemoteObject.type" ~of_json:Cdp.Runtime.remote_object_type_of_json
+    ~to_json:Cdp.Runtime.remote_object_type_to_json
+    ~is_other:(fun (value : Cdp.Runtime.remote_object_type) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "bigint" ]
+    ~values:[ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "bigint" ]
 let () =
-  check_enum "Runtime.RemoteObject.subtype" Cdp.Runtime.remote_object_subtype_of_json
-    Cdp.Runtime.remote_object_subtype_to_json
-    (fun (value : Cdp.Runtime.remote_object_subtype) ->
+  check_enum ~name:"Runtime.RemoteObject.subtype" ~of_json:Cdp.Runtime.remote_object_subtype_of_json
+    ~to_json:Cdp.Runtime.remote_object_subtype_to_json
+    ~is_other:(fun (value : Cdp.Runtime.remote_object_subtype) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [
-      "array";
-      "null";
-      "node";
-      "regexp";
-      "date";
-      "map";
-      "set";
-      "weakmap";
-      "weakset";
-      "iterator";
-      "generator";
-      "error";
-      "proxy";
-      "promise";
-      "typedarray";
-      "arraybuffer";
-      "dataview";
-      "webassemblymemory";
-      "wasmvalue";
-      "deferredmodule";
-      "trustedtype";
-    ]
+    ~values:
+      [
+        "array";
+        "null";
+        "node";
+        "regexp";
+        "date";
+        "map";
+        "set";
+        "weakmap";
+        "weakset";
+        "iterator";
+        "generator";
+        "error";
+        "proxy";
+        "promise";
+        "typedarray";
+        "arraybuffer";
+        "dataview";
+        "webassemblymemory";
+        "wasmvalue";
+        "deferredmodule";
+        "trustedtype";
+      ]
 let () =
-  check_enum "Runtime.ObjectPreview.type" Cdp.Runtime.object_preview_type_of_json
-    Cdp.Runtime.object_preview_type_to_json
-    (fun (value : Cdp.Runtime.object_preview_type) ->
+  check_enum ~name:"Runtime.ObjectPreview.type" ~of_json:Cdp.Runtime.object_preview_type_of_json
+    ~to_json:Cdp.Runtime.object_preview_type_to_json
+    ~is_other:(fun (value : Cdp.Runtime.object_preview_type) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "bigint" ]
+    ~values:[ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "bigint" ]
 let () =
-  check_enum "Runtime.ObjectPreview.subtype" Cdp.Runtime.object_preview_subtype_of_json
-    Cdp.Runtime.object_preview_subtype_to_json
-    (fun (value : Cdp.Runtime.object_preview_subtype) ->
+  check_enum ~name:"Runtime.ObjectPreview.subtype" ~of_json:Cdp.Runtime.object_preview_subtype_of_json
+    ~to_json:Cdp.Runtime.object_preview_subtype_to_json
+    ~is_other:(fun (value : Cdp.Runtime.object_preview_subtype) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [
-      "array";
-      "null";
-      "node";
-      "regexp";
-      "date";
-      "map";
-      "set";
-      "weakmap";
-      "weakset";
-      "iterator";
-      "generator";
-      "error";
-      "proxy";
-      "promise";
-      "typedarray";
-      "arraybuffer";
-      "dataview";
-      "webassemblymemory";
-      "wasmvalue";
-      "deferredmodule";
-      "trustedtype";
-    ]
+    ~values:
+      [
+        "array";
+        "null";
+        "node";
+        "regexp";
+        "date";
+        "map";
+        "set";
+        "weakmap";
+        "weakset";
+        "iterator";
+        "generator";
+        "error";
+        "proxy";
+        "promise";
+        "typedarray";
+        "arraybuffer";
+        "dataview";
+        "webassemblymemory";
+        "wasmvalue";
+        "deferredmodule";
+        "trustedtype";
+      ]
 let () =
-  check_enum "Runtime.PropertyPreview.type" Cdp.Runtime.property_preview_type_of_json
-    Cdp.Runtime.property_preview_type_to_json
-    (fun (value : Cdp.Runtime.property_preview_type) ->
+  check_enum ~name:"Runtime.PropertyPreview.type" ~of_json:Cdp.Runtime.property_preview_type_of_json
+    ~to_json:Cdp.Runtime.property_preview_type_to_json
+    ~is_other:(fun (value : Cdp.Runtime.property_preview_type) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "accessor"; "bigint" ]
+    ~values:[ "object"; "function"; "undefined"; "string"; "number"; "boolean"; "symbol"; "accessor"; "bigint" ]
 let () =
-  check_enum "Runtime.PropertyPreview.subtype" Cdp.Runtime.property_preview_subtype_of_json
-    Cdp.Runtime.property_preview_subtype_to_json
-    (fun (value : Cdp.Runtime.property_preview_subtype) ->
+  check_enum ~name:"Runtime.PropertyPreview.subtype" ~of_json:Cdp.Runtime.property_preview_subtype_of_json
+    ~to_json:Cdp.Runtime.property_preview_subtype_to_json
+    ~is_other:(fun (value : Cdp.Runtime.property_preview_subtype) ->
       match value with
       | Cdp.Runtime.Other _ -> true
       | _known -> false)
-    [
-      "array";
-      "null";
-      "node";
-      "regexp";
-      "date";
-      "map";
-      "set";
-      "weakmap";
-      "weakset";
-      "iterator";
-      "generator";
-      "error";
-      "proxy";
-      "promise";
-      "typedarray";
-      "arraybuffer";
-      "dataview";
-      "webassemblymemory";
-      "wasmvalue";
-      "deferredmodule";
-      "trustedtype";
-    ]
+    ~values:
+      [
+        "array";
+        "null";
+        "node";
+        "regexp";
+        "date";
+        "map";
+        "set";
+        "weakmap";
+        "weakset";
+        "iterator";
+        "generator";
+        "error";
+        "proxy";
+        "promise";
+        "typedarray";
+        "arraybuffer";
+        "dataview";
+        "webassemblymemory";
+        "wasmvalue";
+        "deferredmodule";
+        "trustedtype";
+      ]
 let () =
-  check_enum "Runtime.Console_api_called.type" Cdp.Runtime.Console_api_called.type__of_json
-    Cdp.Runtime.Console_api_called.type__to_json
-    (fun (value : Cdp.Runtime.Console_api_called.type_) ->
+  check_enum ~name:"Runtime.Console_api_called.type" ~of_json:Cdp.Runtime.Console_api_called.type__of_json
+    ~to_json:Cdp.Runtime.Console_api_called.type__to_json
+    ~is_other:(fun (value : Cdp.Runtime.Console_api_called.type_) ->
       match value with
       | Cdp.Runtime.Console_api_called.Other _ -> true
       | _known -> false)
-    [
-      "log";
-      "debug";
-      "info";
-      "error";
-      "warning";
-      "dir";
-      "dirxml";
-      "table";
-      "trace";
-      "clear";
-      "startGroup";
-      "startGroupCollapsed";
-      "endGroup";
-      "assert";
-      "profile";
-      "profileEnd";
-      "count";
-      "timeEnd";
-    ]
-let () =
-  check "Browser.BrowserContextID" Cdp.Base.Browser.Browser_context_id.of_json
-    Cdp.Base.Browser.Browser_context_id.to_json Cdp.Base.Browser.Browser_context_id.equal "\"sample\""
-let () =
-  check "Browser.WindowID" Cdp.Base.Browser.Window_id.of_json Cdp.Base.Browser.Window_id.to_json
-    Cdp.Base.Browser.Window_id.equal "7"
-let () =
-  check "Browser.WindowState" Cdp.Browser.window_state_of_json Cdp.Browser.window_state_to_json
-    Cdp.Browser.equal_window_state "\"normal\""
-let () =
-  check "Browser.Bounds" Cdp.Browser.bounds_of_json Cdp.Browser.bounds_to_json Cdp.Browser.equal_bounds
-    "{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}"
-let () =
-  check "Browser.PermissionType" Cdp.Browser.permission_type_of_json Cdp.Browser.permission_type_to_json
-    Cdp.Browser.equal_permission_type "\"ar\""
-let () =
-  check "Browser.PermissionSetting" Cdp.Browser.permission_setting_of_json Cdp.Browser.permission_setting_to_json
-    Cdp.Browser.equal_permission_setting "\"granted\""
-let () =
-  check "Browser.PermissionDescriptor" Cdp.Browser.permission_descriptor_of_json
-    Cdp.Browser.permission_descriptor_to_json Cdp.Browser.equal_permission_descriptor
-    "{\"name\":\"sample\",\"sysex\":true,\"userVisibleOnly\":true,\"allowWithoutSanitization\":true,\"allowWithoutGesture\":true,\"panTiltZoom\":true}"
-let () =
-  check "Browser.BrowserCommandId" Cdp.Browser.browser_command_id_of_json Cdp.Browser.browser_command_id_to_json
-    Cdp.Browser.equal_browser_command_id "\"openTabSearch\""
-let () =
-  check "Browser.Bucket" Cdp.Browser.bucket_of_json Cdp.Browser.bucket_to_json Cdp.Browser.equal_bucket
-    "{\"low\":7,\"high\":7,\"count\":7}"
-let () =
-  check "Browser.Histogram" Cdp.Browser.histogram_of_json Cdp.Browser.histogram_to_json Cdp.Browser.equal_histogram
-    "{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}"
-let () =
-  check "Browser.Set_permission.params" Cdp.Browser.Set_permission.params_of_json
-    Cdp.Browser.Set_permission.params_to_json Cdp.Browser.Set_permission.equal_params
-    "{\"permission\":{\"name\":\"sample\",\"sysex\":true,\"userVisibleOnly\":true,\"allowWithoutSanitization\":true,\"allowWithoutGesture\":true,\"panTiltZoom\":true},\"setting\":\"granted\",\"origin\":\"sample\",\"embeddedOrigin\":\"sample\",\"browserContextId\":\"sample\"}"
-let () =
-  check "Browser.Grant_permissions.params" Cdp.Browser.Grant_permissions.params_of_json
-    Cdp.Browser.Grant_permissions.params_to_json Cdp.Browser.Grant_permissions.equal_params
-    "{\"permissions\":[\"ar\"],\"origin\":\"sample\",\"browserContextId\":\"sample\"}"
-let () =
-  check "Browser.Reset_permissions.params" Cdp.Browser.Reset_permissions.params_of_json
-    Cdp.Browser.Reset_permissions.params_to_json Cdp.Browser.Reset_permissions.equal_params
-    "{\"browserContextId\":\"sample\"}"
-let () =
-  check "Browser.Set_download_behavior.params" Cdp.Browser.Set_download_behavior.params_of_json
-    Cdp.Browser.Set_download_behavior.params_to_json Cdp.Browser.Set_download_behavior.equal_params
-    "{\"behavior\":\"deny\",\"browserContextId\":\"sample\",\"downloadPath\":\"sample\",\"eventsEnabled\":true}"
+    ~values:
+      [
+        "log";
+        "debug";
+        "info";
+        "error";
+        "warning";
+        "dir";
+        "dirxml";
+        "table";
+        "trace";
+        "clear";
+        "startGroup";
+        "startGroupCollapsed";
+        "endGroup";
+        "assert";
+        "profile";
+        "profileEnd";
+        "count";
+        "timeEnd";
+      ]
+let () =
+  check ~name:"Browser.BrowserContextID" ~of_json:Cdp.Base.Browser.Browser_context_id.of_json
+    ~to_json:Cdp.Base.Browser.Browser_context_id.to_json ~equal:Cdp.Base.Browser.Browser_context_id.equal
+    ~raw:"\"sample\""
+let () =
+  check ~name:"Browser.WindowID" ~of_json:Cdp.Base.Browser.Window_id.of_json ~to_json:Cdp.Base.Browser.Window_id.to_json
+    ~equal:Cdp.Base.Browser.Window_id.equal ~raw:"7"
+let () =
+  check ~name:"Browser.WindowState" ~of_json:Cdp.Browser.window_state_of_json ~to_json:Cdp.Browser.window_state_to_json
+    ~equal:Cdp.Browser.equal_window_state ~raw:"\"normal\""
+let () =
+  check ~name:"Browser.Bounds" ~of_json:Cdp.Browser.bounds_of_json ~to_json:Cdp.Browser.bounds_to_json
+    ~equal:Cdp.Browser.equal_bounds ~raw:"{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}"
+let () =
+  check ~name:"Browser.PermissionType" ~of_json:Cdp.Browser.permission_type_of_json
+    ~to_json:Cdp.Browser.permission_type_to_json ~equal:Cdp.Browser.equal_permission_type ~raw:"\"ar\""
+let () =
+  check ~name:"Browser.PermissionSetting" ~of_json:Cdp.Browser.permission_setting_of_json
+    ~to_json:Cdp.Browser.permission_setting_to_json ~equal:Cdp.Browser.equal_permission_setting ~raw:"\"granted\""
+let () =
+  check ~name:"Browser.PermissionDescriptor" ~of_json:Cdp.Browser.permission_descriptor_of_json
+    ~to_json:Cdp.Browser.permission_descriptor_to_json ~equal:Cdp.Browser.equal_permission_descriptor
+    ~raw:
+      "{\"name\":\"sample\",\"sysex\":true,\"userVisibleOnly\":true,\"allowWithoutSanitization\":true,\"allowWithoutGesture\":true,\"panTiltZoom\":true}"
+let () =
+  check ~name:"Browser.BrowserCommandId" ~of_json:Cdp.Browser.browser_command_id_of_json
+    ~to_json:Cdp.Browser.browser_command_id_to_json ~equal:Cdp.Browser.equal_browser_command_id ~raw:"\"openTabSearch\""
+let () =
+  check ~name:"Browser.Bucket" ~of_json:Cdp.Browser.bucket_of_json ~to_json:Cdp.Browser.bucket_to_json
+    ~equal:Cdp.Browser.equal_bucket ~raw:"{\"low\":7,\"high\":7,\"count\":7}"
+let () =
+  check ~name:"Browser.Histogram" ~of_json:Cdp.Browser.histogram_of_json ~to_json:Cdp.Browser.histogram_to_json
+    ~equal:Cdp.Browser.equal_histogram
+    ~raw:"{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}"
+let () =
+  check ~name:"Browser.Set_permission.params" ~of_json:Cdp.Browser.Set_permission.params_of_json
+    ~to_json:Cdp.Browser.Set_permission.params_to_json ~equal:Cdp.Browser.Set_permission.equal_params
+    ~raw:
+      "{\"permission\":{\"name\":\"sample\",\"sysex\":true,\"userVisibleOnly\":true,\"allowWithoutSanitization\":true,\"allowWithoutGesture\":true,\"panTiltZoom\":true},\"setting\":\"granted\",\"origin\":\"sample\",\"embeddedOrigin\":\"sample\",\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Browser.Grant_permissions.params" ~of_json:Cdp.Browser.Grant_permissions.params_of_json
+    ~to_json:Cdp.Browser.Grant_permissions.params_to_json ~equal:Cdp.Browser.Grant_permissions.equal_params
+    ~raw:"{\"permissions\":[\"ar\"],\"origin\":\"sample\",\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Browser.Reset_permissions.params" ~of_json:Cdp.Browser.Reset_permissions.params_of_json
+    ~to_json:Cdp.Browser.Reset_permissions.params_to_json ~equal:Cdp.Browser.Reset_permissions.equal_params
+    ~raw:"{\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Browser.Set_download_behavior.params" ~of_json:Cdp.Browser.Set_download_behavior.params_of_json
+    ~to_json:Cdp.Browser.Set_download_behavior.params_to_json ~equal:Cdp.Browser.Set_download_behavior.equal_params
+    ~raw:"{\"behavior\":\"deny\",\"browserContextId\":\"sample\",\"downloadPath\":\"sample\",\"eventsEnabled\":true}"
+let () =
+  check ~name:"Browser.Cancel_download.params" ~of_json:Cdp.Browser.Cancel_download.params_of_json
+    ~to_json:Cdp.Browser.Cancel_download.params_to_json ~equal:Cdp.Browser.Cancel_download.equal_params
+    ~raw:"{\"guid\":\"sample\",\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Browser.Get_version.result" ~of_json:Cdp.Browser.Get_version.result_of_json
+    ~to_json:Cdp.Browser.Get_version.result_to_json ~equal:Cdp.Browser.Get_version.equal_result
+    ~raw:
+      "{\"protocolVersion\":\"sample\",\"product\":\"sample\",\"revision\":\"sample\",\"userAgent\":\"sample\",\"jsVersion\":\"sample\"}"
+let () =
+  check ~name:"Browser.Get_browser_command_line.result" ~of_json:Cdp.Browser.Get_browser_command_line.result_of_json
+    ~to_json:Cdp.Browser.Get_browser_command_line.result_to_json
+    ~equal:Cdp.Browser.Get_browser_command_line.equal_result ~raw:"{\"arguments\":[\"sample\"]}"
+let () =
+  check ~name:"Browser.Add_mock_camera.params" ~of_json:Cdp.Browser.Add_mock_camera.params_of_json
+    ~to_json:Cdp.Browser.Add_mock_camera.params_to_json ~equal:Cdp.Browser.Add_mock_camera.equal_params
+    ~raw:"{\"deviceId\":\"sample\"}"
+let () =
+  check ~name:"Browser.Get_histograms.params" ~of_json:Cdp.Browser.Get_histograms.params_of_json
+    ~to_json:Cdp.Browser.Get_histograms.params_to_json ~equal:Cdp.Browser.Get_histograms.equal_params
+    ~raw:"{\"query\":\"sample\",\"delta\":true}"
+let () =
+  check ~name:"Browser.Get_histograms.result" ~of_json:Cdp.Browser.Get_histograms.result_of_json
+    ~to_json:Cdp.Browser.Get_histograms.result_to_json ~equal:Cdp.Browser.Get_histograms.equal_result
+    ~raw:
+      "{\"histograms\":[{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}]}"
+let () =
+  check ~name:"Browser.Get_histogram.params" ~of_json:Cdp.Browser.Get_histogram.params_of_json
+    ~to_json:Cdp.Browser.Get_histogram.params_to_json ~equal:Cdp.Browser.Get_histogram.equal_params
+    ~raw:"{\"name\":\"sample\",\"delta\":true}"
 let () =
-  check "Browser.Cancel_download.params" Cdp.Browser.Cancel_download.params_of_json
-    Cdp.Browser.Cancel_download.params_to_json Cdp.Browser.Cancel_download.equal_params
-    "{\"guid\":\"sample\",\"browserContextId\":\"sample\"}"
+  check ~name:"Browser.Get_histogram.result" ~of_json:Cdp.Browser.Get_histogram.result_of_json
+    ~to_json:Cdp.Browser.Get_histogram.result_to_json ~equal:Cdp.Browser.Get_histogram.equal_result
+    ~raw:"{\"histogram\":{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}}"
 let () =
-  check "Browser.Get_version.result" Cdp.Browser.Get_version.result_of_json Cdp.Browser.Get_version.result_to_json
-    Cdp.Browser.Get_version.equal_result
-    "{\"protocolVersion\":\"sample\",\"product\":\"sample\",\"revision\":\"sample\",\"userAgent\":\"sample\",\"jsVersion\":\"sample\"}"
+  check ~name:"Browser.Get_window_bounds.params" ~of_json:Cdp.Browser.Get_window_bounds.params_of_json
+    ~to_json:Cdp.Browser.Get_window_bounds.params_to_json ~equal:Cdp.Browser.Get_window_bounds.equal_params
+    ~raw:"{\"windowId\":7}"
 let () =
-  check "Browser.Get_browser_command_line.result" Cdp.Browser.Get_browser_command_line.result_of_json
-    Cdp.Browser.Get_browser_command_line.result_to_json Cdp.Browser.Get_browser_command_line.equal_result
-    "{\"arguments\":[\"sample\"]}"
+  check ~name:"Browser.Get_window_bounds.result" ~of_json:Cdp.Browser.Get_window_bounds.result_of_json
+    ~to_json:Cdp.Browser.Get_window_bounds.result_to_json ~equal:Cdp.Browser.Get_window_bounds.equal_result
+    ~raw:"{\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
 let () =
-  check "Browser.Add_mock_camera.params" Cdp.Browser.Add_mock_camera.params_of_json
-    Cdp.Browser.Add_mock_camera.params_to_json Cdp.Browser.Add_mock_camera.equal_params "{\"deviceId\":\"sample\"}"
+  check ~name:"Browser.Get_window_for_target.params" ~of_json:Cdp.Browser.Get_window_for_target.params_of_json
+    ~to_json:Cdp.Browser.Get_window_for_target.params_to_json ~equal:Cdp.Browser.Get_window_for_target.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
 let () =
-  check "Browser.Get_histograms.params" Cdp.Browser.Get_histograms.params_of_json
-    Cdp.Browser.Get_histograms.params_to_json Cdp.Browser.Get_histograms.equal_params
-    "{\"query\":\"sample\",\"delta\":true}"
+  check ~name:"Browser.Get_window_for_target.result" ~of_json:Cdp.Browser.Get_window_for_target.result_of_json
+    ~to_json:Cdp.Browser.Get_window_for_target.result_to_json ~equal:Cdp.Browser.Get_window_for_target.equal_result
+    ~raw:"{\"windowId\":7,\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
 let () =
-  check "Browser.Get_histograms.result" Cdp.Browser.Get_histograms.result_of_json
-    Cdp.Browser.Get_histograms.result_to_json Cdp.Browser.Get_histograms.equal_result
-    "{\"histograms\":[{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}]}"
+  check ~name:"Browser.Set_window_bounds.params" ~of_json:Cdp.Browser.Set_window_bounds.params_of_json
+    ~to_json:Cdp.Browser.Set_window_bounds.params_to_json ~equal:Cdp.Browser.Set_window_bounds.equal_params
+    ~raw:"{\"windowId\":7,\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
 let () =
-  check "Browser.Get_histogram.params" Cdp.Browser.Get_histogram.params_of_json Cdp.Browser.Get_histogram.params_to_json
-    Cdp.Browser.Get_histogram.equal_params "{\"name\":\"sample\",\"delta\":true}"
+  check ~name:"Browser.Set_contents_size.params" ~of_json:Cdp.Browser.Set_contents_size.params_of_json
+    ~to_json:Cdp.Browser.Set_contents_size.params_to_json ~equal:Cdp.Browser.Set_contents_size.equal_params
+    ~raw:"{\"windowId\":7,\"width\":7,\"height\":7}"
 let () =
-  check "Browser.Get_histogram.result" Cdp.Browser.Get_histogram.result_of_json Cdp.Browser.Get_histogram.result_to_json
-    Cdp.Browser.Get_histogram.equal_result
-    "{\"histogram\":{\"name\":\"sample\",\"sum\":7,\"count\":7,\"buckets\":[{\"low\":7,\"high\":7,\"count\":7}]}}"
+  check ~name:"Browser.Set_dock_tile.params" ~of_json:Cdp.Browser.Set_dock_tile.params_of_json
+    ~to_json:Cdp.Browser.Set_dock_tile.params_to_json ~equal:Cdp.Browser.Set_dock_tile.equal_params
+    ~raw:"{\"badgeLabel\":\"sample\",\"image\":\"sample\"}"
 let () =
-  check "Browser.Get_window_bounds.params" Cdp.Browser.Get_window_bounds.params_of_json
-    Cdp.Browser.Get_window_bounds.params_to_json Cdp.Browser.Get_window_bounds.equal_params "{\"windowId\":7}"
+  check ~name:"Browser.Execute_browser_command.params" ~of_json:Cdp.Browser.Execute_browser_command.params_of_json
+    ~to_json:Cdp.Browser.Execute_browser_command.params_to_json ~equal:Cdp.Browser.Execute_browser_command.equal_params
+    ~raw:"{\"commandId\":\"openTabSearch\"}"
 let () =
-  check "Browser.Get_window_bounds.result" Cdp.Browser.Get_window_bounds.result_of_json
-    Cdp.Browser.Get_window_bounds.result_to_json Cdp.Browser.Get_window_bounds.equal_result
-    "{\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
+  check ~name:"Browser.Get_global_privacy_control.result" ~of_json:Cdp.Browser.Get_global_privacy_control.result_of_json
+    ~to_json:Cdp.Browser.Get_global_privacy_control.result_to_json
+    ~equal:Cdp.Browser.Get_global_privacy_control.equal_result ~raw:"{\"gpc\":true}"
 let () =
-  check "Browser.Get_window_for_target.params" Cdp.Browser.Get_window_for_target.params_of_json
-    Cdp.Browser.Get_window_for_target.params_to_json Cdp.Browser.Get_window_for_target.equal_params
-    "{\"targetId\":\"sample\"}"
+  check ~name:"Browser.Set_global_privacy_control.params" ~of_json:Cdp.Browser.Set_global_privacy_control.params_of_json
+    ~to_json:Cdp.Browser.Set_global_privacy_control.params_to_json
+    ~equal:Cdp.Browser.Set_global_privacy_control.equal_params ~raw:"{\"gpc\":true}"
 let () =
-  check "Browser.Get_window_for_target.result" Cdp.Browser.Get_window_for_target.result_of_json
-    Cdp.Browser.Get_window_for_target.result_to_json Cdp.Browser.Get_window_for_target.equal_result
-    "{\"windowId\":7,\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
+  check ~name:"Browser.Set_global_privacy_control.result" ~of_json:Cdp.Browser.Set_global_privacy_control.result_of_json
+    ~to_json:Cdp.Browser.Set_global_privacy_control.result_to_json
+    ~equal:Cdp.Browser.Set_global_privacy_control.equal_result ~raw:"{\"gpc\":true}"
 let () =
-  check "Browser.Set_window_bounds.params" Cdp.Browser.Set_window_bounds.params_of_json
-    Cdp.Browser.Set_window_bounds.params_to_json Cdp.Browser.Set_window_bounds.equal_params
-    "{\"windowId\":7,\"bounds\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\"}}"
+  check ~name:"Browser.Download_will_begin.params" ~of_json:Cdp.Browser.Download_will_begin.params_of_json
+    ~to_json:Cdp.Browser.Download_will_begin.params_to_json ~equal:Cdp.Browser.Download_will_begin.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"guid\":\"sample\",\"url\":\"sample\",\"suggestedFilename\":\"sample\"}"
 let () =
-  check "Browser.Set_contents_size.params" Cdp.Browser.Set_contents_size.params_of_json
-    Cdp.Browser.Set_contents_size.params_to_json Cdp.Browser.Set_contents_size.equal_params
-    "{\"windowId\":7,\"width\":7,\"height\":7}"
+  check ~name:"Browser.Download_progress.params" ~of_json:Cdp.Browser.Download_progress.params_of_json
+    ~to_json:Cdp.Browser.Download_progress.params_to_json ~equal:Cdp.Browser.Download_progress.equal_params
+    ~raw:
+      "{\"guid\":\"sample\",\"totalBytes\":1.5,\"receivedBytes\":1.5,\"state\":\"inProgress\",\"filePath\":\"sample\"}"
 let () =
-  check "Browser.Set_dock_tile.params" Cdp.Browser.Set_dock_tile.params_of_json Cdp.Browser.Set_dock_tile.params_to_json
-    Cdp.Browser.Set_dock_tile.equal_params "{\"badgeLabel\":\"sample\",\"image\":\"sample\"}"
+  check ~name:"DOM.NodeId" ~of_json:Cdp.Base.Dom.Node_id.of_json ~to_json:Cdp.Base.Dom.Node_id.to_json
+    ~equal:Cdp.Base.Dom.Node_id.equal ~raw:"7"
 let () =
-  check "Browser.Execute_browser_command.params" Cdp.Browser.Execute_browser_command.params_of_json
-    Cdp.Browser.Execute_browser_command.params_to_json Cdp.Browser.Execute_browser_command.equal_params
-    "{\"commandId\":\"openTabSearch\"}"
+  check ~name:"DOM.BackendNodeId" ~of_json:Cdp.Base.Dom.Backend_node_id.of_json
+    ~to_json:Cdp.Base.Dom.Backend_node_id.to_json ~equal:Cdp.Base.Dom.Backend_node_id.equal ~raw:"7"
 let () =
-  check "Browser.Get_global_privacy_control.result" Cdp.Browser.Get_global_privacy_control.result_of_json
-    Cdp.Browser.Get_global_privacy_control.result_to_json Cdp.Browser.Get_global_privacy_control.equal_result
-    "{\"gpc\":true}"
+  check ~name:"DOM.StyleSheetId" ~of_json:Cdp.Base.Dom.Style_sheet_id.of_json
+    ~to_json:Cdp.Base.Dom.Style_sheet_id.to_json ~equal:Cdp.Base.Dom.Style_sheet_id.equal ~raw:"\"sample\""
 let () =
-  check "Browser.Set_global_privacy_control.params" Cdp.Browser.Set_global_privacy_control.params_of_json
-    Cdp.Browser.Set_global_privacy_control.params_to_json Cdp.Browser.Set_global_privacy_control.equal_params
-    "{\"gpc\":true}"
+  check ~name:"DOM.BackendNode" ~of_json:Cdp.Dom.backend_node_of_json ~to_json:Cdp.Dom.backend_node_to_json
+    ~equal:Cdp.Dom.equal_backend_node ~raw:"{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}"
 let () =
-  check "Browser.Set_global_privacy_control.result" Cdp.Browser.Set_global_privacy_control.result_of_json
-    Cdp.Browser.Set_global_privacy_control.result_to_json Cdp.Browser.Set_global_privacy_control.equal_result
-    "{\"gpc\":true}"
+  check ~name:"DOM.PseudoType" ~of_json:Cdp.Dom.pseudo_type_of_json ~to_json:Cdp.Dom.pseudo_type_to_json
+    ~equal:Cdp.Dom.equal_pseudo_type ~raw:"\"first-line\""
 let () =
-  check "Browser.Download_will_begin.params" Cdp.Browser.Download_will_begin.params_of_json
-    Cdp.Browser.Download_will_begin.params_to_json Cdp.Browser.Download_will_begin.equal_params
-    "{\"frameId\":\"sample\",\"guid\":\"sample\",\"url\":\"sample\",\"suggestedFilename\":\"sample\"}"
+  check ~name:"DOM.ShadowRootType" ~of_json:Cdp.Dom.shadow_root_type_of_json ~to_json:Cdp.Dom.shadow_root_type_to_json
+    ~equal:Cdp.Dom.equal_shadow_root_type ~raw:"\"user-agent\""
 let () =
-  check "Browser.Download_progress.params" Cdp.Browser.Download_progress.params_of_json
-    Cdp.Browser.Download_progress.params_to_json Cdp.Browser.Download_progress.equal_params
-    "{\"guid\":\"sample\",\"totalBytes\":1.5,\"receivedBytes\":1.5,\"state\":\"inProgress\",\"filePath\":\"sample\"}"
-let () = check "DOM.NodeId" Cdp.Base.Dom.Node_id.of_json Cdp.Base.Dom.Node_id.to_json Cdp.Base.Dom.Node_id.equal "7"
+  check ~name:"DOM.CompatibilityMode" ~of_json:Cdp.Dom.compatibility_mode_of_json
+    ~to_json:Cdp.Dom.compatibility_mode_to_json ~equal:Cdp.Dom.equal_compatibility_mode ~raw:"\"QuirksMode\""
 let () =
-  check "DOM.BackendNodeId" Cdp.Base.Dom.Backend_node_id.of_json Cdp.Base.Dom.Backend_node_id.to_json
-    Cdp.Base.Dom.Backend_node_id.equal "7"
+  check ~name:"DOM.PhysicalAxes" ~of_json:Cdp.Dom.physical_axes_of_json ~to_json:Cdp.Dom.physical_axes_to_json
+    ~equal:Cdp.Dom.equal_physical_axes ~raw:"\"Horizontal\""
 let () =
-  check "DOM.StyleSheetId" Cdp.Base.Dom.Style_sheet_id.of_json Cdp.Base.Dom.Style_sheet_id.to_json
-    Cdp.Base.Dom.Style_sheet_id.equal "\"sample\""
+  check ~name:"DOM.LogicalAxes" ~of_json:Cdp.Dom.logical_axes_of_json ~to_json:Cdp.Dom.logical_axes_to_json
+    ~equal:Cdp.Dom.equal_logical_axes ~raw:"\"Inline\""
 let () =
-  check "DOM.BackendNode" Cdp.Dom.backend_node_of_json Cdp.Dom.backend_node_to_json Cdp.Dom.equal_backend_node
-    "{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}"
+  check ~name:"DOM.ScrollOrientation" ~of_json:Cdp.Dom.scroll_orientation_of_json
+    ~to_json:Cdp.Dom.scroll_orientation_to_json ~equal:Cdp.Dom.equal_scroll_orientation ~raw:"\"horizontal\""
 let () =
-  check "DOM.PseudoType" Cdp.Dom.pseudo_type_of_json Cdp.Dom.pseudo_type_to_json Cdp.Dom.equal_pseudo_type
-    "\"first-line\""
+  check ~name:"DOM.Node" ~of_json:Cdp.Dom.node_of_json ~to_json:Cdp.Dom.node_to_json ~equal:Cdp.Dom.equal_node
+    ~raw:
+      "{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}"
 let () =
-  check "DOM.ShadowRootType" Cdp.Dom.shadow_root_type_of_json Cdp.Dom.shadow_root_type_to_json
-    Cdp.Dom.equal_shadow_root_type "\"user-agent\""
+  check ~name:"DOM.DetachedElementInfo" ~of_json:Cdp.Dom.detached_element_info_of_json
+    ~to_json:Cdp.Dom.detached_element_info_to_json ~equal:Cdp.Dom.equal_detached_element_info
+    ~raw:
+      "{\"treeNode\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"retainedNodeIds\":[7]}"
 let () =
-  check "DOM.CompatibilityMode" Cdp.Dom.compatibility_mode_of_json Cdp.Dom.compatibility_mode_to_json
-    Cdp.Dom.equal_compatibility_mode "\"QuirksMode\""
+  check ~name:"DOM.RGBA" ~of_json:Cdp.Dom.rgba_of_json ~to_json:Cdp.Dom.rgba_to_json ~equal:Cdp.Dom.equal_rgba
+    ~raw:"{\"r\":7,\"g\":7,\"b\":7,\"a\":1.5}"
 let () =
-  check "DOM.PhysicalAxes" Cdp.Dom.physical_axes_of_json Cdp.Dom.physical_axes_to_json Cdp.Dom.equal_physical_axes
-    "\"Horizontal\""
+  check ~name:"DOM.Quad" ~of_json:Cdp.Dom.quad_of_json ~to_json:Cdp.Dom.quad_to_json ~equal:Cdp.Dom.equal_quad
+    ~raw:"[1.5]"
 let () =
-  check "DOM.LogicalAxes" Cdp.Dom.logical_axes_of_json Cdp.Dom.logical_axes_to_json Cdp.Dom.equal_logical_axes
-    "\"Inline\""
+  check ~name:"DOM.BoxModel" ~of_json:Cdp.Dom.box_model_of_json ~to_json:Cdp.Dom.box_model_to_json
+    ~equal:Cdp.Dom.equal_box_model
+    ~raw:
+      "{\"content\":[1.5],\"padding\":[1.5],\"border\":[1.5],\"margin\":[1.5],\"width\":7,\"height\":7,\"shapeOutside\":{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}}"
 let () =
-  check "DOM.ScrollOrientation" Cdp.Dom.scroll_orientation_of_json Cdp.Dom.scroll_orientation_to_json
-    Cdp.Dom.equal_scroll_orientation "\"horizontal\""
+  check ~name:"DOM.ShapeOutsideInfo" ~of_json:Cdp.Dom.shape_outside_info_of_json
+    ~to_json:Cdp.Dom.shape_outside_info_to_json ~equal:Cdp.Dom.equal_shape_outside_info
+    ~raw:"{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}"
 let () =
-  check "DOM.Node" Cdp.Dom.node_of_json Cdp.Dom.node_to_json Cdp.Dom.equal_node
-    "{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}"
+  check ~name:"DOM.Rect" ~of_json:Cdp.Dom.rect_of_json ~to_json:Cdp.Dom.rect_to_json ~equal:Cdp.Dom.equal_rect
+    ~raw:"{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}"
 let () =
-  check "DOM.DetachedElementInfo" Cdp.Dom.detached_element_info_of_json Cdp.Dom.detached_element_info_to_json
-    Cdp.Dom.equal_detached_element_info
-    "{\"treeNode\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"retainedNodeIds\":[7]}"
+  check ~name:"DOM.CSSComputedStyleProperty" ~of_json:Cdp.Dom.css_computed_style_property_of_json
+    ~to_json:Cdp.Dom.css_computed_style_property_to_json ~equal:Cdp.Dom.equal_css_computed_style_property
+    ~raw:"{\"name\":\"sample\",\"value\":\"sample\"}"
 let () =
-  check "DOM.RGBA" Cdp.Dom.rgba_of_json Cdp.Dom.rgba_to_json Cdp.Dom.equal_rgba "{\"r\":7,\"g\":7,\"b\":7,\"a\":1.5}"
-let () = check "DOM.Quad" Cdp.Dom.quad_of_json Cdp.Dom.quad_to_json Cdp.Dom.equal_quad "[1.5]"
+  check ~name:"DOM.Collect_class_names_from_subtree.params"
+    ~of_json:Cdp.Dom.Collect_class_names_from_subtree.params_of_json
+    ~to_json:Cdp.Dom.Collect_class_names_from_subtree.params_to_json
+    ~equal:Cdp.Dom.Collect_class_names_from_subtree.equal_params ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.BoxModel" Cdp.Dom.box_model_of_json Cdp.Dom.box_model_to_json Cdp.Dom.equal_box_model
-    "{\"content\":[1.5],\"padding\":[1.5],\"border\":[1.5],\"margin\":[1.5],\"width\":7,\"height\":7,\"shapeOutside\":{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}}"
+  check ~name:"DOM.Collect_class_names_from_subtree.result"
+    ~of_json:Cdp.Dom.Collect_class_names_from_subtree.result_of_json
+    ~to_json:Cdp.Dom.Collect_class_names_from_subtree.result_to_json
+    ~equal:Cdp.Dom.Collect_class_names_from_subtree.equal_result ~raw:"{\"classNames\":[\"sample\"]}"
 let () =
-  check "DOM.ShapeOutsideInfo" Cdp.Dom.shape_outside_info_of_json Cdp.Dom.shape_outside_info_to_json
-    Cdp.Dom.equal_shape_outside_info "{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}"
+  check ~name:"DOM.Copy_to.params" ~of_json:Cdp.Dom.Copy_to.params_of_json ~to_json:Cdp.Dom.Copy_to.params_to_json
+    ~equal:Cdp.Dom.Copy_to.equal_params ~raw:"{\"nodeId\":7,\"targetNodeId\":7,\"insertBeforeNodeId\":7}"
 let () =
-  check "DOM.Rect" Cdp.Dom.rect_of_json Cdp.Dom.rect_to_json Cdp.Dom.equal_rect
-    "{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}"
+  check ~name:"DOM.Copy_to.result" ~of_json:Cdp.Dom.Copy_to.result_of_json ~to_json:Cdp.Dom.Copy_to.result_to_json
+    ~equal:Cdp.Dom.Copy_to.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.CSSComputedStyleProperty" Cdp.Dom.css_computed_style_property_of_json
-    Cdp.Dom.css_computed_style_property_to_json Cdp.Dom.equal_css_computed_style_property
-    "{\"name\":\"sample\",\"value\":\"sample\"}"
+  check ~name:"DOM.Describe_node.params" ~of_json:Cdp.Dom.Describe_node.params_of_json
+    ~to_json:Cdp.Dom.Describe_node.params_to_json ~equal:Cdp.Dom.Describe_node.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"depth\":7,\"pierce\":true}"
 let () =
-  check "DOM.Collect_class_names_from_subtree.params" Cdp.Dom.Collect_class_names_from_subtree.params_of_json
-    Cdp.Dom.Collect_class_names_from_subtree.params_to_json Cdp.Dom.Collect_class_names_from_subtree.equal_params
-    "{\"nodeId\":7}"
+  check ~name:"DOM.Describe_node.result" ~of_json:Cdp.Dom.Describe_node.result_of_json
+    ~to_json:Cdp.Dom.Describe_node.result_to_json ~equal:Cdp.Dom.Describe_node.equal_result
+    ~raw:
+      "{\"node\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
 let () =
-  check "DOM.Collect_class_names_from_subtree.result" Cdp.Dom.Collect_class_names_from_subtree.result_of_json
-    Cdp.Dom.Collect_class_names_from_subtree.result_to_json Cdp.Dom.Collect_class_names_from_subtree.equal_result
-    "{\"classNames\":[\"sample\"]}"
+  check ~name:"DOM.Scroll_into_view_if_needed.params" ~of_json:Cdp.Dom.Scroll_into_view_if_needed.params_of_json
+    ~to_json:Cdp.Dom.Scroll_into_view_if_needed.params_to_json ~equal:Cdp.Dom.Scroll_into_view_if_needed.equal_params
+    ~raw:
+      "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"rect\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
 let () =
-  check "DOM.Copy_to.params" Cdp.Dom.Copy_to.params_of_json Cdp.Dom.Copy_to.params_to_json Cdp.Dom.Copy_to.equal_params
-    "{\"nodeId\":7,\"targetNodeId\":7,\"insertBeforeNodeId\":7}"
+  check ~name:"DOM.Discard_search_results.params" ~of_json:Cdp.Dom.Discard_search_results.params_of_json
+    ~to_json:Cdp.Dom.Discard_search_results.params_to_json ~equal:Cdp.Dom.Discard_search_results.equal_params
+    ~raw:"{\"searchId\":\"sample\"}"
 let () =
-  check "DOM.Copy_to.result" Cdp.Dom.Copy_to.result_of_json Cdp.Dom.Copy_to.result_to_json Cdp.Dom.Copy_to.equal_result
-    "{\"nodeId\":7}"
+  check ~name:"DOM.Enable.params" ~of_json:Cdp.Dom.Enable.params_of_json ~to_json:Cdp.Dom.Enable.params_to_json
+    ~equal:Cdp.Dom.Enable.equal_params ~raw:"{\"includeWhitespace\":\"none\"}"
 let () =
-  check "DOM.Describe_node.params" Cdp.Dom.Describe_node.params_of_json Cdp.Dom.Describe_node.params_to_json
-    Cdp.Dom.Describe_node.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"depth\":7,\"pierce\":true}"
+  check ~name:"DOM.Focus.params" ~of_json:Cdp.Dom.Focus.params_of_json ~to_json:Cdp.Dom.Focus.params_to_json
+    ~equal:Cdp.Dom.Focus.equal_params ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Describe_node.result" Cdp.Dom.Describe_node.result_of_json Cdp.Dom.Describe_node.result_to_json
-    Cdp.Dom.Describe_node.equal_result
-    "{\"node\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
+  check ~name:"DOM.Get_attributes.params" ~of_json:Cdp.Dom.Get_attributes.params_of_json
+    ~to_json:Cdp.Dom.Get_attributes.params_to_json ~equal:Cdp.Dom.Get_attributes.equal_params ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Scroll_into_view_if_needed.params" Cdp.Dom.Scroll_into_view_if_needed.params_of_json
-    Cdp.Dom.Scroll_into_view_if_needed.params_to_json Cdp.Dom.Scroll_into_view_if_needed.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"rect\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
+  check ~name:"DOM.Get_attributes.result" ~of_json:Cdp.Dom.Get_attributes.result_of_json
+    ~to_json:Cdp.Dom.Get_attributes.result_to_json ~equal:Cdp.Dom.Get_attributes.equal_result
+    ~raw:"{\"attributes\":[\"sample\"]}"
 let () =
-  check "DOM.Discard_search_results.params" Cdp.Dom.Discard_search_results.params_of_json
-    Cdp.Dom.Discard_search_results.params_to_json Cdp.Dom.Discard_search_results.equal_params
-    "{\"searchId\":\"sample\"}"
+  check ~name:"DOM.Get_box_model.params" ~of_json:Cdp.Dom.Get_box_model.params_of_json
+    ~to_json:Cdp.Dom.Get_box_model.params_to_json ~equal:Cdp.Dom.Get_box_model.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Enable.params" Cdp.Dom.Enable.params_of_json Cdp.Dom.Enable.params_to_json Cdp.Dom.Enable.equal_params
-    "{\"includeWhitespace\":\"none\"}"
+  check ~name:"DOM.Get_box_model.result" ~of_json:Cdp.Dom.Get_box_model.result_of_json
+    ~to_json:Cdp.Dom.Get_box_model.result_to_json ~equal:Cdp.Dom.Get_box_model.equal_result
+    ~raw:
+      "{\"model\":{\"content\":[1.5],\"padding\":[1.5],\"border\":[1.5],\"margin\":[1.5],\"width\":7,\"height\":7,\"shapeOutside\":{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}}}"
 let () =
-  check "DOM.Focus.params" Cdp.Dom.Focus.params_of_json Cdp.Dom.Focus.params_to_json Cdp.Dom.Focus.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
+  check ~name:"DOM.Get_content_quads.params" ~of_json:Cdp.Dom.Get_content_quads.params_of_json
+    ~to_json:Cdp.Dom.Get_content_quads.params_to_json ~equal:Cdp.Dom.Get_content_quads.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Get_attributes.params" Cdp.Dom.Get_attributes.params_of_json Cdp.Dom.Get_attributes.params_to_json
-    Cdp.Dom.Get_attributes.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Get_content_quads.result" ~of_json:Cdp.Dom.Get_content_quads.result_of_json
+    ~to_json:Cdp.Dom.Get_content_quads.result_to_json ~equal:Cdp.Dom.Get_content_quads.equal_result
+    ~raw:"{\"quads\":[[1.5]]}"
 let () =
-  check "DOM.Get_attributes.result" Cdp.Dom.Get_attributes.result_of_json Cdp.Dom.Get_attributes.result_to_json
-    Cdp.Dom.Get_attributes.equal_result "{\"attributes\":[\"sample\"]}"
+  check ~name:"DOM.Get_document.params" ~of_json:Cdp.Dom.Get_document.params_of_json
+    ~to_json:Cdp.Dom.Get_document.params_to_json ~equal:Cdp.Dom.Get_document.equal_params
+    ~raw:"{\"depth\":7,\"pierce\":true}"
 let () =
-  check "DOM.Get_box_model.params" Cdp.Dom.Get_box_model.params_of_json Cdp.Dom.Get_box_model.params_to_json
-    Cdp.Dom.Get_box_model.equal_params "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
+  check ~name:"DOM.Get_document.result" ~of_json:Cdp.Dom.Get_document.result_of_json
+    ~to_json:Cdp.Dom.Get_document.result_to_json ~equal:Cdp.Dom.Get_document.equal_result
+    ~raw:
+      "{\"root\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
 let () =
-  check "DOM.Get_box_model.result" Cdp.Dom.Get_box_model.result_of_json Cdp.Dom.Get_box_model.result_to_json
-    Cdp.Dom.Get_box_model.equal_result
-    "{\"model\":{\"content\":[1.5],\"padding\":[1.5],\"border\":[1.5],\"margin\":[1.5],\"width\":7,\"height\":7,\"shapeOutside\":{\"bounds\":[1.5],\"shape\":[{}],\"marginShape\":[{}]}}}"
+  check ~name:"DOM.Get_flattened_document.params" ~of_json:Cdp.Dom.Get_flattened_document.params_of_json
+    ~to_json:Cdp.Dom.Get_flattened_document.params_to_json ~equal:Cdp.Dom.Get_flattened_document.equal_params
+    ~raw:"{\"depth\":7,\"pierce\":true}"
 let () =
-  check "DOM.Get_content_quads.params" Cdp.Dom.Get_content_quads.params_of_json Cdp.Dom.Get_content_quads.params_to_json
-    Cdp.Dom.Get_content_quads.equal_params "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
+  check ~name:"DOM.Get_flattened_document.result" ~of_json:Cdp.Dom.Get_flattened_document.result_of_json
+    ~to_json:Cdp.Dom.Get_flattened_document.result_to_json ~equal:Cdp.Dom.Get_flattened_document.equal_result
+    ~raw:
+      "{\"nodes\":[{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}]}"
 let () =
-  check "DOM.Get_content_quads.result" Cdp.Dom.Get_content_quads.result_of_json Cdp.Dom.Get_content_quads.result_to_json
-    Cdp.Dom.Get_content_quads.equal_result "{\"quads\":[[1.5]]}"
+  check ~name:"DOM.Get_nodes_for_subtree_by_style.params" ~of_json:Cdp.Dom.Get_nodes_for_subtree_by_style.params_of_json
+    ~to_json:Cdp.Dom.Get_nodes_for_subtree_by_style.params_to_json
+    ~equal:Cdp.Dom.Get_nodes_for_subtree_by_style.equal_params
+    ~raw:"{\"nodeId\":7,\"computedStyles\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"pierce\":true}"
 let () =
-  check "DOM.Get_document.params" Cdp.Dom.Get_document.params_of_json Cdp.Dom.Get_document.params_to_json
-    Cdp.Dom.Get_document.equal_params "{\"depth\":7,\"pierce\":true}"
+  check ~name:"DOM.Get_nodes_for_subtree_by_style.result" ~of_json:Cdp.Dom.Get_nodes_for_subtree_by_style.result_of_json
+    ~to_json:Cdp.Dom.Get_nodes_for_subtree_by_style.result_to_json
+    ~equal:Cdp.Dom.Get_nodes_for_subtree_by_style.equal_result ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Get_document.result" Cdp.Dom.Get_document.result_of_json Cdp.Dom.Get_document.result_to_json
-    Cdp.Dom.Get_document.equal_result
-    "{\"root\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
+  check ~name:"DOM.Get_node_for_location.params" ~of_json:Cdp.Dom.Get_node_for_location.params_of_json
+    ~to_json:Cdp.Dom.Get_node_for_location.params_to_json ~equal:Cdp.Dom.Get_node_for_location.equal_params
+    ~raw:"{\"x\":7,\"y\":7,\"includeUserAgentShadowDOM\":true,\"ignorePointerEventsNone\":true}"
 let () =
-  check "DOM.Get_flattened_document.params" Cdp.Dom.Get_flattened_document.params_of_json
-    Cdp.Dom.Get_flattened_document.params_to_json Cdp.Dom.Get_flattened_document.equal_params
-    "{\"depth\":7,\"pierce\":true}"
+  check ~name:"DOM.Get_node_for_location.result" ~of_json:Cdp.Dom.Get_node_for_location.result_of_json
+    ~to_json:Cdp.Dom.Get_node_for_location.result_to_json ~equal:Cdp.Dom.Get_node_for_location.equal_result
+    ~raw:"{\"backendNodeId\":7,\"frameId\":\"sample\",\"nodeId\":7}"
 let () =
-  check "DOM.Get_flattened_document.result" Cdp.Dom.Get_flattened_document.result_of_json
-    Cdp.Dom.Get_flattened_document.result_to_json Cdp.Dom.Get_flattened_document.equal_result
-    "{\"nodes\":[{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}]}"
+  check ~name:"DOM.Get_outer_html.params" ~of_json:Cdp.Dom.Get_outer_html.params_of_json
+    ~to_json:Cdp.Dom.Get_outer_html.params_to_json ~equal:Cdp.Dom.Get_outer_html.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"includeShadowDOM\":true}"
 let () =
-  check "DOM.Get_nodes_for_subtree_by_style.params" Cdp.Dom.Get_nodes_for_subtree_by_style.params_of_json
-    Cdp.Dom.Get_nodes_for_subtree_by_style.params_to_json Cdp.Dom.Get_nodes_for_subtree_by_style.equal_params
-    "{\"nodeId\":7,\"computedStyles\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"pierce\":true}"
+  check ~name:"DOM.Get_outer_html.result" ~of_json:Cdp.Dom.Get_outer_html.result_of_json
+    ~to_json:Cdp.Dom.Get_outer_html.result_to_json ~equal:Cdp.Dom.Get_outer_html.equal_result
+    ~raw:"{\"outerHTML\":\"sample\"}"
 let () =
-  check "DOM.Get_nodes_for_subtree_by_style.result" Cdp.Dom.Get_nodes_for_subtree_by_style.result_of_json
-    Cdp.Dom.Get_nodes_for_subtree_by_style.result_to_json Cdp.Dom.Get_nodes_for_subtree_by_style.equal_result
-    "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Get_relayout_boundary.params" ~of_json:Cdp.Dom.Get_relayout_boundary.params_of_json
+    ~to_json:Cdp.Dom.Get_relayout_boundary.params_to_json ~equal:Cdp.Dom.Get_relayout_boundary.equal_params
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_node_for_location.params" Cdp.Dom.Get_node_for_location.params_of_json
-    Cdp.Dom.Get_node_for_location.params_to_json Cdp.Dom.Get_node_for_location.equal_params
-    "{\"x\":7,\"y\":7,\"includeUserAgentShadowDOM\":true,\"ignorePointerEventsNone\":true}"
+  check ~name:"DOM.Get_relayout_boundary.result" ~of_json:Cdp.Dom.Get_relayout_boundary.result_of_json
+    ~to_json:Cdp.Dom.Get_relayout_boundary.result_to_json ~equal:Cdp.Dom.Get_relayout_boundary.equal_result
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_node_for_location.result" Cdp.Dom.Get_node_for_location.result_of_json
-    Cdp.Dom.Get_node_for_location.result_to_json Cdp.Dom.Get_node_for_location.equal_result
-    "{\"backendNodeId\":7,\"frameId\":\"sample\",\"nodeId\":7}"
+  check ~name:"DOM.Get_search_results.params" ~of_json:Cdp.Dom.Get_search_results.params_of_json
+    ~to_json:Cdp.Dom.Get_search_results.params_to_json ~equal:Cdp.Dom.Get_search_results.equal_params
+    ~raw:"{\"searchId\":\"sample\",\"fromIndex\":7,\"toIndex\":7}"
 let () =
-  check "DOM.Get_outer_html.params" Cdp.Dom.Get_outer_html.params_of_json Cdp.Dom.Get_outer_html.params_to_json
-    Cdp.Dom.Get_outer_html.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"includeShadowDOM\":true}"
+  check ~name:"DOM.Get_search_results.result" ~of_json:Cdp.Dom.Get_search_results.result_of_json
+    ~to_json:Cdp.Dom.Get_search_results.result_to_json ~equal:Cdp.Dom.Get_search_results.equal_result
+    ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Get_outer_html.result" Cdp.Dom.Get_outer_html.result_of_json Cdp.Dom.Get_outer_html.result_to_json
-    Cdp.Dom.Get_outer_html.equal_result "{\"outerHTML\":\"sample\"}"
+  check ~name:"DOM.Move_to.params" ~of_json:Cdp.Dom.Move_to.params_of_json ~to_json:Cdp.Dom.Move_to.params_to_json
+    ~equal:Cdp.Dom.Move_to.equal_params ~raw:"{\"nodeId\":7,\"targetNodeId\":7,\"insertBeforeNodeId\":7}"
 let () =
-  check "DOM.Get_relayout_boundary.params" Cdp.Dom.Get_relayout_boundary.params_of_json
-    Cdp.Dom.Get_relayout_boundary.params_to_json Cdp.Dom.Get_relayout_boundary.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Move_to.result" ~of_json:Cdp.Dom.Move_to.result_of_json ~to_json:Cdp.Dom.Move_to.result_to_json
+    ~equal:Cdp.Dom.Move_to.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_relayout_boundary.result" Cdp.Dom.Get_relayout_boundary.result_of_json
-    Cdp.Dom.Get_relayout_boundary.result_to_json Cdp.Dom.Get_relayout_boundary.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Perform_search.params" ~of_json:Cdp.Dom.Perform_search.params_of_json
+    ~to_json:Cdp.Dom.Perform_search.params_to_json ~equal:Cdp.Dom.Perform_search.equal_params
+    ~raw:"{\"query\":\"sample\",\"includeUserAgentShadowDOM\":true}"
 let () =
-  check "DOM.Get_search_results.params" Cdp.Dom.Get_search_results.params_of_json
-    Cdp.Dom.Get_search_results.params_to_json Cdp.Dom.Get_search_results.equal_params
-    "{\"searchId\":\"sample\",\"fromIndex\":7,\"toIndex\":7}"
+  check ~name:"DOM.Perform_search.result" ~of_json:Cdp.Dom.Perform_search.result_of_json
+    ~to_json:Cdp.Dom.Perform_search.result_to_json ~equal:Cdp.Dom.Perform_search.equal_result
+    ~raw:"{\"searchId\":\"sample\",\"resultCount\":7}"
 let () =
-  check "DOM.Get_search_results.result" Cdp.Dom.Get_search_results.result_of_json
-    Cdp.Dom.Get_search_results.result_to_json Cdp.Dom.Get_search_results.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Push_node_by_path_to_frontend.params" ~of_json:Cdp.Dom.Push_node_by_path_to_frontend.params_of_json
+    ~to_json:Cdp.Dom.Push_node_by_path_to_frontend.params_to_json
+    ~equal:Cdp.Dom.Push_node_by_path_to_frontend.equal_params ~raw:"{\"path\":\"sample\"}"
 let () =
-  check "DOM.Move_to.params" Cdp.Dom.Move_to.params_of_json Cdp.Dom.Move_to.params_to_json Cdp.Dom.Move_to.equal_params
-    "{\"nodeId\":7,\"targetNodeId\":7,\"insertBeforeNodeId\":7}"
+  check ~name:"DOM.Push_node_by_path_to_frontend.result" ~of_json:Cdp.Dom.Push_node_by_path_to_frontend.result_of_json
+    ~to_json:Cdp.Dom.Push_node_by_path_to_frontend.result_to_json
+    ~equal:Cdp.Dom.Push_node_by_path_to_frontend.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Move_to.result" Cdp.Dom.Move_to.result_of_json Cdp.Dom.Move_to.result_to_json Cdp.Dom.Move_to.equal_result
-    "{\"nodeId\":7}"
+  check ~name:"DOM.Push_nodes_by_backend_ids_to_frontend.params"
+    ~of_json:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.params_of_json
+    ~to_json:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.params_to_json
+    ~equal:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.equal_params ~raw:"{\"backendNodeIds\":[7]}"
 let () =
-  check "DOM.Perform_search.params" Cdp.Dom.Perform_search.params_of_json Cdp.Dom.Perform_search.params_to_json
-    Cdp.Dom.Perform_search.equal_params "{\"query\":\"sample\",\"includeUserAgentShadowDOM\":true}"
+  check ~name:"DOM.Push_nodes_by_backend_ids_to_frontend.result"
+    ~of_json:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.result_of_json
+    ~to_json:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.result_to_json
+    ~equal:Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.equal_result ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Perform_search.result" Cdp.Dom.Perform_search.result_of_json Cdp.Dom.Perform_search.result_to_json
-    Cdp.Dom.Perform_search.equal_result "{\"searchId\":\"sample\",\"resultCount\":7}"
+  check ~name:"DOM.Query_selector.params" ~of_json:Cdp.Dom.Query_selector.params_of_json
+    ~to_json:Cdp.Dom.Query_selector.params_to_json ~equal:Cdp.Dom.Query_selector.equal_params
+    ~raw:"{\"nodeId\":7,\"selector\":\"sample\"}"
 let () =
-  check "DOM.Push_node_by_path_to_frontend.params" Cdp.Dom.Push_node_by_path_to_frontend.params_of_json
-    Cdp.Dom.Push_node_by_path_to_frontend.params_to_json Cdp.Dom.Push_node_by_path_to_frontend.equal_params
-    "{\"path\":\"sample\"}"
+  check ~name:"DOM.Query_selector.result" ~of_json:Cdp.Dom.Query_selector.result_of_json
+    ~to_json:Cdp.Dom.Query_selector.result_to_json ~equal:Cdp.Dom.Query_selector.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Push_node_by_path_to_frontend.result" Cdp.Dom.Push_node_by_path_to_frontend.result_of_json
-    Cdp.Dom.Push_node_by_path_to_frontend.result_to_json Cdp.Dom.Push_node_by_path_to_frontend.equal_result
-    "{\"nodeId\":7}"
+  check ~name:"DOM.Query_selector_all.params" ~of_json:Cdp.Dom.Query_selector_all.params_of_json
+    ~to_json:Cdp.Dom.Query_selector_all.params_to_json ~equal:Cdp.Dom.Query_selector_all.equal_params
+    ~raw:"{\"nodeId\":7,\"selector\":\"sample\"}"
 let () =
-  check "DOM.Push_nodes_by_backend_ids_to_frontend.params" Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.params_of_json
-    Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.params_to_json
-    Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.equal_params "{\"backendNodeIds\":[7]}"
+  check ~name:"DOM.Query_selector_all.result" ~of_json:Cdp.Dom.Query_selector_all.result_of_json
+    ~to_json:Cdp.Dom.Query_selector_all.result_to_json ~equal:Cdp.Dom.Query_selector_all.equal_result
+    ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Push_nodes_by_backend_ids_to_frontend.result" Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.result_of_json
-    Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.result_to_json
-    Cdp.Dom.Push_nodes_by_backend_ids_to_frontend.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Get_top_layer_elements.result" ~of_json:Cdp.Dom.Get_top_layer_elements.result_of_json
+    ~to_json:Cdp.Dom.Get_top_layer_elements.result_to_json ~equal:Cdp.Dom.Get_top_layer_elements.equal_result
+    ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Query_selector.params" Cdp.Dom.Query_selector.params_of_json Cdp.Dom.Query_selector.params_to_json
-    Cdp.Dom.Query_selector.equal_params "{\"nodeId\":7,\"selector\":\"sample\"}"
+  check ~name:"DOM.Get_element_by_relation.params" ~of_json:Cdp.Dom.Get_element_by_relation.params_of_json
+    ~to_json:Cdp.Dom.Get_element_by_relation.params_to_json ~equal:Cdp.Dom.Get_element_by_relation.equal_params
+    ~raw:"{\"nodeId\":7,\"relation\":\"PopoverTarget\"}"
 let () =
-  check "DOM.Query_selector.result" Cdp.Dom.Query_selector.result_of_json Cdp.Dom.Query_selector.result_to_json
-    Cdp.Dom.Query_selector.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Get_element_by_relation.result" ~of_json:Cdp.Dom.Get_element_by_relation.result_of_json
+    ~to_json:Cdp.Dom.Get_element_by_relation.result_to_json ~equal:Cdp.Dom.Get_element_by_relation.equal_result
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Query_selector_all.params" Cdp.Dom.Query_selector_all.params_of_json
-    Cdp.Dom.Query_selector_all.params_to_json Cdp.Dom.Query_selector_all.equal_params
-    "{\"nodeId\":7,\"selector\":\"sample\"}"
+  check ~name:"DOM.Remove_attribute.params" ~of_json:Cdp.Dom.Remove_attribute.params_of_json
+    ~to_json:Cdp.Dom.Remove_attribute.params_to_json ~equal:Cdp.Dom.Remove_attribute.equal_params
+    ~raw:"{\"nodeId\":7,\"name\":\"sample\"}"
 let () =
-  check "DOM.Query_selector_all.result" Cdp.Dom.Query_selector_all.result_of_json
-    Cdp.Dom.Query_selector_all.result_to_json Cdp.Dom.Query_selector_all.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Remove_node.params" ~of_json:Cdp.Dom.Remove_node.params_of_json
+    ~to_json:Cdp.Dom.Remove_node.params_to_json ~equal:Cdp.Dom.Remove_node.equal_params ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_top_layer_elements.result" Cdp.Dom.Get_top_layer_elements.result_of_json
-    Cdp.Dom.Get_top_layer_elements.result_to_json Cdp.Dom.Get_top_layer_elements.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Request_child_nodes.params" ~of_json:Cdp.Dom.Request_child_nodes.params_of_json
+    ~to_json:Cdp.Dom.Request_child_nodes.params_to_json ~equal:Cdp.Dom.Request_child_nodes.equal_params
+    ~raw:"{\"nodeId\":7,\"depth\":7,\"pierce\":true}"
 let () =
-  check "DOM.Get_element_by_relation.params" Cdp.Dom.Get_element_by_relation.params_of_json
-    Cdp.Dom.Get_element_by_relation.params_to_json Cdp.Dom.Get_element_by_relation.equal_params
-    "{\"nodeId\":7,\"relation\":\"PopoverTarget\"}"
+  check ~name:"DOM.Request_node.params" ~of_json:Cdp.Dom.Request_node.params_of_json
+    ~to_json:Cdp.Dom.Request_node.params_to_json ~equal:Cdp.Dom.Request_node.equal_params
+    ~raw:"{\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Get_element_by_relation.result" Cdp.Dom.Get_element_by_relation.result_of_json
-    Cdp.Dom.Get_element_by_relation.result_to_json Cdp.Dom.Get_element_by_relation.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Request_node.result" ~of_json:Cdp.Dom.Request_node.result_of_json
+    ~to_json:Cdp.Dom.Request_node.result_to_json ~equal:Cdp.Dom.Request_node.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Remove_attribute.params" Cdp.Dom.Remove_attribute.params_of_json Cdp.Dom.Remove_attribute.params_to_json
-    Cdp.Dom.Remove_attribute.equal_params "{\"nodeId\":7,\"name\":\"sample\"}"
+  check ~name:"DOM.Resolve_node.params" ~of_json:Cdp.Dom.Resolve_node.params_of_json
+    ~to_json:Cdp.Dom.Resolve_node.params_to_json ~equal:Cdp.Dom.Resolve_node.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectGroup\":\"sample\",\"executionContextId\":7}"
 let () =
-  check "DOM.Remove_node.params" Cdp.Dom.Remove_node.params_of_json Cdp.Dom.Remove_node.params_to_json
-    Cdp.Dom.Remove_node.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Resolve_node.result" ~of_json:Cdp.Dom.Resolve_node.result_of_json
+    ~to_json:Cdp.Dom.Resolve_node.result_to_json ~equal:Cdp.Dom.Resolve_node.equal_result
+    ~raw:
+      "{\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
 let () =
-  check "DOM.Request_child_nodes.params" Cdp.Dom.Request_child_nodes.params_of_json
-    Cdp.Dom.Request_child_nodes.params_to_json Cdp.Dom.Request_child_nodes.equal_params
-    "{\"nodeId\":7,\"depth\":7,\"pierce\":true}"
+  check ~name:"DOM.Set_attribute_value.params" ~of_json:Cdp.Dom.Set_attribute_value.params_of_json
+    ~to_json:Cdp.Dom.Set_attribute_value.params_to_json ~equal:Cdp.Dom.Set_attribute_value.equal_params
+    ~raw:"{\"nodeId\":7,\"name\":\"sample\",\"value\":\"sample\"}"
 let () =
-  check "DOM.Request_node.params" Cdp.Dom.Request_node.params_of_json Cdp.Dom.Request_node.params_to_json
-    Cdp.Dom.Request_node.equal_params "{\"objectId\":\"sample\"}"
+  check ~name:"DOM.Set_attributes_as_text.params" ~of_json:Cdp.Dom.Set_attributes_as_text.params_of_json
+    ~to_json:Cdp.Dom.Set_attributes_as_text.params_to_json ~equal:Cdp.Dom.Set_attributes_as_text.equal_params
+    ~raw:"{\"nodeId\":7,\"text\":\"sample\",\"name\":\"sample\"}"
 let () =
-  check "DOM.Request_node.result" Cdp.Dom.Request_node.result_of_json Cdp.Dom.Request_node.result_to_json
-    Cdp.Dom.Request_node.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Set_file_input_files.params" ~of_json:Cdp.Dom.Set_file_input_files.params_of_json
+    ~to_json:Cdp.Dom.Set_file_input_files.params_to_json ~equal:Cdp.Dom.Set_file_input_files.equal_params
+    ~raw:"{\"files\":[\"sample\"],\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Resolve_node.params" Cdp.Dom.Resolve_node.params_of_json Cdp.Dom.Resolve_node.params_to_json
-    Cdp.Dom.Resolve_node.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectGroup\":\"sample\",\"executionContextId\":7}"
+  check ~name:"DOM.Set_node_stack_traces_enabled.params" ~of_json:Cdp.Dom.Set_node_stack_traces_enabled.params_of_json
+    ~to_json:Cdp.Dom.Set_node_stack_traces_enabled.params_to_json
+    ~equal:Cdp.Dom.Set_node_stack_traces_enabled.equal_params ~raw:"{\"enable\":true}"
 let () =
-  check "DOM.Resolve_node.result" Cdp.Dom.Resolve_node.result_of_json Cdp.Dom.Resolve_node.result_to_json
-    Cdp.Dom.Resolve_node.equal_result
-    "{\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
+  check ~name:"DOM.Get_node_stack_traces.params" ~of_json:Cdp.Dom.Get_node_stack_traces.params_of_json
+    ~to_json:Cdp.Dom.Get_node_stack_traces.params_to_json ~equal:Cdp.Dom.Get_node_stack_traces.equal_params
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Set_attribute_value.params" Cdp.Dom.Set_attribute_value.params_of_json
-    Cdp.Dom.Set_attribute_value.params_to_json Cdp.Dom.Set_attribute_value.equal_params
-    "{\"nodeId\":7,\"name\":\"sample\",\"value\":\"sample\"}"
+  check ~name:"DOM.Get_node_stack_traces.result" ~of_json:Cdp.Dom.Get_node_stack_traces.result_of_json
+    ~to_json:Cdp.Dom.Get_node_stack_traces.result_to_json ~equal:Cdp.Dom.Get_node_stack_traces.equal_result
+    ~raw:
+      "{\"creation\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
 let () =
-  check "DOM.Set_attributes_as_text.params" Cdp.Dom.Set_attributes_as_text.params_of_json
-    Cdp.Dom.Set_attributes_as_text.params_to_json Cdp.Dom.Set_attributes_as_text.equal_params
-    "{\"nodeId\":7,\"text\":\"sample\",\"name\":\"sample\"}"
+  check ~name:"DOM.Get_file_info.params" ~of_json:Cdp.Dom.Get_file_info.params_of_json
+    ~to_json:Cdp.Dom.Get_file_info.params_to_json ~equal:Cdp.Dom.Get_file_info.equal_params
+    ~raw:"{\"objectId\":\"sample\"}"
 let () =
-  check "DOM.Set_file_input_files.params" Cdp.Dom.Set_file_input_files.params_of_json
-    Cdp.Dom.Set_file_input_files.params_to_json Cdp.Dom.Set_file_input_files.equal_params
-    "{\"files\":[\"sample\"],\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\"}"
+  check ~name:"DOM.Get_file_info.result" ~of_json:Cdp.Dom.Get_file_info.result_of_json
+    ~to_json:Cdp.Dom.Get_file_info.result_to_json ~equal:Cdp.Dom.Get_file_info.equal_result ~raw:"{\"path\":\"sample\"}"
 let () =
-  check "DOM.Set_node_stack_traces_enabled.params" Cdp.Dom.Set_node_stack_traces_enabled.params_of_json
-    Cdp.Dom.Set_node_stack_traces_enabled.params_to_json Cdp.Dom.Set_node_stack_traces_enabled.equal_params
-    "{\"enable\":true}"
+  check ~name:"DOM.Get_detached_dom_nodes.result" ~of_json:Cdp.Dom.Get_detached_dom_nodes.result_of_json
+    ~to_json:Cdp.Dom.Get_detached_dom_nodes.result_to_json ~equal:Cdp.Dom.Get_detached_dom_nodes.equal_result
+    ~raw:
+      "{\"detachedNodes\":[{\"treeNode\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"retainedNodeIds\":[7]}]}"
 let () =
-  check "DOM.Get_node_stack_traces.params" Cdp.Dom.Get_node_stack_traces.params_of_json
-    Cdp.Dom.Get_node_stack_traces.params_to_json Cdp.Dom.Get_node_stack_traces.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Set_inspected_node.params" ~of_json:Cdp.Dom.Set_inspected_node.params_of_json
+    ~to_json:Cdp.Dom.Set_inspected_node.params_to_json ~equal:Cdp.Dom.Set_inspected_node.equal_params
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_node_stack_traces.result" Cdp.Dom.Get_node_stack_traces.result_of_json
-    Cdp.Dom.Get_node_stack_traces.result_to_json Cdp.Dom.Get_node_stack_traces.equal_result
-    "{\"creation\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
+  check ~name:"DOM.Set_node_name.params" ~of_json:Cdp.Dom.Set_node_name.params_of_json
+    ~to_json:Cdp.Dom.Set_node_name.params_to_json ~equal:Cdp.Dom.Set_node_name.equal_params
+    ~raw:"{\"nodeId\":7,\"name\":\"sample\"}"
 let () =
-  check "DOM.Get_file_info.params" Cdp.Dom.Get_file_info.params_of_json Cdp.Dom.Get_file_info.params_to_json
-    Cdp.Dom.Get_file_info.equal_params "{\"objectId\":\"sample\"}"
+  check ~name:"DOM.Set_node_name.result" ~of_json:Cdp.Dom.Set_node_name.result_of_json
+    ~to_json:Cdp.Dom.Set_node_name.result_to_json ~equal:Cdp.Dom.Set_node_name.equal_result ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_file_info.result" Cdp.Dom.Get_file_info.result_of_json Cdp.Dom.Get_file_info.result_to_json
-    Cdp.Dom.Get_file_info.equal_result "{\"path\":\"sample\"}"
+  check ~name:"DOM.Set_node_value.params" ~of_json:Cdp.Dom.Set_node_value.params_of_json
+    ~to_json:Cdp.Dom.Set_node_value.params_to_json ~equal:Cdp.Dom.Set_node_value.equal_params
+    ~raw:"{\"nodeId\":7,\"value\":\"sample\"}"
 let () =
-  check "DOM.Get_detached_dom_nodes.result" Cdp.Dom.Get_detached_dom_nodes.result_of_json
-    Cdp.Dom.Get_detached_dom_nodes.result_to_json Cdp.Dom.Get_detached_dom_nodes.equal_result
-    "{\"detachedNodes\":[{\"treeNode\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"retainedNodeIds\":[7]}]}"
+  check ~name:"DOM.Set_outer_html.params" ~of_json:Cdp.Dom.Set_outer_html.params_of_json
+    ~to_json:Cdp.Dom.Set_outer_html.params_to_json ~equal:Cdp.Dom.Set_outer_html.equal_params
+    ~raw:"{\"nodeId\":7,\"outerHTML\":\"sample\"}"
 let () =
-  check "DOM.Set_inspected_node.params" Cdp.Dom.Set_inspected_node.params_of_json
-    Cdp.Dom.Set_inspected_node.params_to_json Cdp.Dom.Set_inspected_node.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Get_frame_owner.params" ~of_json:Cdp.Dom.Get_frame_owner.params_of_json
+    ~to_json:Cdp.Dom.Get_frame_owner.params_to_json ~equal:Cdp.Dom.Get_frame_owner.equal_params
+    ~raw:"{\"frameId\":\"sample\"}"
 let () =
-  check "DOM.Set_node_name.params" Cdp.Dom.Set_node_name.params_of_json Cdp.Dom.Set_node_name.params_to_json
-    Cdp.Dom.Set_node_name.equal_params "{\"nodeId\":7,\"name\":\"sample\"}"
+  check ~name:"DOM.Get_frame_owner.result" ~of_json:Cdp.Dom.Get_frame_owner.result_of_json
+    ~to_json:Cdp.Dom.Get_frame_owner.result_to_json ~equal:Cdp.Dom.Get_frame_owner.equal_result
+    ~raw:"{\"backendNodeId\":7,\"nodeId\":7}"
 let () =
-  check "DOM.Set_node_name.result" Cdp.Dom.Set_node_name.result_of_json Cdp.Dom.Set_node_name.result_to_json
-    Cdp.Dom.Set_node_name.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Get_container_for_node.params" ~of_json:Cdp.Dom.Get_container_for_node.params_of_json
+    ~to_json:Cdp.Dom.Get_container_for_node.params_to_json ~equal:Cdp.Dom.Get_container_for_node.equal_params
+    ~raw:
+      "{\"nodeId\":7,\"containerName\":\"sample\",\"physicalAxes\":\"Horizontal\",\"logicalAxes\":\"Inline\",\"queriesScrollState\":true,\"queriesAnchored\":true}"
 let () =
-  check "DOM.Set_node_value.params" Cdp.Dom.Set_node_value.params_of_json Cdp.Dom.Set_node_value.params_to_json
-    Cdp.Dom.Set_node_value.equal_params "{\"nodeId\":7,\"value\":\"sample\"}"
+  check ~name:"DOM.Get_container_for_node.result" ~of_json:Cdp.Dom.Get_container_for_node.result_of_json
+    ~to_json:Cdp.Dom.Get_container_for_node.result_to_json ~equal:Cdp.Dom.Get_container_for_node.equal_result
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Set_outer_html.params" Cdp.Dom.Set_outer_html.params_of_json Cdp.Dom.Set_outer_html.params_to_json
-    Cdp.Dom.Set_outer_html.equal_params "{\"nodeId\":7,\"outerHTML\":\"sample\"}"
+  check ~name:"DOM.Get_querying_descendants_for_container.params"
+    ~of_json:Cdp.Dom.Get_querying_descendants_for_container.params_of_json
+    ~to_json:Cdp.Dom.Get_querying_descendants_for_container.params_to_json
+    ~equal:Cdp.Dom.Get_querying_descendants_for_container.equal_params ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_frame_owner.params" Cdp.Dom.Get_frame_owner.params_of_json Cdp.Dom.Get_frame_owner.params_to_json
-    Cdp.Dom.Get_frame_owner.equal_params "{\"frameId\":\"sample\"}"
+  check ~name:"DOM.Get_querying_descendants_for_container.result"
+    ~of_json:Cdp.Dom.Get_querying_descendants_for_container.result_of_json
+    ~to_json:Cdp.Dom.Get_querying_descendants_for_container.result_to_json
+    ~equal:Cdp.Dom.Get_querying_descendants_for_container.equal_result ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Get_frame_owner.result" Cdp.Dom.Get_frame_owner.result_of_json Cdp.Dom.Get_frame_owner.result_to_json
-    Cdp.Dom.Get_frame_owner.equal_result "{\"backendNodeId\":7,\"nodeId\":7}"
+  check ~name:"DOM.Get_anchor_element.params" ~of_json:Cdp.Dom.Get_anchor_element.params_of_json
+    ~to_json:Cdp.Dom.Get_anchor_element.params_to_json ~equal:Cdp.Dom.Get_anchor_element.equal_params
+    ~raw:"{\"nodeId\":7,\"anchorSpecifier\":\"sample\"}"
 let () =
-  check "DOM.Get_container_for_node.params" Cdp.Dom.Get_container_for_node.params_of_json
-    Cdp.Dom.Get_container_for_node.params_to_json Cdp.Dom.Get_container_for_node.equal_params
-    "{\"nodeId\":7,\"containerName\":\"sample\",\"physicalAxes\":\"Horizontal\",\"logicalAxes\":\"Inline\",\"queriesScrollState\":true,\"queriesAnchored\":true}"
+  check ~name:"DOM.Get_anchor_element.result" ~of_json:Cdp.Dom.Get_anchor_element.result_of_json
+    ~to_json:Cdp.Dom.Get_anchor_element.result_to_json ~equal:Cdp.Dom.Get_anchor_element.equal_result
+    ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_container_for_node.result" Cdp.Dom.Get_container_for_node.result_of_json
-    Cdp.Dom.Get_container_for_node.result_to_json Cdp.Dom.Get_container_for_node.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Force_show_popover.params" ~of_json:Cdp.Dom.Force_show_popover.params_of_json
+    ~to_json:Cdp.Dom.Force_show_popover.params_to_json ~equal:Cdp.Dom.Force_show_popover.equal_params
+    ~raw:"{\"nodeId\":7,\"enable\":true,\"invokerNodeId\":7}"
 let () =
-  check "DOM.Get_querying_descendants_for_container.params"
-    Cdp.Dom.Get_querying_descendants_for_container.params_of_json
-    Cdp.Dom.Get_querying_descendants_for_container.params_to_json
-    Cdp.Dom.Get_querying_descendants_for_container.equal_params "{\"nodeId\":7}"
+  check ~name:"DOM.Force_show_popover.result" ~of_json:Cdp.Dom.Force_show_popover.result_of_json
+    ~to_json:Cdp.Dom.Force_show_popover.result_to_json ~equal:Cdp.Dom.Force_show_popover.equal_result
+    ~raw:"{\"nodeIds\":[7]}"
 let () =
-  check "DOM.Get_querying_descendants_for_container.result"
-    Cdp.Dom.Get_querying_descendants_for_container.result_of_json
-    Cdp.Dom.Get_querying_descendants_for_container.result_to_json
-    Cdp.Dom.Get_querying_descendants_for_container.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Get_implicit_anchor_candidates.params" ~of_json:Cdp.Dom.Get_implicit_anchor_candidates.params_of_json
+    ~to_json:Cdp.Dom.Get_implicit_anchor_candidates.params_to_json
+    ~equal:Cdp.Dom.Get_implicit_anchor_candidates.equal_params ~raw:"{\"nodeId\":7}"
 let () =
-  check "DOM.Get_anchor_element.params" Cdp.Dom.Get_anchor_element.params_of_json
-    Cdp.Dom.Get_anchor_element.params_to_json Cdp.Dom.Get_anchor_element.equal_params
-    "{\"nodeId\":7,\"anchorSpecifier\":\"sample\"}"
+  check ~name:"DOM.Get_implicit_anchor_candidates.result" ~of_json:Cdp.Dom.Get_implicit_anchor_candidates.result_of_json
+    ~to_json:Cdp.Dom.Get_implicit_anchor_candidates.result_to_json
+    ~equal:Cdp.Dom.Get_implicit_anchor_candidates.equal_result ~raw:"{\"backendNodeIds\":[7]}"
 let () =
-  check "DOM.Get_anchor_element.result" Cdp.Dom.Get_anchor_element.result_of_json
-    Cdp.Dom.Get_anchor_element.result_to_json Cdp.Dom.Get_anchor_element.equal_result "{\"nodeId\":7}"
+  check ~name:"DOM.Force_show_interest.params" ~of_json:Cdp.Dom.Force_show_interest.params_of_json
+    ~to_json:Cdp.Dom.Force_show_interest.params_to_json ~equal:Cdp.Dom.Force_show_interest.equal_params
+    ~raw:"{\"nodeId\":7,\"enable\":true}"
 let () =
-  check "DOM.Force_show_popover.params" Cdp.Dom.Force_show_popover.params_of_json
-    Cdp.Dom.Force_show_popover.params_to_json Cdp.Dom.Force_show_popover.equal_params
-    "{\"nodeId\":7,\"enable\":true,\"invokerNodeId\":7}"
+  check ~name:"DOM.Set_text_marker.params" ~of_json:Cdp.Dom.Set_text_marker.params_of_json
+    ~to_json:Cdp.Dom.Set_text_marker.params_to_json ~equal:Cdp.Dom.Set_text_marker.equal_params
+    ~raw:"{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"type\":\"spelling\",\"start\":7,\"end\":7}"
 let () =
-  check "DOM.Force_show_popover.result" Cdp.Dom.Force_show_popover.result_of_json
-    Cdp.Dom.Force_show_popover.result_to_json Cdp.Dom.Force_show_popover.equal_result "{\"nodeIds\":[7]}"
+  check ~name:"DOM.Attribute_modified.params" ~of_json:Cdp.Dom.Attribute_modified.params_of_json
+    ~to_json:Cdp.Dom.Attribute_modified.params_to_json ~equal:Cdp.Dom.Attribute_modified.equal_params
+    ~raw:"{\"nodeId\":7,\"name\":\"sample\",\"value\":\"sample\"}"
 let () =
-  check "DOM.Get_implicit_anchor_candidates.params" Cdp.Dom.Get_implicit_anchor_candidates.params_of_json
-    Cdp.Dom.Get_implicit_anchor_candidates.params_to_json Cdp.Dom.Get_implicit_anchor_candidates.equal_params
-    "{\"nodeId\":7}"
+  check ~name:"DOM.Adopted_style_sheets_modified.params" ~of_json:Cdp.Dom.Adopted_style_sheets_modified.params_of_json
+    ~to_json:Cdp.Dom.Adopted_style_sheets_modified.params_to_json
+    ~equal:Cdp.Dom.Adopted_style_sheets_modified.equal_params ~raw:"{\"nodeId\":7,\"adoptedStyleSheets\":[\"sample\"]}"
 let () =
-  check "DOM.Get_implicit_anchor_candidates.result" Cdp.Dom.Get_implicit_anchor_candidates.result_of_json
-    Cdp.Dom.Get_implicit_anchor_candidates.result_to_json Cdp.Dom.Get_implicit_anchor_candidates.equal_result
-    "{\"backendNodeIds\":[7]}"
+  check ~name:"DOM.Attribute_removed.params" ~of_json:Cdp.Dom.Attribute_removed.params_of_json
+    ~to_json:Cdp.Dom.Attribute_removed.params_to_json ~equal:Cdp.Dom.Attribute_removed.equal_params
+    ~raw:"{\"nodeId\":7,\"name\":\"sample\"}"
 let () =
-  check "DOM.Force_show_interest.params" Cdp.Dom.Force_show_interest.params_of_json
-    Cdp.Dom.Force_show_interest.params_to_json Cdp.Dom.Force_show_interest.equal_params "{\"nodeId\":7,\"enable\":true}"
+  check ~name:"DOM.Character_data_modified.params" ~of_json:Cdp.Dom.Character_data_modified.params_of_json
+    ~to_json:Cdp.Dom.Character_data_modified.params_to_json ~equal:Cdp.Dom.Character_data_modified.equal_params
+    ~raw:"{\"nodeId\":7,\"characterData\":\"sample\"}"
 let () =
-  check "DOM.Set_text_marker.params" Cdp.Dom.Set_text_marker.params_of_json Cdp.Dom.Set_text_marker.params_to_json
-    Cdp.Dom.Set_text_marker.equal_params
-    "{\"nodeId\":7,\"backendNodeId\":7,\"objectId\":\"sample\",\"type\":\"spelling\",\"start\":7,\"end\":7}"
+  check ~name:"DOM.Child_node_count_updated.params" ~of_json:Cdp.Dom.Child_node_count_updated.params_of_json
+    ~to_json:Cdp.Dom.Child_node_count_updated.params_to_json ~equal:Cdp.Dom.Child_node_count_updated.equal_params
+    ~raw:"{\"nodeId\":7,\"childNodeCount\":7}"
 let () =
-  check "DOM.Attribute_modified.params" Cdp.Dom.Attribute_modified.params_of_json
-    Cdp.Dom.Attribute_modified.params_to_json Cdp.Dom.Attribute_modified.equal_params
-    "{\"nodeId\":7,\"name\":\"sample\",\"value\":\"sample\"}"
+  check ~name:"DOM.Child_node_inserted.params" ~of_json:Cdp.Dom.Child_node_inserted.params_of_json
+    ~to_json:Cdp.Dom.Child_node_inserted.params_to_json ~equal:Cdp.Dom.Child_node_inserted.equal_params
+    ~raw:
+      "{\"parentNodeId\":7,\"previousNodeId\":7,\"node\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
+let () =
+  check ~name:"DOM.Child_node_removed.params" ~of_json:Cdp.Dom.Child_node_removed.params_of_json
+    ~to_json:Cdp.Dom.Child_node_removed.params_to_json ~equal:Cdp.Dom.Child_node_removed.equal_params
+    ~raw:"{\"parentNodeId\":7,\"nodeId\":7}"
+let () =
+  check ~name:"DOM.Distributed_nodes_updated.params" ~of_json:Cdp.Dom.Distributed_nodes_updated.params_of_json
+    ~to_json:Cdp.Dom.Distributed_nodes_updated.params_to_json ~equal:Cdp.Dom.Distributed_nodes_updated.equal_params
+    ~raw:"{\"insertionPointId\":7,\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}]}"
+let () =
+  check ~name:"DOM.Inline_style_invalidated.params" ~of_json:Cdp.Dom.Inline_style_invalidated.params_of_json
+    ~to_json:Cdp.Dom.Inline_style_invalidated.params_to_json ~equal:Cdp.Dom.Inline_style_invalidated.equal_params
+    ~raw:"{\"nodeIds\":[7]}"
+let () =
+  check ~name:"DOM.Pseudo_element_added.params" ~of_json:Cdp.Dom.Pseudo_element_added.params_of_json
+    ~to_json:Cdp.Dom.Pseudo_element_added.params_to_json ~equal:Cdp.Dom.Pseudo_element_added.equal_params
+    ~raw:
+      "{\"parentId\":7,\"pseudoElement\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
 let () =
-  check "DOM.Adopted_style_sheets_modified.params" Cdp.Dom.Adopted_style_sheets_modified.params_of_json
-    Cdp.Dom.Adopted_style_sheets_modified.params_to_json Cdp.Dom.Adopted_style_sheets_modified.equal_params
-    "{\"nodeId\":7,\"adoptedStyleSheets\":[\"sample\"]}"
+  check ~name:"DOM.Scrollable_flag_updated.params" ~of_json:Cdp.Dom.Scrollable_flag_updated.params_of_json
+    ~to_json:Cdp.Dom.Scrollable_flag_updated.params_to_json ~equal:Cdp.Dom.Scrollable_flag_updated.equal_params
+    ~raw:"{\"nodeId\":7,\"isScrollable\":true}"
 let () =
-  check "DOM.Attribute_removed.params" Cdp.Dom.Attribute_removed.params_of_json Cdp.Dom.Attribute_removed.params_to_json
-    Cdp.Dom.Attribute_removed.equal_params "{\"nodeId\":7,\"name\":\"sample\"}"
+  check ~name:"DOM.Ad_related_state_updated.params" ~of_json:Cdp.Dom.Ad_related_state_updated.params_of_json
+    ~to_json:Cdp.Dom.Ad_related_state_updated.params_to_json ~equal:Cdp.Dom.Ad_related_state_updated.equal_params
+    ~raw:
+      "{\"nodeId\":7,\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}"
 let () =
-  check "DOM.Character_data_modified.params" Cdp.Dom.Character_data_modified.params_of_json
-    Cdp.Dom.Character_data_modified.params_to_json Cdp.Dom.Character_data_modified.equal_params
-    "{\"nodeId\":7,\"characterData\":\"sample\"}"
+  check ~name:"DOM.Affected_by_starting_styles_flag_updated.params"
+    ~of_json:Cdp.Dom.Affected_by_starting_styles_flag_updated.params_of_json
+    ~to_json:Cdp.Dom.Affected_by_starting_styles_flag_updated.params_to_json
+    ~equal:Cdp.Dom.Affected_by_starting_styles_flag_updated.equal_params
+    ~raw:"{\"nodeId\":7,\"affectedByStartingStyles\":true}"
 let () =
-  check "DOM.Child_node_count_updated.params" Cdp.Dom.Child_node_count_updated.params_of_json
-    Cdp.Dom.Child_node_count_updated.params_to_json Cdp.Dom.Child_node_count_updated.equal_params
-    "{\"nodeId\":7,\"childNodeCount\":7}"
+  check ~name:"DOM.Pseudo_element_removed.params" ~of_json:Cdp.Dom.Pseudo_element_removed.params_of_json
+    ~to_json:Cdp.Dom.Pseudo_element_removed.params_to_json ~equal:Cdp.Dom.Pseudo_element_removed.equal_params
+    ~raw:"{\"parentId\":7,\"pseudoElementId\":7}"
 let () =
-  check "DOM.Child_node_inserted.params" Cdp.Dom.Child_node_inserted.params_of_json
-    Cdp.Dom.Child_node_inserted.params_to_json Cdp.Dom.Child_node_inserted.equal_params
-    "{\"parentNodeId\":7,\"previousNodeId\":7,\"node\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
+  check ~name:"DOM.Set_child_nodes.params" ~of_json:Cdp.Dom.Set_child_nodes.params_of_json
+    ~to_json:Cdp.Dom.Set_child_nodes.params_to_json ~equal:Cdp.Dom.Set_child_nodes.equal_params
+    ~raw:
+      "{\"parentId\":7,\"nodes\":[{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}]}"
 let () =
-  check "DOM.Child_node_removed.params" Cdp.Dom.Child_node_removed.params_of_json
-    Cdp.Dom.Child_node_removed.params_to_json Cdp.Dom.Child_node_removed.equal_params
-    "{\"parentNodeId\":7,\"nodeId\":7}"
+  check ~name:"DOM.Shadow_root_popped.params" ~of_json:Cdp.Dom.Shadow_root_popped.params_of_json
+    ~to_json:Cdp.Dom.Shadow_root_popped.params_to_json ~equal:Cdp.Dom.Shadow_root_popped.equal_params
+    ~raw:"{\"hostId\":7,\"rootId\":7}"
+let () =
+  check ~name:"DOM.Shadow_root_pushed.params" ~of_json:Cdp.Dom.Shadow_root_pushed.params_of_json
+    ~to_json:Cdp.Dom.Shadow_root_pushed.params_to_json ~equal:Cdp.Dom.Shadow_root_pushed.equal_params
+    ~raw:
+      "{\"hostId\":7,\"root\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
 let () =
-  check "DOM.Distributed_nodes_updated.params" Cdp.Dom.Distributed_nodes_updated.params_of_json
-    Cdp.Dom.Distributed_nodes_updated.params_to_json Cdp.Dom.Distributed_nodes_updated.equal_params
-    "{\"insertionPointId\":7,\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}]}"
-let () =
-  check "DOM.Inline_style_invalidated.params" Cdp.Dom.Inline_style_invalidated.params_of_json
-    Cdp.Dom.Inline_style_invalidated.params_to_json Cdp.Dom.Inline_style_invalidated.equal_params "{\"nodeIds\":[7]}"
-let () =
-  check "DOM.Pseudo_element_added.params" Cdp.Dom.Pseudo_element_added.params_of_json
-    Cdp.Dom.Pseudo_element_added.params_to_json Cdp.Dom.Pseudo_element_added.equal_params
-    "{\"parentId\":7,\"pseudoElement\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
-let () =
-  check "DOM.Scrollable_flag_updated.params" Cdp.Dom.Scrollable_flag_updated.params_of_json
-    Cdp.Dom.Scrollable_flag_updated.params_to_json Cdp.Dom.Scrollable_flag_updated.equal_params
-    "{\"nodeId\":7,\"isScrollable\":true}"
-let () =
-  check "DOM.Ad_related_state_updated.params" Cdp.Dom.Ad_related_state_updated.params_of_json
-    Cdp.Dom.Ad_related_state_updated.params_to_json Cdp.Dom.Ad_related_state_updated.equal_params
-    "{\"nodeId\":7,\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}"
-let () =
-  check "DOM.Affected_by_starting_styles_flag_updated.params"
-    Cdp.Dom.Affected_by_starting_styles_flag_updated.params_of_json
-    Cdp.Dom.Affected_by_starting_styles_flag_updated.params_to_json
-    Cdp.Dom.Affected_by_starting_styles_flag_updated.equal_params "{\"nodeId\":7,\"affectedByStartingStyles\":true}"
-let () =
-  check "DOM.Pseudo_element_removed.params" Cdp.Dom.Pseudo_element_removed.params_of_json
-    Cdp.Dom.Pseudo_element_removed.params_to_json Cdp.Dom.Pseudo_element_removed.equal_params
-    "{\"parentId\":7,\"pseudoElementId\":7}"
-let () =
-  check "DOM.Set_child_nodes.params" Cdp.Dom.Set_child_nodes.params_of_json Cdp.Dom.Set_child_nodes.params_to_json
-    Cdp.Dom.Set_child_nodes.equal_params
-    "{\"parentId\":7,\"nodes\":[{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}]}"
-let () =
-  check "DOM.Shadow_root_popped.params" Cdp.Dom.Shadow_root_popped.params_of_json
-    Cdp.Dom.Shadow_root_popped.params_to_json Cdp.Dom.Shadow_root_popped.equal_params "{\"hostId\":7,\"rootId\":7}"
-let () =
-  check "DOM.Shadow_root_pushed.params" Cdp.Dom.Shadow_root_pushed.params_of_json
-    Cdp.Dom.Shadow_root_pushed.params_to_json Cdp.Dom.Shadow_root_pushed.equal_params
-    "{\"hostId\":7,\"root\":{\"nodeId\":7,\"parentId\":7,\"backendNodeId\":7,\"nodeType\":7,\"nodeName\":\"sample\",\"localName\":\"sample\",\"nodeValue\":\"sample\",\"childNodeCount\":7,\"children\":[],\"attributes\":[\"sample\"],\"documentURL\":\"sample\",\"baseURL\":\"sample\",\"publicId\":\"sample\",\"systemId\":\"sample\",\"internalSubset\":\"sample\",\"xmlVersion\":\"sample\",\"name\":\"sample\",\"value\":\"sample\",\"pseudoType\":\"first-line\",\"pseudoIdentifier\":\"sample\",\"shadowRootType\":\"user-agent\",\"frameId\":\"sample\",\"shadowRoots\":[],\"pseudoElements\":[],\"distributedNodes\":[{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7}],\"isSVG\":true,\"compatibilityMode\":\"QuirksMode\",\"assignedSlot\":{\"nodeType\":7,\"nodeName\":\"sample\",\"backendNodeId\":7},\"isScrollable\":true,\"affectedByStartingStyles\":true,\"adoptedStyleSheets\":[\"sample\"],\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}}}"
-let () =
-  check "Emulation.SafeAreaInsets" Cdp.Emulation.safe_area_insets_of_json Cdp.Emulation.safe_area_insets_to_json
-    Cdp.Emulation.equal_safe_area_insets
-    "{\"top\":7,\"topMax\":7,\"left\":7,\"leftMax\":7,\"bottom\":7,\"bottomMax\":7,\"right\":7,\"rightMax\":7}"
-let () =
-  check "Emulation.ScreenOrientation" Cdp.Emulation.screen_orientation_of_json Cdp.Emulation.screen_orientation_to_json
-    Cdp.Emulation.equal_screen_orientation "{\"type\":\"portraitPrimary\",\"angle\":7}"
-let () =
-  check "Emulation.DisplayFeature" Cdp.Emulation.display_feature_of_json Cdp.Emulation.display_feature_to_json
-    Cdp.Emulation.equal_display_feature "{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7}"
-let () =
-  check "Emulation.DevicePosture" Cdp.Emulation.device_posture_of_json Cdp.Emulation.device_posture_to_json
-    Cdp.Emulation.equal_device_posture "{\"type\":\"continuous\"}"
-let () =
-  check "Emulation.MediaFeature" Cdp.Emulation.media_feature_of_json Cdp.Emulation.media_feature_to_json
-    Cdp.Emulation.equal_media_feature "{\"name\":\"sample\",\"value\":\"sample\"}"
-let () =
-  check "Emulation.VirtualTimePolicy" Cdp.Emulation.virtual_time_policy_of_json
-    Cdp.Emulation.virtual_time_policy_to_json Cdp.Emulation.equal_virtual_time_policy "\"advance\""
-let () =
-  check "Emulation.UserAgentBrandVersion" Cdp.Emulation.user_agent_brand_version_of_json
-    Cdp.Emulation.user_agent_brand_version_to_json Cdp.Emulation.equal_user_agent_brand_version
-    "{\"brand\":\"sample\",\"version\":\"sample\"}"
-let () =
-  check "Emulation.UserAgentMetadata" Cdp.Emulation.user_agent_metadata_of_json
-    Cdp.Emulation.user_agent_metadata_to_json Cdp.Emulation.equal_user_agent_metadata
-    "{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}"
-let () =
-  check "Emulation.SensorType" Cdp.Emulation.sensor_type_of_json Cdp.Emulation.sensor_type_to_json
-    Cdp.Emulation.equal_sensor_type "\"absolute-orientation\""
-let () =
-  check "Emulation.SensorMetadata" Cdp.Emulation.sensor_metadata_of_json Cdp.Emulation.sensor_metadata_to_json
-    Cdp.Emulation.equal_sensor_metadata "{\"available\":true,\"minimumFrequency\":1.5,\"maximumFrequency\":1.5}"
-let () =
-  check "Emulation.SensorReadingSingle" Cdp.Emulation.sensor_reading_single_of_json
-    Cdp.Emulation.sensor_reading_single_to_json Cdp.Emulation.equal_sensor_reading_single "{\"value\":1.5}"
-let () =
-  check "Emulation.SensorReadingXYZ" Cdp.Emulation.sensor_reading_xyz_of_json Cdp.Emulation.sensor_reading_xyz_to_json
-    Cdp.Emulation.equal_sensor_reading_xyz "{\"x\":1.5,\"y\":1.5,\"z\":1.5}"
-let () =
-  check "Emulation.SensorReadingQuaternion" Cdp.Emulation.sensor_reading_quaternion_of_json
-    Cdp.Emulation.sensor_reading_quaternion_to_json Cdp.Emulation.equal_sensor_reading_quaternion
-    "{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}"
-let () =
-  check "Emulation.SensorReading" Cdp.Emulation.sensor_reading_of_json Cdp.Emulation.sensor_reading_to_json
-    Cdp.Emulation.equal_sensor_reading
-    "{\"single\":{\"value\":1.5},\"xyz\":{\"x\":1.5,\"y\":1.5,\"z\":1.5},\"quaternion\":{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}}"
-let () =
-  check "Emulation.PressureSource" Cdp.Emulation.pressure_source_of_json Cdp.Emulation.pressure_source_to_json
-    Cdp.Emulation.equal_pressure_source "\"cpu\""
-let () =
-  check "Emulation.PressureState" Cdp.Emulation.pressure_state_of_json Cdp.Emulation.pressure_state_to_json
-    Cdp.Emulation.equal_pressure_state "\"nominal\""
-let () =
-  check "Emulation.PressureMetadata" Cdp.Emulation.pressure_metadata_of_json Cdp.Emulation.pressure_metadata_to_json
-    Cdp.Emulation.equal_pressure_metadata "{\"available\":true}"
-let () =
-  check "Emulation.WorkAreaInsets" Cdp.Emulation.work_area_insets_of_json Cdp.Emulation.work_area_insets_to_json
-    Cdp.Emulation.equal_work_area_insets "{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7}"
-let () =
-  check "Emulation.ScreenId" Cdp.Base.Emulation.Screen_id.of_json Cdp.Base.Emulation.Screen_id.to_json
-    Cdp.Base.Emulation.Screen_id.equal "\"sample\""
-let () =
-  check "Emulation.ScreenInfo" Cdp.Emulation.screen_info_of_json Cdp.Emulation.screen_info_to_json
-    Cdp.Emulation.equal_screen_info
-    "{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}"
-let () =
-  check "Emulation.DisabledImageType" Cdp.Emulation.disabled_image_type_of_json
-    Cdp.Emulation.disabled_image_type_to_json Cdp.Emulation.equal_disabled_image_type "\"avif\""
-let () =
-  check "Emulation.Can_emulate.result" Cdp.Emulation.Can_emulate.result_of_json Cdp.Emulation.Can_emulate.result_to_json
-    Cdp.Emulation.Can_emulate.equal_result "{\"result\":true}"
-let () =
-  check "Emulation.Set_focus_emulation_enabled.params" Cdp.Emulation.Set_focus_emulation_enabled.params_of_json
-    Cdp.Emulation.Set_focus_emulation_enabled.params_to_json Cdp.Emulation.Set_focus_emulation_enabled.equal_params
-    "{\"enabled\":true}"
-let () =
-  check "Emulation.Set_auto_dark_mode_override.params" Cdp.Emulation.Set_auto_dark_mode_override.params_of_json
-    Cdp.Emulation.Set_auto_dark_mode_override.params_to_json Cdp.Emulation.Set_auto_dark_mode_override.equal_params
-    "{\"enabled\":true}"
-let () =
-  check "Emulation.Set_cpu_throttling_rate.params" Cdp.Emulation.Set_cpu_throttling_rate.params_of_json
-    Cdp.Emulation.Set_cpu_throttling_rate.params_to_json Cdp.Emulation.Set_cpu_throttling_rate.equal_params
-    "{\"rate\":1.5}"
-let () =
-  check "Emulation.Set_default_background_color_override.params"
-    Cdp.Emulation.Set_default_background_color_override.params_of_json
-    Cdp.Emulation.Set_default_background_color_override.params_to_json
-    Cdp.Emulation.Set_default_background_color_override.equal_params "{\"color\":{\"r\":7,\"g\":7,\"b\":7,\"a\":1.5}}"
-let () =
-  check "Emulation.Set_safe_area_insets_override.params" Cdp.Emulation.Set_safe_area_insets_override.params_of_json
-    Cdp.Emulation.Set_safe_area_insets_override.params_to_json Cdp.Emulation.Set_safe_area_insets_override.equal_params
-    "{\"insets\":{\"top\":7,\"topMax\":7,\"left\":7,\"leftMax\":7,\"bottom\":7,\"bottomMax\":7,\"right\":7,\"rightMax\":7}}"
-let () =
-  check "Emulation.Set_virtual_keyboard_geometry_override.params"
-    Cdp.Emulation.Set_virtual_keyboard_geometry_override.params_of_json
-    Cdp.Emulation.Set_virtual_keyboard_geometry_override.params_to_json
-    Cdp.Emulation.Set_virtual_keyboard_geometry_override.equal_params
-    "{\"keyboardRect\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
-let () =
-  check "Emulation.Set_device_metrics_override.params" Cdp.Emulation.Set_device_metrics_override.params_of_json
-    Cdp.Emulation.Set_device_metrics_override.params_to_json Cdp.Emulation.Set_device_metrics_override.equal_params
-    "{\"width\":7,\"height\":7,\"deviceScaleFactor\":1.5,\"mobile\":true,\"scale\":1.5,\"screenWidth\":7,\"screenHeight\":7,\"positionX\":7,\"positionY\":7,\"dontSetVisibleSize\":true,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"viewport\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5},\"displayFeature\":{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7},\"devicePosture\":{\"type\":\"continuous\"},\"scrollbarType\":\"overlay\",\"screenOrientationLockEmulation\":true,\"viewportMeta\":\"enable\",\"textLayoutMode\":\"mobile\"}"
-let () =
-  check "Emulation.Set_device_posture_override.params" Cdp.Emulation.Set_device_posture_override.params_of_json
-    Cdp.Emulation.Set_device_posture_override.params_to_json Cdp.Emulation.Set_device_posture_override.equal_params
-    "{\"posture\":{\"type\":\"continuous\"}}"
-let () =
-  check "Emulation.Set_display_features_override.params" Cdp.Emulation.Set_display_features_override.params_of_json
-    Cdp.Emulation.Set_display_features_override.params_to_json Cdp.Emulation.Set_display_features_override.equal_params
-    "{\"features\":[{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7}]}"
-let () =
-  check "Emulation.Set_scrollbars_hidden.params" Cdp.Emulation.Set_scrollbars_hidden.params_of_json
-    Cdp.Emulation.Set_scrollbars_hidden.params_to_json Cdp.Emulation.Set_scrollbars_hidden.equal_params
-    "{\"hidden\":true}"
-let () =
-  check "Emulation.Set_document_cookie_disabled.params" Cdp.Emulation.Set_document_cookie_disabled.params_of_json
-    Cdp.Emulation.Set_document_cookie_disabled.params_to_json Cdp.Emulation.Set_document_cookie_disabled.equal_params
-    "{\"disabled\":true}"
-let () =
-  check "Emulation.Set_emit_touch_events_for_mouse.params" Cdp.Emulation.Set_emit_touch_events_for_mouse.params_of_json
-    Cdp.Emulation.Set_emit_touch_events_for_mouse.params_to_json
-    Cdp.Emulation.Set_emit_touch_events_for_mouse.equal_params "{\"enabled\":true,\"configuration\":\"mobile\"}"
-let () =
-  check "Emulation.Set_emulated_media.params" Cdp.Emulation.Set_emulated_media.params_of_json
-    Cdp.Emulation.Set_emulated_media.params_to_json Cdp.Emulation.Set_emulated_media.equal_params
-    "{\"media\":\"sample\",\"features\":[{\"name\":\"sample\",\"value\":\"sample\"}]}"
-let () =
-  check "Emulation.Set_emulated_vision_deficiency.params" Cdp.Emulation.Set_emulated_vision_deficiency.params_of_json
-    Cdp.Emulation.Set_emulated_vision_deficiency.params_to_json
-    Cdp.Emulation.Set_emulated_vision_deficiency.equal_params "{\"type\":\"none\"}"
-let () =
-  check "Emulation.Set_emulated_os_text_scale.params" Cdp.Emulation.Set_emulated_os_text_scale.params_of_json
-    Cdp.Emulation.Set_emulated_os_text_scale.params_to_json Cdp.Emulation.Set_emulated_os_text_scale.equal_params
-    "{\"scale\":1.5}"
-let () =
-  check "Emulation.Set_geolocation_override.params" Cdp.Emulation.Set_geolocation_override.params_of_json
-    Cdp.Emulation.Set_geolocation_override.params_to_json Cdp.Emulation.Set_geolocation_override.equal_params
-    "{\"latitude\":1.5,\"longitude\":1.5,\"accuracy\":1.5,\"altitude\":1.5,\"altitudeAccuracy\":1.5,\"heading\":1.5,\"speed\":1.5}"
-let () =
-  check "Emulation.Get_overridden_sensor_information.params"
-    Cdp.Emulation.Get_overridden_sensor_information.params_of_json
-    Cdp.Emulation.Get_overridden_sensor_information.params_to_json
-    Cdp.Emulation.Get_overridden_sensor_information.equal_params "{\"type\":\"absolute-orientation\"}"
-let () =
-  check "Emulation.Get_overridden_sensor_information.result"
-    Cdp.Emulation.Get_overridden_sensor_information.result_of_json
-    Cdp.Emulation.Get_overridden_sensor_information.result_to_json
-    Cdp.Emulation.Get_overridden_sensor_information.equal_result "{\"requestedSamplingFrequency\":1.5}"
-let () =
-  check "Emulation.Set_sensor_override_enabled.params" Cdp.Emulation.Set_sensor_override_enabled.params_of_json
-    Cdp.Emulation.Set_sensor_override_enabled.params_to_json Cdp.Emulation.Set_sensor_override_enabled.equal_params
-    "{\"enabled\":true,\"type\":\"absolute-orientation\",\"metadata\":{\"available\":true,\"minimumFrequency\":1.5,\"maximumFrequency\":1.5}}"
-let () =
-  check "Emulation.Set_sensor_override_readings.params" Cdp.Emulation.Set_sensor_override_readings.params_of_json
-    Cdp.Emulation.Set_sensor_override_readings.params_to_json Cdp.Emulation.Set_sensor_override_readings.equal_params
-    "{\"type\":\"absolute-orientation\",\"reading\":{\"single\":{\"value\":1.5},\"xyz\":{\"x\":1.5,\"y\":1.5,\"z\":1.5},\"quaternion\":{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}}}"
-let () =
-  check "Emulation.Set_pressure_source_override_enabled.params"
-    Cdp.Emulation.Set_pressure_source_override_enabled.params_of_json
-    Cdp.Emulation.Set_pressure_source_override_enabled.params_to_json
-    Cdp.Emulation.Set_pressure_source_override_enabled.equal_params
-    "{\"enabled\":true,\"source\":\"cpu\",\"metadata\":{\"available\":true}}"
-let () =
-  check "Emulation.Set_pressure_state_override.params" Cdp.Emulation.Set_pressure_state_override.params_of_json
-    Cdp.Emulation.Set_pressure_state_override.params_to_json Cdp.Emulation.Set_pressure_state_override.equal_params
-    "{\"source\":\"cpu\",\"state\":\"nominal\"}"
-let () =
-  check "Emulation.Set_idle_override.params" Cdp.Emulation.Set_idle_override.params_of_json
-    Cdp.Emulation.Set_idle_override.params_to_json Cdp.Emulation.Set_idle_override.equal_params
-    "{\"isUserActive\":true,\"isScreenUnlocked\":true}"
-let () =
-  check "Emulation.Set_navigator_overrides.params" Cdp.Emulation.Set_navigator_overrides.params_of_json
-    Cdp.Emulation.Set_navigator_overrides.params_to_json Cdp.Emulation.Set_navigator_overrides.equal_params
-    "{\"platform\":\"sample\"}"
-let () =
-  check "Emulation.Set_page_scale_factor.params" Cdp.Emulation.Set_page_scale_factor.params_of_json
-    Cdp.Emulation.Set_page_scale_factor.params_to_json Cdp.Emulation.Set_page_scale_factor.equal_params
-    "{\"pageScaleFactor\":1.5}"
-let () =
-  check "Emulation.Set_script_execution_disabled.params" Cdp.Emulation.Set_script_execution_disabled.params_of_json
-    Cdp.Emulation.Set_script_execution_disabled.params_to_json Cdp.Emulation.Set_script_execution_disabled.equal_params
-    "{\"value\":true}"
-let () =
-  check "Emulation.Set_touch_emulation_enabled.params" Cdp.Emulation.Set_touch_emulation_enabled.params_of_json
-    Cdp.Emulation.Set_touch_emulation_enabled.params_to_json Cdp.Emulation.Set_touch_emulation_enabled.equal_params
-    "{\"enabled\":true,\"maxTouchPoints\":7}"
-let () =
-  check "Emulation.Set_virtual_time_policy.params" Cdp.Emulation.Set_virtual_time_policy.params_of_json
-    Cdp.Emulation.Set_virtual_time_policy.params_to_json Cdp.Emulation.Set_virtual_time_policy.equal_params
-    "{\"policy\":\"advance\",\"budget\":1.5,\"maxVirtualTimeTaskStarvationCount\":7,\"initialVirtualTime\":1.5}"
-let () =
-  check "Emulation.Set_virtual_time_policy.result" Cdp.Emulation.Set_virtual_time_policy.result_of_json
-    Cdp.Emulation.Set_virtual_time_policy.result_to_json Cdp.Emulation.Set_virtual_time_policy.equal_result
-    "{\"virtualTimeTicksBase\":1.5}"
-let () =
-  check "Emulation.Set_locale_override.params" Cdp.Emulation.Set_locale_override.params_of_json
-    Cdp.Emulation.Set_locale_override.params_to_json Cdp.Emulation.Set_locale_override.equal_params
-    "{\"locale\":\"sample\"}"
-let () =
-  check "Emulation.Set_timezone_override.params" Cdp.Emulation.Set_timezone_override.params_of_json
-    Cdp.Emulation.Set_timezone_override.params_to_json Cdp.Emulation.Set_timezone_override.equal_params
-    "{\"timezoneId\":\"sample\"}"
-let () =
-  check "Emulation.Set_visible_size.params" Cdp.Emulation.Set_visible_size.params_of_json
-    Cdp.Emulation.Set_visible_size.params_to_json Cdp.Emulation.Set_visible_size.equal_params
-    "{\"width\":7,\"height\":7}"
-let () =
-  check "Emulation.Set_disabled_image_types.params" Cdp.Emulation.Set_disabled_image_types.params_of_json
-    Cdp.Emulation.Set_disabled_image_types.params_to_json Cdp.Emulation.Set_disabled_image_types.equal_params
-    "{\"imageTypes\":[\"avif\"]}"
-let () =
-  check "Emulation.Set_data_saver_override.params" Cdp.Emulation.Set_data_saver_override.params_of_json
-    Cdp.Emulation.Set_data_saver_override.params_to_json Cdp.Emulation.Set_data_saver_override.equal_params
-    "{\"dataSaverEnabled\":true}"
-let () =
-  check "Emulation.Set_hardware_concurrency_override.params"
-    Cdp.Emulation.Set_hardware_concurrency_override.params_of_json
-    Cdp.Emulation.Set_hardware_concurrency_override.params_to_json
-    Cdp.Emulation.Set_hardware_concurrency_override.equal_params "{\"hardwareConcurrency\":7}"
-let () =
-  check "Emulation.Set_cpu_performance_override.params" Cdp.Emulation.Set_cpu_performance_override.params_of_json
-    Cdp.Emulation.Set_cpu_performance_override.params_to_json Cdp.Emulation.Set_cpu_performance_override.equal_params
-    "{\"performanceTier\":\"unknown\"}"
-let () =
-  check "Emulation.Set_user_agent_override.params" Cdp.Emulation.Set_user_agent_override.params_of_json
-    Cdp.Emulation.Set_user_agent_override.params_to_json Cdp.Emulation.Set_user_agent_override.equal_params
-    "{\"userAgent\":\"sample\",\"acceptLanguage\":\"sample\",\"platform\":\"sample\",\"userAgentMetadata\":{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}}"
-let () =
-  check "Emulation.Set_automation_override.params" Cdp.Emulation.Set_automation_override.params_of_json
-    Cdp.Emulation.Set_automation_override.params_to_json Cdp.Emulation.Set_automation_override.equal_params
-    "{\"enabled\":true}"
-let () =
-  check "Emulation.Set_small_viewport_height_difference_override.params"
-    Cdp.Emulation.Set_small_viewport_height_difference_override.params_of_json
-    Cdp.Emulation.Set_small_viewport_height_difference_override.params_to_json
-    Cdp.Emulation.Set_small_viewport_height_difference_override.equal_params "{\"difference\":7}"
-let () =
-  check "Emulation.Get_screen_infos.result" Cdp.Emulation.Get_screen_infos.result_of_json
-    Cdp.Emulation.Get_screen_infos.result_to_json Cdp.Emulation.Get_screen_infos.equal_result
-    "{\"screenInfos\":[{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}]}"
-let () =
-  check "Emulation.Add_screen.params" Cdp.Emulation.Add_screen.params_of_json Cdp.Emulation.Add_screen.params_to_json
-    Cdp.Emulation.Add_screen.equal_params
-    "{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"workAreaInsets\":{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7},\"devicePixelRatio\":1.5,\"rotation\":7,\"colorDepth\":7,\"label\":\"sample\",\"isInternal\":true}"
-let () =
-  check "Emulation.Add_screen.result" Cdp.Emulation.Add_screen.result_of_json Cdp.Emulation.Add_screen.result_to_json
-    Cdp.Emulation.Add_screen.equal_result
-    "{\"screenInfo\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}}"
-let () =
-  check "Emulation.Update_screen.params" Cdp.Emulation.Update_screen.params_of_json
-    Cdp.Emulation.Update_screen.params_to_json Cdp.Emulation.Update_screen.equal_params
-    "{\"screenId\":\"sample\",\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"workAreaInsets\":{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7},\"devicePixelRatio\":1.5,\"rotation\":7,\"colorDepth\":7,\"label\":\"sample\",\"isInternal\":true}"
-let () =
-  check "Emulation.Update_screen.result" Cdp.Emulation.Update_screen.result_of_json
-    Cdp.Emulation.Update_screen.result_to_json Cdp.Emulation.Update_screen.equal_result
-    "{\"screenInfo\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}}"
-let () =
-  check "Emulation.Remove_screen.params" Cdp.Emulation.Remove_screen.params_of_json
-    Cdp.Emulation.Remove_screen.params_to_json Cdp.Emulation.Remove_screen.equal_params "{\"screenId\":\"sample\"}"
-let () =
-  check "Emulation.Set_primary_screen.params" Cdp.Emulation.Set_primary_screen.params_of_json
-    Cdp.Emulation.Set_primary_screen.params_to_json Cdp.Emulation.Set_primary_screen.equal_params
-    "{\"screenId\":\"sample\"}"
-let () =
-  check "Emulation.Screen_orientation_lock_changed.params" Cdp.Emulation.Screen_orientation_lock_changed.params_of_json
-    Cdp.Emulation.Screen_orientation_lock_changed.params_to_json
-    Cdp.Emulation.Screen_orientation_lock_changed.equal_params
-    "{\"locked\":true,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7}}"
-let () =
-  check "IO.StreamHandle" Cdp.Base.Io.Stream_handle.of_json Cdp.Base.Io.Stream_handle.to_json
-    Cdp.Base.Io.Stream_handle.equal "\"sample\""
-let () =
-  check "IO.Close.params" Cdp.Io.Close.params_of_json Cdp.Io.Close.params_to_json Cdp.Io.Close.equal_params
-    "{\"handle\":\"sample\"}"
-let () =
-  check "IO.Read.params" Cdp.Io.Read.params_of_json Cdp.Io.Read.params_to_json Cdp.Io.Read.equal_params
-    "{\"handle\":\"sample\",\"offset\":7,\"size\":7}"
-let () =
-  check "IO.Read.result" Cdp.Io.Read.result_of_json Cdp.Io.Read.result_to_json Cdp.Io.Read.equal_result
-    "{\"base64Encoded\":true,\"data\":\"sample\",\"eof\":true}"
-let () =
-  check "IO.Resolve_blob.params" Cdp.Io.Resolve_blob.params_of_json Cdp.Io.Resolve_blob.params_to_json
-    Cdp.Io.Resolve_blob.equal_params "{\"objectId\":\"sample\"}"
-let () =
-  check "IO.Resolve_blob.result" Cdp.Io.Resolve_blob.result_of_json Cdp.Io.Resolve_blob.result_to_json
-    Cdp.Io.Resolve_blob.equal_result "{\"uuid\":\"sample\"}"
-let () =
-  check "Network.ResourceType" Cdp.Network.resource_type_of_json Cdp.Network.resource_type_to_json
-    Cdp.Network.equal_resource_type "\"Document\""
-let () =
-  check "Network.LoaderId" Cdp.Base.Network.Loader_id.of_json Cdp.Base.Network.Loader_id.to_json
-    Cdp.Base.Network.Loader_id.equal "\"sample\""
-let () =
-  check "Network.RequestId" Cdp.Base.Network.Request_id.of_json Cdp.Base.Network.Request_id.to_json
-    Cdp.Base.Network.Request_id.equal "\"sample\""
-let () =
-  check "Network.ErrorReason" Cdp.Network.error_reason_of_json Cdp.Network.error_reason_to_json
-    Cdp.Network.equal_error_reason "\"Failed\""
-let () =
-  check "Network.TimeSinceEpoch" Cdp.Base.Network.Time_since_epoch.of_json Cdp.Base.Network.Time_since_epoch.to_json
-    Cdp.Base.Network.Time_since_epoch.equal "1.5"
-let () =
-  check "Network.MonotonicTime" Cdp.Base.Network.Monotonic_time.of_json Cdp.Base.Network.Monotonic_time.to_json
-    Cdp.Base.Network.Monotonic_time.equal "1.5"
-let () = check "Network.Headers" Cdp.Network.headers_of_json Cdp.Network.headers_to_json Cdp.Network.equal_headers "{}"
-let () =
-  check "Network.ConnectionType" Cdp.Network.connection_type_of_json Cdp.Network.connection_type_to_json
-    Cdp.Network.equal_connection_type "\"none\""
-let () =
-  check "Network.CookieSameSite" Cdp.Network.cookie_same_site_of_json Cdp.Network.cookie_same_site_to_json
-    Cdp.Network.equal_cookie_same_site "\"Strict\""
-let () =
-  check "Network.CookiePriority" Cdp.Network.cookie_priority_of_json Cdp.Network.cookie_priority_to_json
-    Cdp.Network.equal_cookie_priority "\"Low\""
-let () =
-  check "Network.CookieSourceScheme" Cdp.Network.cookie_source_scheme_of_json Cdp.Network.cookie_source_scheme_to_json
-    Cdp.Network.equal_cookie_source_scheme "\"Unset\""
-let () =
-  check "Network.ResourceTiming" Cdp.Network.resource_timing_of_json Cdp.Network.resource_timing_to_json
-    Cdp.Network.equal_resource_timing
-    "{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5}"
-let () =
-  check "Network.ResourcePriority" Cdp.Network.resource_priority_of_json Cdp.Network.resource_priority_to_json
-    Cdp.Network.equal_resource_priority "\"VeryLow\""
-let () =
-  check "Network.RenderBlockingBehavior" Cdp.Network.render_blocking_behavior_of_json
-    Cdp.Network.render_blocking_behavior_to_json Cdp.Network.equal_render_blocking_behavior "\"Blocking\""
-let () =
-  check "Network.PostDataEntry" Cdp.Network.post_data_entry_of_json Cdp.Network.post_data_entry_to_json
-    Cdp.Network.equal_post_data_entry "{\"bytes\":\"sample\"}"
-let () =
-  check "Network.Request" Cdp.Network.request_of_json Cdp.Network.request_to_json Cdp.Network.equal_request
-    "{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true}"
-let () =
-  check "Network.SignedCertificateTimestamp" Cdp.Network.signed_certificate_timestamp_of_json
-    Cdp.Network.signed_certificate_timestamp_to_json Cdp.Network.equal_signed_certificate_timestamp
-    "{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}"
-let () =
-  check "Network.SecurityDetails" Cdp.Network.security_details_of_json Cdp.Network.security_details_to_json
-    Cdp.Network.equal_security_details
-    "{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}"
-let () =
-  check "Network.CertificateTransparencyCompliance" Cdp.Network.certificate_transparency_compliance_of_json
-    Cdp.Network.certificate_transparency_compliance_to_json Cdp.Network.equal_certificate_transparency_compliance
-    "\"unknown\""
-let () =
-  check "Network.BlockedReason" Cdp.Network.blocked_reason_of_json Cdp.Network.blocked_reason_to_json
-    Cdp.Network.equal_blocked_reason "\"other\""
-let () =
-  check "Network.CorsError" Cdp.Network.cors_error_of_json Cdp.Network.cors_error_to_json Cdp.Network.equal_cors_error
-    "\"DisallowedByMode\""
-let () =
-  check "Network.CorsErrorStatus" Cdp.Network.cors_error_status_of_json Cdp.Network.cors_error_status_to_json
-    Cdp.Network.equal_cors_error_status "{\"corsError\":\"DisallowedByMode\",\"failedParameter\":\"sample\"}"
-let () =
-  check "Network.ServiceWorkerResponseSource" Cdp.Network.service_worker_response_source_of_json
-    Cdp.Network.service_worker_response_source_to_json Cdp.Network.equal_service_worker_response_source
-    "\"cache-storage\""
-let () =
-  check "Network.TrustTokenParams" Cdp.Network.trust_token_params_of_json Cdp.Network.trust_token_params_to_json
-    Cdp.Network.equal_trust_token_params
-    "{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]}"
-let () =
-  check "Network.TrustTokenOperationType" Cdp.Network.trust_token_operation_type_of_json
-    Cdp.Network.trust_token_operation_type_to_json Cdp.Network.equal_trust_token_operation_type "\"Issuance\""
-let () =
-  check "Network.AlternateProtocolUsage" Cdp.Network.alternate_protocol_usage_of_json
-    Cdp.Network.alternate_protocol_usage_to_json Cdp.Network.equal_alternate_protocol_usage
-    "\"alternativeJobWonWithoutRace\""
-let () =
-  check "Network.ServiceWorkerRouterSource" Cdp.Network.service_worker_router_source_of_json
-    Cdp.Network.service_worker_router_source_to_json Cdp.Network.equal_service_worker_router_source "\"network\""
-let () =
-  check "Network.ServiceWorkerRouterInfo" Cdp.Network.service_worker_router_info_of_json
-    Cdp.Network.service_worker_router_info_to_json Cdp.Network.equal_service_worker_router_info
-    "{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"}"
-let () =
-  check "Network.Response" Cdp.Network.response_of_json Cdp.Network.response_to_json Cdp.Network.equal_response
-    "{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}}"
-let () =
-  check "Network.WebSocketRequest" Cdp.Network.web_socket_request_of_json Cdp.Network.web_socket_request_to_json
-    Cdp.Network.equal_web_socket_request "{\"headers\":{}}"
-let () =
-  check "Network.WebSocketResponse" Cdp.Network.web_socket_response_of_json Cdp.Network.web_socket_response_to_json
-    Cdp.Network.equal_web_socket_response
-    "{\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\"}"
-let () =
-  check "Network.WebSocketFrame" Cdp.Network.web_socket_frame_of_json Cdp.Network.web_socket_frame_to_json
-    Cdp.Network.equal_web_socket_frame "{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}"
-let () =
-  check "Network.CachedResource" Cdp.Network.cached_resource_of_json Cdp.Network.cached_resource_to_json
-    Cdp.Network.equal_cached_resource
-    "{\"url\":\"sample\",\"type\":\"Document\",\"response\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"bodySize\":1.5}"
-let () =
-  check "Network.Initiator" Cdp.Network.initiator_of_json Cdp.Network.initiator_to_json Cdp.Network.equal_initiator
-    "{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}"
-let () =
-  check "Network.CookiePartitionKey" Cdp.Network.cookie_partition_key_of_json Cdp.Network.cookie_partition_key_to_json
-    Cdp.Network.equal_cookie_partition_key "{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}"
-let () =
-  check "Network.Cookie" Cdp.Network.cookie_of_json Cdp.Network.cookie_to_json Cdp.Network.equal_cookie
-    "{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}"
-let () =
-  check "Network.SetCookieBlockedReason" Cdp.Network.set_cookie_blocked_reason_of_json
-    Cdp.Network.set_cookie_blocked_reason_to_json Cdp.Network.equal_set_cookie_blocked_reason "\"SecureOnly\""
-let () =
-  check "Network.CookieBlockedReason" Cdp.Network.cookie_blocked_reason_of_json
-    Cdp.Network.cookie_blocked_reason_to_json Cdp.Network.equal_cookie_blocked_reason "\"SecureOnly\""
-let () =
-  check "Network.CookieExemptionReason" Cdp.Network.cookie_exemption_reason_of_json
-    Cdp.Network.cookie_exemption_reason_to_json Cdp.Network.equal_cookie_exemption_reason "\"None\""
-let () =
-  check "Network.BlockedSetCookieWithReason" Cdp.Network.blocked_set_cookie_with_reason_of_json
-    Cdp.Network.blocked_set_cookie_with_reason_to_json Cdp.Network.equal_blocked_set_cookie_with_reason
-    "{\"blockedReasons\":[\"SecureOnly\"],\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}"
-let () =
-  check "Network.ExemptedSetCookieWithReason" Cdp.Network.exempted_set_cookie_with_reason_of_json
-    Cdp.Network.exempted_set_cookie_with_reason_to_json Cdp.Network.equal_exempted_set_cookie_with_reason
-    "{\"exemptionReason\":\"None\",\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}"
-let () =
-  check "Network.AssociatedCookie" Cdp.Network.associated_cookie_of_json Cdp.Network.associated_cookie_to_json
-    Cdp.Network.equal_associated_cookie
-    "{\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true},\"blockedReasons\":[\"SecureOnly\"],\"exemptionReason\":\"None\"}"
-let () =
-  check "Network.CookieParam" Cdp.Network.cookie_param_of_json Cdp.Network.cookie_param_to_json
-    Cdp.Network.equal_cookie_param
-    "{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
-let () =
-  check "Network.AuthChallenge" Cdp.Network.auth_challenge_of_json Cdp.Network.auth_challenge_to_json
-    Cdp.Network.equal_auth_challenge
-    "{\"source\":\"Server\",\"origin\":\"sample\",\"scheme\":\"sample\",\"realm\":\"sample\"}"
-let () =
-  check "Network.AuthChallengeResponse" Cdp.Network.auth_challenge_response_of_json
-    Cdp.Network.auth_challenge_response_to_json Cdp.Network.equal_auth_challenge_response
-    "{\"response\":\"Default\",\"username\":\"sample\",\"password\":\"sample\"}"
-let () =
-  check "Network.SignedExchangeSignature" Cdp.Network.signed_exchange_signature_of_json
-    Cdp.Network.signed_exchange_signature_to_json Cdp.Network.equal_signed_exchange_signature
-    "{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}"
-let () =
-  check "Network.SignedExchangeHeader" Cdp.Network.signed_exchange_header_of_json
-    Cdp.Network.signed_exchange_header_to_json Cdp.Network.equal_signed_exchange_header
-    "{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"}"
-let () =
-  check "Network.SignedExchangeErrorField" Cdp.Network.signed_exchange_error_field_of_json
-    Cdp.Network.signed_exchange_error_field_to_json Cdp.Network.equal_signed_exchange_error_field "\"signatureSig\""
-let () =
-  check "Network.SignedExchangeError" Cdp.Network.signed_exchange_error_of_json
-    Cdp.Network.signed_exchange_error_to_json Cdp.Network.equal_signed_exchange_error
-    "{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}"
-let () =
-  check "Network.SignedExchangeInfo" Cdp.Network.signed_exchange_info_of_json Cdp.Network.signed_exchange_info_to_json
-    Cdp.Network.equal_signed_exchange_info
-    "{\"outerResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"header\":{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"},\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true},\"errors\":[{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}]}"
-let () =
-  check "Network.NetworkConditions" Cdp.Network.network_conditions_of_json Cdp.Network.network_conditions_to_json
-    Cdp.Network.equal_network_conditions
-    "{\"urlPattern\":\"sample\",\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true,\"offline\":true}"
-let () =
-  check "Network.BlockPattern" Cdp.Network.block_pattern_of_json Cdp.Network.block_pattern_to_json
-    Cdp.Network.equal_block_pattern "{\"urlPattern\":\"sample\",\"block\":true}"
-let () =
-  check "Network.DirectSocketDnsQueryType" Cdp.Network.direct_socket_dns_query_type_of_json
-    Cdp.Network.direct_socket_dns_query_type_to_json Cdp.Network.equal_direct_socket_dns_query_type "\"ipv4\""
-let () =
-  check "Network.DirectTCPSocketOptions" Cdp.Network.direct_tcp_socket_options_of_json
-    Cdp.Network.direct_tcp_socket_options_to_json Cdp.Network.equal_direct_tcp_socket_options
-    "{\"noDelay\":true,\"keepAliveDelay\":1.5,\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"dnsQueryType\":\"ipv4\"}"
-let () =
-  check "Network.DirectUDPSocketOptions" Cdp.Network.direct_udp_socket_options_of_json
-    Cdp.Network.direct_udp_socket_options_to_json Cdp.Network.equal_direct_udp_socket_options
-    "{\"remoteAddr\":\"sample\",\"remotePort\":7,\"localAddr\":\"sample\",\"localPort\":7,\"dnsQueryType\":\"ipv4\",\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"multicastLoopback\":true,\"multicastTimeToLive\":7,\"multicastAllowAddressSharing\":true}"
-let () =
-  check "Network.DirectUDPMessage" Cdp.Network.direct_udp_message_of_json Cdp.Network.direct_udp_message_to_json
-    Cdp.Network.equal_direct_udp_message "{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7}"
-let () =
-  check "Network.LocalNetworkAccessRequestPolicy" Cdp.Network.local_network_access_request_policy_of_json
-    Cdp.Network.local_network_access_request_policy_to_json Cdp.Network.equal_local_network_access_request_policy
-    "\"Allow\""
-let () =
-  check "Network.IPAddressSpace" Cdp.Network.ip_address_space_of_json Cdp.Network.ip_address_space_to_json
-    Cdp.Network.equal_ip_address_space "\"Loopback\""
-let () =
-  check "Network.ConnectTiming" Cdp.Network.connect_timing_of_json Cdp.Network.connect_timing_to_json
-    Cdp.Network.equal_connect_timing "{\"requestTime\":1.5}"
-let () =
-  check "Network.ClientSecurityState" Cdp.Network.client_security_state_of_json
-    Cdp.Network.client_security_state_to_json Cdp.Network.equal_client_security_state
-    "{\"initiatorIsSecureContext\":true,\"initiatorIPAddressSpace\":\"Loopback\",\"localNetworkAccessRequestPolicy\":\"Allow\"}"
-let () =
-  check "Network.AdScriptIdentifier" Cdp.Network.ad_script_identifier_of_json Cdp.Network.ad_script_identifier_to_json
-    Cdp.Network.equal_ad_script_identifier "{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}"
-let () =
-  check "Network.AdAncestry" Cdp.Network.ad_ancestry_of_json Cdp.Network.ad_ancestry_to_json
-    Cdp.Network.equal_ad_ancestry
-    "{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}"
-let () =
-  check "Network.AdProvenance" Cdp.Network.ad_provenance_of_json Cdp.Network.ad_provenance_to_json
-    Cdp.Network.equal_ad_provenance
-    "{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}"
-let () =
-  check "Network.CrossOriginOpenerPolicyValue" Cdp.Network.cross_origin_opener_policy_value_of_json
-    Cdp.Network.cross_origin_opener_policy_value_to_json Cdp.Network.equal_cross_origin_opener_policy_value
-    "\"SameOrigin\""
-let () =
-  check "Network.CrossOriginOpenerPolicyStatus" Cdp.Network.cross_origin_opener_policy_status_of_json
-    Cdp.Network.cross_origin_opener_policy_status_to_json Cdp.Network.equal_cross_origin_opener_policy_status
-    "{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"}"
-let () =
-  check "Network.CrossOriginEmbedderPolicyValue" Cdp.Network.cross_origin_embedder_policy_value_of_json
-    Cdp.Network.cross_origin_embedder_policy_value_to_json Cdp.Network.equal_cross_origin_embedder_policy_value
-    "\"None\""
-let () =
-  check "Network.CrossOriginEmbedderPolicyStatus" Cdp.Network.cross_origin_embedder_policy_status_of_json
-    Cdp.Network.cross_origin_embedder_policy_status_to_json Cdp.Network.equal_cross_origin_embedder_policy_status
-    "{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"}"
-let () =
-  check "Network.ContentSecurityPolicySource" Cdp.Network.content_security_policy_source_of_json
-    Cdp.Network.content_security_policy_source_to_json Cdp.Network.equal_content_security_policy_source "\"HTTP\""
-let () =
-  check "Network.ContentSecurityPolicyStatus" Cdp.Network.content_security_policy_status_of_json
-    Cdp.Network.content_security_policy_status_to_json Cdp.Network.equal_content_security_policy_status
-    "{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}"
-let () =
-  check "Network.SecurityIsolationStatus" Cdp.Network.security_isolation_status_of_json
-    Cdp.Network.security_isolation_status_to_json Cdp.Network.equal_security_isolation_status
-    "{\"coop\":{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"coep\":{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"csp\":[{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}]}"
-let () =
-  check "Network.ReportStatus" Cdp.Network.report_status_of_json Cdp.Network.report_status_to_json
-    Cdp.Network.equal_report_status "\"Queued\""
-let () =
-  check "Network.ReportId" Cdp.Base.Network.Report_id.of_json Cdp.Base.Network.Report_id.to_json
-    Cdp.Base.Network.Report_id.equal "\"sample\""
-let () =
-  check "Network.ReportingApiReport" Cdp.Network.reporting_api_report_of_json Cdp.Network.reporting_api_report_to_json
-    Cdp.Network.equal_reporting_api_report
-    "{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}"
-let () =
-  check "Network.ReportingApiEndpoint" Cdp.Network.reporting_api_endpoint_of_json
-    Cdp.Network.reporting_api_endpoint_to_json Cdp.Network.equal_reporting_api_endpoint
-    "{\"url\":\"sample\",\"groupName\":\"sample\"}"
-let () =
-  check "Network.DeviceBoundSessionKey" Cdp.Network.device_bound_session_key_of_json
-    Cdp.Network.device_bound_session_key_to_json Cdp.Network.equal_device_bound_session_key
-    "{\"site\":\"sample\",\"id\":\"sample\"}"
-let () =
-  check "Network.DeviceBoundSessionWithUsage" Cdp.Network.device_bound_session_with_usage_of_json
-    Cdp.Network.device_bound_session_with_usage_to_json Cdp.Network.equal_device_bound_session_with_usage
-    "{\"sessionKey\":{\"site\":\"sample\",\"id\":\"sample\"},\"usage\":\"NotInScope\"}"
-let () =
-  check "Network.DeviceBoundSessionCookieCraving" Cdp.Network.device_bound_session_cookie_craving_of_json
-    Cdp.Network.device_bound_session_cookie_craving_to_json Cdp.Network.equal_device_bound_session_cookie_craving
-    "{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}"
-let () =
-  check "Network.DeviceBoundSessionUrlRule" Cdp.Network.device_bound_session_url_rule_of_json
-    Cdp.Network.device_bound_session_url_rule_to_json Cdp.Network.equal_device_bound_session_url_rule
-    "{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}"
-let () =
-  check "Network.DeviceBoundSessionInclusionRules" Cdp.Network.device_bound_session_inclusion_rules_of_json
-    Cdp.Network.device_bound_session_inclusion_rules_to_json Cdp.Network.equal_device_bound_session_inclusion_rules
-    "{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]}"
-let () =
-  check "Network.DeviceBoundSession" Cdp.Network.device_bound_session_of_json Cdp.Network.device_bound_session_to_json
-    Cdp.Network.equal_device_bound_session
-    "{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]}"
-let () =
-  check "Network.DeviceBoundSessionEventId" Cdp.Base.Network.Device_bound_session_event_id.of_json
-    Cdp.Base.Network.Device_bound_session_event_id.to_json Cdp.Base.Network.Device_bound_session_event_id.equal
-    "\"sample\""
-let () =
-  check "Network.DeviceBoundSessionFetchResult" Cdp.Network.device_bound_session_fetch_result_of_json
-    Cdp.Network.device_bound_session_fetch_result_to_json Cdp.Network.equal_device_bound_session_fetch_result
-    "\"Success\""
-let () =
-  check "Network.DeviceBoundSessionFailedRequest" Cdp.Network.device_bound_session_failed_request_of_json
-    Cdp.Network.device_bound_session_failed_request_to_json Cdp.Network.equal_device_bound_session_failed_request
-    "{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}"
-let () =
-  check "Network.CreationEventDetails" Cdp.Network.creation_event_details_of_json
-    Cdp.Network.creation_event_details_to_json Cdp.Network.equal_creation_event_details
-    "{\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}}"
-let () =
-  check "Network.RefreshEventDetails" Cdp.Network.refresh_event_details_of_json
-    Cdp.Network.refresh_event_details_to_json Cdp.Network.equal_refresh_event_details
-    "{\"refreshResult\":\"Refreshed\",\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"wasFullyProactiveRefresh\":true,\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}}"
-let () =
-  check "Network.TerminationEventDetails" Cdp.Network.termination_event_details_of_json
-    Cdp.Network.termination_event_details_to_json Cdp.Network.equal_termination_event_details
-    "{\"deletionReason\":\"Expired\"}"
-let () =
-  check "Network.ChallengeEventDetails" Cdp.Network.challenge_event_details_of_json
-    Cdp.Network.challenge_event_details_to_json Cdp.Network.equal_challenge_event_details
-    "{\"challengeResult\":\"Success\",\"challenge\":\"sample\"}"
-let () =
-  check "Network.LoadNetworkResourcePageResult" Cdp.Network.load_network_resource_page_result_of_json
-    Cdp.Network.load_network_resource_page_result_to_json Cdp.Network.equal_load_network_resource_page_result
-    "{\"success\":true,\"netError\":1.5,\"netErrorName\":\"sample\",\"httpStatusCode\":1.5,\"stream\":\"sample\",\"headers\":{}}"
-let () =
-  check "Network.LoadNetworkResourceOptions" Cdp.Network.load_network_resource_options_of_json
-    Cdp.Network.load_network_resource_options_to_json Cdp.Network.equal_load_network_resource_options
-    "{\"disableCache\":true,\"includeCredentials\":true}"
-let () =
-  check "Network.Can_clear_browser_cache.result" Cdp.Network.Can_clear_browser_cache.result_of_json
-    Cdp.Network.Can_clear_browser_cache.result_to_json Cdp.Network.Can_clear_browser_cache.equal_result
-    "{\"result\":true}"
-let () =
-  check "Network.Can_clear_browser_cookies.result" Cdp.Network.Can_clear_browser_cookies.result_of_json
-    Cdp.Network.Can_clear_browser_cookies.result_to_json Cdp.Network.Can_clear_browser_cookies.equal_result
-    "{\"result\":true}"
-let () =
-  check "Network.Can_emulate_network_conditions.result" Cdp.Network.Can_emulate_network_conditions.result_of_json
-    Cdp.Network.Can_emulate_network_conditions.result_to_json Cdp.Network.Can_emulate_network_conditions.equal_result
-    "{\"result\":true}"
-let () =
-  check "Network.Delete_cookies.params" Cdp.Network.Delete_cookies.params_of_json
-    Cdp.Network.Delete_cookies.params_to_json Cdp.Network.Delete_cookies.equal_params
-    "{\"name\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
-let () =
-  check "Network.Emulate_network_conditions.params" Cdp.Network.Emulate_network_conditions.params_of_json
-    Cdp.Network.Emulate_network_conditions.params_to_json Cdp.Network.Emulate_network_conditions.equal_params
-    "{\"offline\":true,\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true}"
-let () =
-  check "Network.Emulate_network_conditions_by_rule.params"
-    Cdp.Network.Emulate_network_conditions_by_rule.params_of_json
-    Cdp.Network.Emulate_network_conditions_by_rule.params_to_json
-    Cdp.Network.Emulate_network_conditions_by_rule.equal_params
-    "{\"offline\":true,\"emulateOfflineServiceWorker\":true,\"matchedNetworkConditions\":[{\"urlPattern\":\"sample\",\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true,\"offline\":true}]}"
-let () =
-  check "Network.Emulate_network_conditions_by_rule.result"
-    Cdp.Network.Emulate_network_conditions_by_rule.result_of_json
-    Cdp.Network.Emulate_network_conditions_by_rule.result_to_json
-    Cdp.Network.Emulate_network_conditions_by_rule.equal_result "{\"ruleIds\":[\"sample\"]}"
-let () =
-  check "Network.Override_network_state.params" Cdp.Network.Override_network_state.params_of_json
-    Cdp.Network.Override_network_state.params_to_json Cdp.Network.Override_network_state.equal_params
-    "{\"offline\":true,\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\"}"
-let () =
-  check "Network.Enable.params" Cdp.Network.Enable.params_of_json Cdp.Network.Enable.params_to_json
-    Cdp.Network.Enable.equal_params
-    "{\"maxTotalBufferSize\":7,\"maxResourceBufferSize\":7,\"maxPostDataSize\":7,\"reportDirectSocketTraffic\":true,\"enableDurableMessages\":true}"
-let () =
-  check "Network.Configure_durable_messages.params" Cdp.Network.Configure_durable_messages.params_of_json
-    Cdp.Network.Configure_durable_messages.params_to_json Cdp.Network.Configure_durable_messages.equal_params
-    "{\"maxTotalBufferSize\":7,\"maxResourceBufferSize\":7}"
-let () =
-  check "Network.Get_all_cookies.result" Cdp.Network.Get_all_cookies.result_of_json
-    Cdp.Network.Get_all_cookies.result_to_json Cdp.Network.Get_all_cookies.equal_result
-    "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}]}"
-let () =
-  check "Network.Get_certificate.params" Cdp.Network.Get_certificate.params_of_json
-    Cdp.Network.Get_certificate.params_to_json Cdp.Network.Get_certificate.equal_params "{\"origin\":\"sample\"}"
-let () =
-  check "Network.Get_certificate.result" Cdp.Network.Get_certificate.result_of_json
-    Cdp.Network.Get_certificate.result_to_json Cdp.Network.Get_certificate.equal_result "{\"tableNames\":[\"sample\"]}"
-let () =
-  check "Network.Get_cookies.params" Cdp.Network.Get_cookies.params_of_json Cdp.Network.Get_cookies.params_to_json
-    Cdp.Network.Get_cookies.equal_params "{\"urls\":[\"sample\"]}"
-let () =
-  check "Network.Get_cookies.result" Cdp.Network.Get_cookies.result_of_json Cdp.Network.Get_cookies.result_to_json
-    Cdp.Network.Get_cookies.equal_result
-    "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}]}"
-let () =
-  check "Network.Get_response_body.params" Cdp.Network.Get_response_body.params_of_json
-    Cdp.Network.Get_response_body.params_to_json Cdp.Network.Get_response_body.equal_params "{\"requestId\":\"sample\"}"
-let () =
-  check "Network.Get_response_body.result" Cdp.Network.Get_response_body.result_of_json
-    Cdp.Network.Get_response_body.result_to_json Cdp.Network.Get_response_body.equal_result
-    "{\"body\":\"sample\",\"base64Encoded\":true}"
-let () =
-  check "Network.Get_request_post_data.params" Cdp.Network.Get_request_post_data.params_of_json
-    Cdp.Network.Get_request_post_data.params_to_json Cdp.Network.Get_request_post_data.equal_params
-    "{\"requestId\":\"sample\"}"
-let () =
-  check "Network.Get_request_post_data.result" Cdp.Network.Get_request_post_data.result_of_json
-    Cdp.Network.Get_request_post_data.result_to_json Cdp.Network.Get_request_post_data.equal_result
-    "{\"postData\":\"sample\",\"base64Encoded\":true}"
-let () =
-  check "Network.Replay_xhr.params" Cdp.Network.Replay_xhr.params_of_json Cdp.Network.Replay_xhr.params_to_json
-    Cdp.Network.Replay_xhr.equal_params "{\"requestId\":\"sample\"}"
-let () =
-  check "Network.Search_in_response_body.params" Cdp.Network.Search_in_response_body.params_of_json
-    Cdp.Network.Search_in_response_body.params_to_json Cdp.Network.Search_in_response_body.equal_params
-    "{\"requestId\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
-let () =
-  check "Network.Search_in_response_body.result" Cdp.Network.Search_in_response_body.result_of_json
-    Cdp.Network.Search_in_response_body.result_to_json Cdp.Network.Search_in_response_body.equal_result
-    "{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
-let () =
-  check "Network.Set_blocked_ur_ls.params" Cdp.Network.Set_blocked_ur_ls.params_of_json
-    Cdp.Network.Set_blocked_ur_ls.params_to_json Cdp.Network.Set_blocked_ur_ls.equal_params
-    "{\"urlPatterns\":[{\"urlPattern\":\"sample\",\"block\":true}],\"urls\":[\"sample\"]}"
-let () =
-  check "Network.Set_bypass_service_worker.params" Cdp.Network.Set_bypass_service_worker.params_of_json
-    Cdp.Network.Set_bypass_service_worker.params_to_json Cdp.Network.Set_bypass_service_worker.equal_params
-    "{\"bypass\":true}"
-let () =
-  check "Network.Set_cache_disabled.params" Cdp.Network.Set_cache_disabled.params_of_json
-    Cdp.Network.Set_cache_disabled.params_to_json Cdp.Network.Set_cache_disabled.equal_params "{\"cacheDisabled\":true}"
-let () =
-  check "Network.Set_cookie.params" Cdp.Network.Set_cookie.params_of_json Cdp.Network.Set_cookie.params_to_json
-    Cdp.Network.Set_cookie.equal_params
-    "{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
-let () =
-  check "Network.Set_cookie.result" Cdp.Network.Set_cookie.result_of_json Cdp.Network.Set_cookie.result_to_json
-    Cdp.Network.Set_cookie.equal_result "{\"success\":true}"
-let () =
-  check "Network.Set_cookies.params" Cdp.Network.Set_cookies.params_of_json Cdp.Network.Set_cookies.params_to_json
-    Cdp.Network.Set_cookies.equal_params
-    "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}]}"
-let () =
-  check "Network.Set_extra_http_headers.params" Cdp.Network.Set_extra_http_headers.params_of_json
-    Cdp.Network.Set_extra_http_headers.params_to_json Cdp.Network.Set_extra_http_headers.equal_params "{\"headers\":{}}"
-let () =
-  check "Network.Set_attach_debug_stack.params" Cdp.Network.Set_attach_debug_stack.params_of_json
-    Cdp.Network.Set_attach_debug_stack.params_to_json Cdp.Network.Set_attach_debug_stack.equal_params
-    "{\"enabled\":true}"
-let () =
-  check "Network.Set_user_agent_override.params" Cdp.Network.Set_user_agent_override.params_of_json
-    Cdp.Network.Set_user_agent_override.params_to_json Cdp.Network.Set_user_agent_override.equal_params
-    "{\"userAgent\":\"sample\",\"acceptLanguage\":\"sample\",\"platform\":\"sample\",\"userAgentMetadata\":{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}}"
-let () =
-  check "Network.Stream_resource_content.params" Cdp.Network.Stream_resource_content.params_of_json
-    Cdp.Network.Stream_resource_content.params_to_json Cdp.Network.Stream_resource_content.equal_params
-    "{\"requestId\":\"sample\"}"
-let () =
-  check "Network.Stream_resource_content.result" Cdp.Network.Stream_resource_content.result_of_json
-    Cdp.Network.Stream_resource_content.result_to_json Cdp.Network.Stream_resource_content.equal_result
-    "{\"bufferedData\":\"sample\"}"
-let () =
-  check "Network.Get_security_isolation_status.params" Cdp.Network.Get_security_isolation_status.params_of_json
-    Cdp.Network.Get_security_isolation_status.params_to_json Cdp.Network.Get_security_isolation_status.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Network.Get_security_isolation_status.result" Cdp.Network.Get_security_isolation_status.result_of_json
-    Cdp.Network.Get_security_isolation_status.result_to_json Cdp.Network.Get_security_isolation_status.equal_result
-    "{\"status\":{\"coop\":{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"coep\":{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"csp\":[{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}]}}"
-let () =
-  check "Network.Enable_reporting_api.params" Cdp.Network.Enable_reporting_api.params_of_json
-    Cdp.Network.Enable_reporting_api.params_to_json Cdp.Network.Enable_reporting_api.equal_params "{\"enable\":true}"
-let () =
-  check "Network.Enable_device_bound_sessions.params" Cdp.Network.Enable_device_bound_sessions.params_of_json
-    Cdp.Network.Enable_device_bound_sessions.params_to_json Cdp.Network.Enable_device_bound_sessions.equal_params
-    "{\"enable\":true}"
-let () =
-  check "Network.Delete_device_bound_session.params" Cdp.Network.Delete_device_bound_session.params_of_json
-    Cdp.Network.Delete_device_bound_session.params_to_json Cdp.Network.Delete_device_bound_session.equal_params
-    "{\"key\":{\"site\":\"sample\",\"id\":\"sample\"}}"
-let () =
-  check "Network.Fetch_schemeful_site.params" Cdp.Network.Fetch_schemeful_site.params_of_json
-    Cdp.Network.Fetch_schemeful_site.params_to_json Cdp.Network.Fetch_schemeful_site.equal_params
-    "{\"origin\":\"sample\"}"
-let () =
-  check "Network.Fetch_schemeful_site.result" Cdp.Network.Fetch_schemeful_site.result_of_json
-    Cdp.Network.Fetch_schemeful_site.result_to_json Cdp.Network.Fetch_schemeful_site.equal_result
-    "{\"schemefulSite\":\"sample\"}"
-let () =
-  check "Network.Load_network_resource.params" Cdp.Network.Load_network_resource.params_of_json
-    Cdp.Network.Load_network_resource.params_to_json Cdp.Network.Load_network_resource.equal_params
-    "{\"frameId\":\"sample\",\"url\":\"sample\",\"options\":{\"disableCache\":true,\"includeCredentials\":true}}"
-let () =
-  check "Network.Load_network_resource.result" Cdp.Network.Load_network_resource.result_of_json
-    Cdp.Network.Load_network_resource.result_to_json Cdp.Network.Load_network_resource.equal_result
-    "{\"resource\":{\"success\":true,\"netError\":1.5,\"netErrorName\":\"sample\",\"httpStatusCode\":1.5,\"stream\":\"sample\",\"headers\":{}}}"
-let () =
-  check "Network.Set_cookie_controls.params" Cdp.Network.Set_cookie_controls.params_of_json
-    Cdp.Network.Set_cookie_controls.params_to_json Cdp.Network.Set_cookie_controls.equal_params
-    "{\"enableThirdPartyCookieRestriction\":true}"
-let () =
-  check "Network.Data_received.params" Cdp.Network.Data_received.params_of_json Cdp.Network.Data_received.params_to_json
-    Cdp.Network.Data_received.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"dataLength\":7,\"encodedDataLength\":7,\"data\":\"sample\"}"
-let () =
-  check "Network.Event_source_message_received.params" Cdp.Network.Event_source_message_received.params_of_json
-    Cdp.Network.Event_source_message_received.params_to_json Cdp.Network.Event_source_message_received.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"eventName\":\"sample\",\"eventId\":\"sample\",\"data\":\"sample\"}"
-let () =
-  check "Network.Loading_failed.params" Cdp.Network.Loading_failed.params_of_json
-    Cdp.Network.Loading_failed.params_to_json Cdp.Network.Loading_failed.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"type\":\"Document\",\"errorText\":\"sample\",\"canceled\":true,\"blockedReason\":\"other\",\"corsErrorStatus\":{\"corsError\":\"DisallowedByMode\",\"failedParameter\":\"sample\"}}"
-let () =
-  check "Network.Loading_finished.params" Cdp.Network.Loading_finished.params_of_json
-    Cdp.Network.Loading_finished.params_to_json Cdp.Network.Loading_finished.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"encodedDataLength\":1.5,\"encodedBodyLength\":1.5}"
-let () =
-  check "Network.Request_served_from_cache.params" Cdp.Network.Request_served_from_cache.params_of_json
-    Cdp.Network.Request_served_from_cache.params_to_json Cdp.Network.Request_served_from_cache.equal_params
-    "{\"requestId\":\"sample\"}"
-let () =
-  check "Network.Request_will_be_sent.params" Cdp.Network.Request_will_be_sent.params_of_json
-    Cdp.Network.Request_will_be_sent.params_to_json Cdp.Network.Request_will_be_sent.equal_params
-    "{\"requestId\":\"sample\",\"loaderId\":\"sample\",\"documentURL\":\"sample\",\"request\":{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true},\"timestamp\":1.5,\"wallTime\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"},\"redirectHasExtraInfo\":true,\"redirectResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"type\":\"Document\",\"frameId\":\"sample\",\"hasUserGesture\":true,\"renderBlockingBehavior\":\"Blocking\"}"
-let () =
-  check "Network.Resource_changed_priority.params" Cdp.Network.Resource_changed_priority.params_of_json
-    Cdp.Network.Resource_changed_priority.params_to_json Cdp.Network.Resource_changed_priority.equal_params
-    "{\"requestId\":\"sample\",\"newPriority\":\"VeryLow\",\"timestamp\":1.5}"
-let () =
-  check "Network.Signed_exchange_received.params" Cdp.Network.Signed_exchange_received.params_of_json
-    Cdp.Network.Signed_exchange_received.params_to_json Cdp.Network.Signed_exchange_received.equal_params
-    "{\"requestId\":\"sample\",\"info\":{\"outerResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"header\":{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"},\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true},\"errors\":[{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}]}}"
-let () =
-  check "Network.Response_received.params" Cdp.Network.Response_received.params_of_json
-    Cdp.Network.Response_received.params_to_json Cdp.Network.Response_received.equal_params
-    "{\"requestId\":\"sample\",\"loaderId\":\"sample\",\"timestamp\":1.5,\"type\":\"Document\",\"response\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"frameId\":\"sample\"}"
-let () =
-  check "Network.Web_socket_closed.params" Cdp.Network.Web_socket_closed.params_of_json
-    Cdp.Network.Web_socket_closed.params_to_json Cdp.Network.Web_socket_closed.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Web_socket_created.params" Cdp.Network.Web_socket_created.params_of_json
-    Cdp.Network.Web_socket_created.params_to_json Cdp.Network.Web_socket_created.equal_params
-    "{\"requestId\":\"sample\",\"url\":\"sample\",\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
-let () =
-  check "Network.Web_socket_frame_error.params" Cdp.Network.Web_socket_frame_error.params_of_json
-    Cdp.Network.Web_socket_frame_error.params_to_json Cdp.Network.Web_socket_frame_error.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"errorMessage\":\"sample\"}"
-let () =
-  check "Network.Web_socket_frame_received.params" Cdp.Network.Web_socket_frame_received.params_of_json
-    Cdp.Network.Web_socket_frame_received.params_to_json Cdp.Network.Web_socket_frame_received.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}}"
-let () =
-  check "Network.Web_socket_frame_sent.params" Cdp.Network.Web_socket_frame_sent.params_of_json
-    Cdp.Network.Web_socket_frame_sent.params_to_json Cdp.Network.Web_socket_frame_sent.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}}"
-let () =
-  check "Network.Web_socket_handshake_response_received.params"
-    Cdp.Network.Web_socket_handshake_response_received.params_of_json
-    Cdp.Network.Web_socket_handshake_response_received.params_to_json
-    Cdp.Network.Web_socket_handshake_response_received.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\"}}"
-let () =
-  check "Network.Web_socket_will_send_handshake_request.params"
-    Cdp.Network.Web_socket_will_send_handshake_request.params_of_json
-    Cdp.Network.Web_socket_will_send_handshake_request.params_to_json
-    Cdp.Network.Web_socket_will_send_handshake_request.equal_params
-    "{\"requestId\":\"sample\",\"timestamp\":1.5,\"wallTime\":1.5,\"request\":{\"headers\":{}}}"
-let () =
-  check "Network.Web_transport_created.params" Cdp.Network.Web_transport_created.params_of_json
-    Cdp.Network.Web_transport_created.params_to_json Cdp.Network.Web_transport_created.equal_params
-    "{\"transportId\":\"sample\",\"url\":\"sample\",\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
-let () =
-  check "Network.Web_transport_connection_established.params"
-    Cdp.Network.Web_transport_connection_established.params_of_json
-    Cdp.Network.Web_transport_connection_established.params_to_json
-    Cdp.Network.Web_transport_connection_established.equal_params "{\"transportId\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Web_transport_closed.params" Cdp.Network.Web_transport_closed.params_of_json
-    Cdp.Network.Web_transport_closed.params_to_json Cdp.Network.Web_transport_closed.equal_params
-    "{\"transportId\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_tcp_socket_created.params" Cdp.Network.Direct_tcp_socket_created.params_of_json
-    Cdp.Network.Direct_tcp_socket_created.params_to_json Cdp.Network.Direct_tcp_socket_created.equal_params
-    "{\"identifier\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7,\"options\":{\"noDelay\":true,\"keepAliveDelay\":1.5,\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"dnsQueryType\":\"ipv4\"},\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
-let () =
-  check "Network.Direct_tcp_socket_opened.params" Cdp.Network.Direct_tcp_socket_opened.params_of_json
-    Cdp.Network.Direct_tcp_socket_opened.params_to_json Cdp.Network.Direct_tcp_socket_opened.equal_params
-    "{\"identifier\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7,\"timestamp\":1.5,\"localAddr\":\"sample\",\"localPort\":7}"
-let () =
-  check "Network.Direct_tcp_socket_aborted.params" Cdp.Network.Direct_tcp_socket_aborted.params_of_json
-    Cdp.Network.Direct_tcp_socket_aborted.params_to_json Cdp.Network.Direct_tcp_socket_aborted.equal_params
-    "{\"identifier\":\"sample\",\"errorMessage\":\"Failed\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_tcp_socket_closed.params" Cdp.Network.Direct_tcp_socket_closed.params_of_json
-    Cdp.Network.Direct_tcp_socket_closed.params_to_json Cdp.Network.Direct_tcp_socket_closed.equal_params
-    "{\"identifier\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_tcp_socket_chunk_sent.params" Cdp.Network.Direct_tcp_socket_chunk_sent.params_of_json
-    Cdp.Network.Direct_tcp_socket_chunk_sent.params_to_json Cdp.Network.Direct_tcp_socket_chunk_sent.equal_params
-    "{\"identifier\":\"sample\",\"data\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_tcp_socket_chunk_received.params" Cdp.Network.Direct_tcp_socket_chunk_received.params_of_json
-    Cdp.Network.Direct_tcp_socket_chunk_received.params_to_json
-    Cdp.Network.Direct_tcp_socket_chunk_received.equal_params
-    "{\"identifier\":\"sample\",\"data\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_udp_socket_joined_multicast_group.params"
-    Cdp.Network.Direct_udp_socket_joined_multicast_group.params_of_json
-    Cdp.Network.Direct_udp_socket_joined_multicast_group.params_to_json
-    Cdp.Network.Direct_udp_socket_joined_multicast_group.equal_params
-    "{\"identifier\":\"sample\",\"IPAddress\":\"sample\",\"sourceAddress\":\"sample\"}"
-let () =
-  check "Network.Direct_udp_socket_left_multicast_group.params"
-    Cdp.Network.Direct_udp_socket_left_multicast_group.params_of_json
-    Cdp.Network.Direct_udp_socket_left_multicast_group.params_to_json
-    Cdp.Network.Direct_udp_socket_left_multicast_group.equal_params
-    "{\"identifier\":\"sample\",\"IPAddress\":\"sample\",\"sourceAddress\":\"sample\"}"
-let () =
-  check "Network.Direct_udp_socket_created.params" Cdp.Network.Direct_udp_socket_created.params_of_json
-    Cdp.Network.Direct_udp_socket_created.params_to_json Cdp.Network.Direct_udp_socket_created.equal_params
-    "{\"identifier\":\"sample\",\"options\":{\"remoteAddr\":\"sample\",\"remotePort\":7,\"localAddr\":\"sample\",\"localPort\":7,\"dnsQueryType\":\"ipv4\",\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"multicastLoopback\":true,\"multicastTimeToLive\":7,\"multicastAllowAddressSharing\":true},\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
-let () =
-  check "Network.Direct_udp_socket_opened.params" Cdp.Network.Direct_udp_socket_opened.params_of_json
-    Cdp.Network.Direct_udp_socket_opened.params_to_json Cdp.Network.Direct_udp_socket_opened.equal_params
-    "{\"identifier\":\"sample\",\"localAddr\":\"sample\",\"localPort\":7,\"timestamp\":1.5,\"remoteAddr\":\"sample\",\"remotePort\":7}"
-let () =
-  check "Network.Direct_udp_socket_aborted.params" Cdp.Network.Direct_udp_socket_aborted.params_of_json
-    Cdp.Network.Direct_udp_socket_aborted.params_to_json Cdp.Network.Direct_udp_socket_aborted.equal_params
-    "{\"identifier\":\"sample\",\"errorMessage\":\"Failed\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_udp_socket_closed.params" Cdp.Network.Direct_udp_socket_closed.params_of_json
-    Cdp.Network.Direct_udp_socket_closed.params_to_json Cdp.Network.Direct_udp_socket_closed.equal_params
-    "{\"identifier\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_udp_socket_chunk_sent.params" Cdp.Network.Direct_udp_socket_chunk_sent.params_of_json
-    Cdp.Network.Direct_udp_socket_chunk_sent.params_to_json Cdp.Network.Direct_udp_socket_chunk_sent.equal_params
-    "{\"identifier\":\"sample\",\"message\":{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7},\"timestamp\":1.5}"
-let () =
-  check "Network.Direct_udp_socket_chunk_received.params" Cdp.Network.Direct_udp_socket_chunk_received.params_of_json
-    Cdp.Network.Direct_udp_socket_chunk_received.params_to_json
-    Cdp.Network.Direct_udp_socket_chunk_received.equal_params
-    "{\"identifier\":\"sample\",\"message\":{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7},\"timestamp\":1.5}"
-let () =
-  check "Network.Request_will_be_sent_extra_info.params" Cdp.Network.Request_will_be_sent_extra_info.params_of_json
-    Cdp.Network.Request_will_be_sent_extra_info.params_to_json Cdp.Network.Request_will_be_sent_extra_info.equal_params
-    "{\"requestId\":\"sample\",\"associatedCookies\":[{\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true},\"blockedReasons\":[\"SecureOnly\"],\"exemptionReason\":\"None\"}],\"headers\":{},\"connectTiming\":{\"requestTime\":1.5},\"deviceBoundSessionUsages\":[{\"sessionKey\":{\"site\":\"sample\",\"id\":\"sample\"},\"usage\":\"NotInScope\"}],\"clientSecurityState\":{\"initiatorIsSecureContext\":true,\"initiatorIPAddressSpace\":\"Loopback\",\"localNetworkAccessRequestPolicy\":\"Allow\"},\"siteHasCookieInOtherPartition\":true,\"appliedNetworkConditionsId\":\"sample\"}"
-let () =
-  check "Network.Response_received_extra_info.params" Cdp.Network.Response_received_extra_info.params_of_json
-    Cdp.Network.Response_received_extra_info.params_to_json Cdp.Network.Response_received_extra_info.equal_params
-    "{\"requestId\":\"sample\",\"blockedCookies\":[{\"blockedReasons\":[\"SecureOnly\"],\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}],\"headers\":{},\"resourceIPAddressSpace\":\"Loopback\",\"statusCode\":7,\"headersText\":\"sample\",\"cookiePartitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"cookiePartitionKeyOpaque\":true,\"exemptedCookies\":[{\"exemptionReason\":\"None\",\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}]}"
-let () =
-  check "Network.Response_received_early_hints.params" Cdp.Network.Response_received_early_hints.params_of_json
-    Cdp.Network.Response_received_early_hints.params_to_json Cdp.Network.Response_received_early_hints.equal_params
-    "{\"requestId\":\"sample\",\"headers\":{}}"
-let () =
-  check "Network.Trust_token_operation_done.params" Cdp.Network.Trust_token_operation_done.params_of_json
-    Cdp.Network.Trust_token_operation_done.params_to_json Cdp.Network.Trust_token_operation_done.equal_params
-    "{\"status\":\"Ok\",\"type\":\"Issuance\",\"requestId\":\"sample\",\"topLevelOrigin\":\"sample\",\"issuerOrigin\":\"sample\",\"issuedTokenCount\":7}"
-let () =
-  check "Network.Reporting_api_report_added.params" Cdp.Network.Reporting_api_report_added.params_of_json
-    Cdp.Network.Reporting_api_report_added.params_to_json Cdp.Network.Reporting_api_report_added.equal_params
-    "{\"report\":{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}}"
-let () =
-  check "Network.Reporting_api_report_updated.params" Cdp.Network.Reporting_api_report_updated.params_of_json
-    Cdp.Network.Reporting_api_report_updated.params_to_json Cdp.Network.Reporting_api_report_updated.equal_params
-    "{\"report\":{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}}"
-let () =
-  check "Network.Reporting_api_endpoints_changed_for_origin.params"
-    Cdp.Network.Reporting_api_endpoints_changed_for_origin.params_of_json
-    Cdp.Network.Reporting_api_endpoints_changed_for_origin.params_to_json
-    Cdp.Network.Reporting_api_endpoints_changed_for_origin.equal_params
-    "{\"origin\":\"sample\",\"endpoints\":[{\"url\":\"sample\",\"groupName\":\"sample\"}]}"
-let () =
-  check "Network.Device_bound_sessions_added.params" Cdp.Network.Device_bound_sessions_added.params_of_json
-    Cdp.Network.Device_bound_sessions_added.params_to_json Cdp.Network.Device_bound_sessions_added.equal_params
-    "{\"sessions\":[{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]}]}"
-let () =
-  check "Network.Device_bound_session_event_occurred.params"
-    Cdp.Network.Device_bound_session_event_occurred.params_of_json
-    Cdp.Network.Device_bound_session_event_occurred.params_to_json
-    Cdp.Network.Device_bound_session_event_occurred.equal_params
-    "{\"eventId\":\"sample\",\"site\":\"sample\",\"succeeded\":true,\"sessionId\":\"sample\",\"creationEventDetails\":{\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}},\"refreshEventDetails\":{\"refreshResult\":\"Refreshed\",\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"wasFullyProactiveRefresh\":true,\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}},\"terminationEventDetails\":{\"deletionReason\":\"Expired\"},\"challengeEventDetails\":{\"challengeResult\":\"Success\",\"challenge\":\"sample\"}}"
-let () =
-  check "Page.FrameId" Cdp.Base.Page.Frame_id.of_json Cdp.Base.Page.Frame_id.to_json Cdp.Base.Page.Frame_id.equal
-    "\"sample\""
-let () =
-  check "Page.AdFrameType" Cdp.Page.ad_frame_type_of_json Cdp.Page.ad_frame_type_to_json Cdp.Page.equal_ad_frame_type
-    "\"none\""
-let () =
-  check "Page.AdFrameExplanation" Cdp.Page.ad_frame_explanation_of_json Cdp.Page.ad_frame_explanation_to_json
-    Cdp.Page.equal_ad_frame_explanation "\"ParentIsAd\""
-let () =
-  check "Page.AdFrameStatus" Cdp.Page.ad_frame_status_of_json Cdp.Page.ad_frame_status_to_json
-    Cdp.Page.equal_ad_frame_status "{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]}"
-let () =
-  check "Page.SecureContextType" Cdp.Page.secure_context_type_of_json Cdp.Page.secure_context_type_to_json
-    Cdp.Page.equal_secure_context_type "\"Secure\""
-let () =
-  check "Page.CrossOriginIsolatedContextType" Cdp.Page.cross_origin_isolated_context_type_of_json
-    Cdp.Page.cross_origin_isolated_context_type_to_json Cdp.Page.equal_cross_origin_isolated_context_type "\"Isolated\""
-let () =
-  check "Page.GatedAPIFeatures" Cdp.Page.gated_api_features_of_json Cdp.Page.gated_api_features_to_json
-    Cdp.Page.equal_gated_api_features "\"SharedArrayBuffers\""
-let () =
-  check "Page.PermissionsPolicyFeature" Cdp.Page.permissions_policy_feature_of_json
-    Cdp.Page.permissions_policy_feature_to_json Cdp.Page.equal_permissions_policy_feature "\"accelerometer\""
-let () =
-  check "Page.PermissionsPolicyBlockReason" Cdp.Page.permissions_policy_block_reason_of_json
-    Cdp.Page.permissions_policy_block_reason_to_json Cdp.Page.equal_permissions_policy_block_reason "\"Header\""
-let () =
-  check "Page.PermissionsPolicyBlockLocator" Cdp.Page.permissions_policy_block_locator_of_json
-    Cdp.Page.permissions_policy_block_locator_to_json Cdp.Page.equal_permissions_policy_block_locator
-    "{\"frameId\":\"sample\",\"blockReason\":\"Header\"}"
-let () =
-  check "Page.PermissionsPolicyFeatureState" Cdp.Page.permissions_policy_feature_state_of_json
-    Cdp.Page.permissions_policy_feature_state_to_json Cdp.Page.equal_permissions_policy_feature_state
-    "{\"feature\":\"accelerometer\",\"allowed\":true,\"locator\":{\"frameId\":\"sample\",\"blockReason\":\"Header\"}}"
-let () =
-  check "Page.OriginTrialTokenStatus" Cdp.Page.origin_trial_token_status_of_json
-    Cdp.Page.origin_trial_token_status_to_json Cdp.Page.equal_origin_trial_token_status "\"Success\""
-let () =
-  check "Page.OriginTrialStatus" Cdp.Page.origin_trial_status_of_json Cdp.Page.origin_trial_status_to_json
-    Cdp.Page.equal_origin_trial_status "\"Enabled\""
-let () =
-  check "Page.OriginTrialUsageRestriction" Cdp.Page.origin_trial_usage_restriction_of_json
-    Cdp.Page.origin_trial_usage_restriction_to_json Cdp.Page.equal_origin_trial_usage_restriction "\"None\""
-let () =
-  check "Page.OriginTrialToken" Cdp.Page.origin_trial_token_of_json Cdp.Page.origin_trial_token_to_json
-    Cdp.Page.equal_origin_trial_token
-    "{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"}"
-let () =
-  check "Page.OriginTrialTokenWithStatus" Cdp.Page.origin_trial_token_with_status_of_json
-    Cdp.Page.origin_trial_token_with_status_to_json Cdp.Page.equal_origin_trial_token_with_status
-    "{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}"
-let () =
-  check "Page.OriginTrial" Cdp.Page.origin_trial_of_json Cdp.Page.origin_trial_to_json Cdp.Page.equal_origin_trial
-    "{\"trialName\":\"sample\",\"status\":\"Enabled\",\"tokensWithStatus\":[{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}]}"
-let () =
-  check "Page.SecurityOriginDetails" Cdp.Page.security_origin_details_of_json Cdp.Page.security_origin_details_to_json
-    Cdp.Page.equal_security_origin_details "{\"isLocalhost\":true}"
-let () =
-  check "Page.Frame" Cdp.Page.frame_of_json Cdp.Page.frame_to_json Cdp.Page.equal_frame
-    "{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]}"
-let () =
-  check "Page.FrameResource" Cdp.Page.frame_resource_of_json Cdp.Page.frame_resource_to_json
-    Cdp.Page.equal_frame_resource
-    "{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}"
-let () =
-  check "Page.FrameResourceTree" Cdp.Page.frame_resource_tree_of_json Cdp.Page.frame_resource_tree_to_json
-    Cdp.Page.equal_frame_resource_tree
-    "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[],\"resources\":[{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}]}"
-let () =
-  check "Page.FrameTree" Cdp.Page.frame_tree_of_json Cdp.Page.frame_tree_to_json Cdp.Page.equal_frame_tree
-    "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[]}"
-let () =
-  check "Page.ScriptIdentifier" Cdp.Base.Page.Script_identifier.of_json Cdp.Base.Page.Script_identifier.to_json
-    Cdp.Base.Page.Script_identifier.equal "\"sample\""
-let () =
-  check "Page.TransitionType" Cdp.Page.transition_type_of_json Cdp.Page.transition_type_to_json
-    Cdp.Page.equal_transition_type "\"link\""
-let () =
-  check "Page.NavigationEntry" Cdp.Page.navigation_entry_of_json Cdp.Page.navigation_entry_to_json
-    Cdp.Page.equal_navigation_entry
-    "{\"id\":7,\"url\":\"sample\",\"userTypedURL\":\"sample\",\"title\":\"sample\",\"transitionType\":\"link\"}"
-let () =
-  check "Page.ScreencastFrameMetadata" Cdp.Page.screencast_frame_metadata_of_json
-    Cdp.Page.screencast_frame_metadata_to_json Cdp.Page.equal_screencast_frame_metadata
-    "{\"offsetTop\":1.5,\"pageScaleFactor\":1.5,\"deviceWidth\":1.5,\"deviceHeight\":1.5,\"scrollOffsetX\":1.5,\"scrollOffsetY\":1.5,\"timestamp\":1.5,\"monotonicTimestamp\":1.5}"
-let () =
-  check "Page.DialogType" Cdp.Page.dialog_type_of_json Cdp.Page.dialog_type_to_json Cdp.Page.equal_dialog_type
-    "\"alert\""
-let () =
-  check "Page.AppManifestError" Cdp.Page.app_manifest_error_of_json Cdp.Page.app_manifest_error_to_json
-    Cdp.Page.equal_app_manifest_error "{\"message\":\"sample\",\"critical\":7,\"line\":7,\"column\":7}"
-let () =
-  check "Page.AppManifestParsedProperties" Cdp.Page.app_manifest_parsed_properties_of_json
-    Cdp.Page.app_manifest_parsed_properties_to_json Cdp.Page.equal_app_manifest_parsed_properties
-    "{\"scope\":\"sample\"}"
-let () =
-  check "Page.LayoutViewport" Cdp.Page.layout_viewport_of_json Cdp.Page.layout_viewport_to_json
-    Cdp.Page.equal_layout_viewport "{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7}"
-let () =
-  check "Page.VisualViewport" Cdp.Page.visual_viewport_of_json Cdp.Page.visual_viewport_to_json
-    Cdp.Page.equal_visual_viewport
-    "{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5}"
-let () =
-  check "Page.Viewport" Cdp.Page.viewport_of_json Cdp.Page.viewport_to_json Cdp.Page.equal_viewport
-    "{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5}"
-let () =
-  check "Page.FontFamilies" Cdp.Page.font_families_of_json Cdp.Page.font_families_to_json Cdp.Page.equal_font_families
-    "{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}"
-let () =
-  check "Page.ScriptFontFamilies" Cdp.Page.script_font_families_of_json Cdp.Page.script_font_families_to_json
-    Cdp.Page.equal_script_font_families
-    "{\"script\":\"sample\",\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}}"
-let () =
-  check "Page.FontSizes" Cdp.Page.font_sizes_of_json Cdp.Page.font_sizes_to_json Cdp.Page.equal_font_sizes
-    "{\"standard\":7,\"fixed\":7}"
-let () =
-  check "Page.ClientNavigationReason" Cdp.Page.client_navigation_reason_of_json
-    Cdp.Page.client_navigation_reason_to_json Cdp.Page.equal_client_navigation_reason "\"anchorClick\""
-let () =
-  check "Page.ClientNavigationDisposition" Cdp.Page.client_navigation_disposition_of_json
-    Cdp.Page.client_navigation_disposition_to_json Cdp.Page.equal_client_navigation_disposition "\"currentTab\""
-let () =
-  check "Page.InstallabilityErrorArgument" Cdp.Page.installability_error_argument_of_json
-    Cdp.Page.installability_error_argument_to_json Cdp.Page.equal_installability_error_argument
-    "{\"name\":\"sample\",\"value\":\"sample\"}"
-let () =
-  check "Page.InstallabilityError" Cdp.Page.installability_error_of_json Cdp.Page.installability_error_to_json
-    Cdp.Page.equal_installability_error
-    "{\"errorId\":\"sample\",\"errorArguments\":[{\"name\":\"sample\",\"value\":\"sample\"}]}"
-let () =
-  check "Page.ReferrerPolicy" Cdp.Page.referrer_policy_of_json Cdp.Page.referrer_policy_to_json
-    Cdp.Page.equal_referrer_policy "\"noReferrer\""
-let () =
-  check "Page.CompilationCacheParams" Cdp.Page.compilation_cache_params_of_json
-    Cdp.Page.compilation_cache_params_to_json Cdp.Page.equal_compilation_cache_params
-    "{\"url\":\"sample\",\"eager\":true}"
-let () =
-  check "Page.FileFilter" Cdp.Page.file_filter_of_json Cdp.Page.file_filter_to_json Cdp.Page.equal_file_filter
-    "{\"name\":\"sample\",\"accepts\":[\"sample\"]}"
-let () =
-  check "Page.FileHandler" Cdp.Page.file_handler_of_json Cdp.Page.file_handler_to_json Cdp.Page.equal_file_handler
-    "{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}"
-let () =
-  check "Page.ImageResource" Cdp.Page.image_resource_of_json Cdp.Page.image_resource_to_json
-    Cdp.Page.equal_image_resource "{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}"
-let () =
-  check "Page.LaunchHandler" Cdp.Page.launch_handler_of_json Cdp.Page.launch_handler_to_json
-    Cdp.Page.equal_launch_handler "{\"clientMode\":\"sample\"}"
-let () =
-  check "Page.ProtocolHandler" Cdp.Page.protocol_handler_of_json Cdp.Page.protocol_handler_to_json
-    Cdp.Page.equal_protocol_handler "{\"protocol\":\"sample\",\"url\":\"sample\"}"
-let () =
-  check "Page.RelatedApplication" Cdp.Page.related_application_of_json Cdp.Page.related_application_to_json
-    Cdp.Page.equal_related_application "{\"id\":\"sample\",\"url\":\"sample\"}"
-let () =
-  check "Page.ScopeExtension" Cdp.Page.scope_extension_of_json Cdp.Page.scope_extension_to_json
-    Cdp.Page.equal_scope_extension "{\"origin\":\"sample\",\"hasOriginWildcard\":true}"
-let () =
-  check "Page.Screenshot" Cdp.Page.screenshot_of_json Cdp.Page.screenshot_to_json Cdp.Page.equal_screenshot
-    "{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}"
-let () =
-  check "Page.ShareTarget" Cdp.Page.share_target_of_json Cdp.Page.share_target_to_json Cdp.Page.equal_share_target
-    "{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]}"
-let () =
-  check "Page.Shortcut" Cdp.Page.shortcut_of_json Cdp.Page.shortcut_to_json Cdp.Page.equal_shortcut
-    "{\"name\":\"sample\",\"url\":\"sample\"}"
-let () =
-  check "Page.WebAppManifest" Cdp.Page.web_app_manifest_of_json Cdp.Page.web_app_manifest_to_json
-    Cdp.Page.equal_web_app_manifest
-    "{\"backgroundColor\":\"sample\",\"description\":\"sample\",\"dir\":\"sample\",\"display\":\"sample\",\"displayOverrides\":[\"sample\"],\"fileHandlers\":[{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}],\"icons\":[{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}],\"id\":\"sample\",\"lang\":\"sample\",\"launchHandler\":{\"clientMode\":\"sample\"},\"name\":\"sample\",\"orientation\":\"sample\",\"preferRelatedApplications\":true,\"protocolHandlers\":[{\"protocol\":\"sample\",\"url\":\"sample\"}],\"relatedApplications\":[{\"id\":\"sample\",\"url\":\"sample\"}],\"scope\":\"sample\",\"scopeExtensions\":[{\"origin\":\"sample\",\"hasOriginWildcard\":true}],\"screenshots\":[{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}],\"shareTarget\":{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]},\"shortName\":\"sample\",\"shortcuts\":[{\"name\":\"sample\",\"url\":\"sample\"}],\"startUrl\":\"sample\",\"themeColor\":\"sample\"}"
-let () =
-  check "Page.SubApp" Cdp.Page.sub_app_of_json Cdp.Page.sub_app_to_json Cdp.Page.equal_sub_app
-    "{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}"
-let () =
-  check "Page.NavigationType" Cdp.Page.navigation_type_of_json Cdp.Page.navigation_type_to_json
-    Cdp.Page.equal_navigation_type "\"Navigation\""
-let () =
-  check "Page.BackForwardCacheNotRestoredReason" Cdp.Page.back_forward_cache_not_restored_reason_of_json
-    Cdp.Page.back_forward_cache_not_restored_reason_to_json Cdp.Page.equal_back_forward_cache_not_restored_reason
-    "\"NotPrimaryMainFrame\""
-let () =
-  check "Page.BackForwardCacheNotRestoredReasonType" Cdp.Page.back_forward_cache_not_restored_reason_type_of_json
-    Cdp.Page.back_forward_cache_not_restored_reason_type_to_json
-    Cdp.Page.equal_back_forward_cache_not_restored_reason_type "\"SupportPending\""
-let () =
-  check "Page.BackForwardCacheBlockingDetails" Cdp.Page.back_forward_cache_blocking_details_of_json
-    Cdp.Page.back_forward_cache_blocking_details_to_json Cdp.Page.equal_back_forward_cache_blocking_details
-    "{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
-let () =
-  check "Page.BackForwardCacheNotRestoredExplanation" Cdp.Page.back_forward_cache_not_restored_explanation_of_json
-    Cdp.Page.back_forward_cache_not_restored_explanation_to_json
-    Cdp.Page.equal_back_forward_cache_not_restored_explanation
-    "{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}"
-let () =
-  check "Page.BackForwardCacheNotRestoredExplanationTree"
-    Cdp.Page.back_forward_cache_not_restored_explanation_tree_of_json
-    Cdp.Page.back_forward_cache_not_restored_explanation_tree_to_json
-    Cdp.Page.equal_back_forward_cache_not_restored_explanation_tree
-    "{\"url\":\"sample\",\"explanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"children\":[]}"
-let () =
-  check "Page.Add_script_to_evaluate_on_load.params" Cdp.Page.Add_script_to_evaluate_on_load.params_of_json
-    Cdp.Page.Add_script_to_evaluate_on_load.params_to_json Cdp.Page.Add_script_to_evaluate_on_load.equal_params
-    "{\"scriptSource\":\"sample\"}"
-let () =
-  check "Page.Add_script_to_evaluate_on_load.result" Cdp.Page.Add_script_to_evaluate_on_load.result_of_json
-    Cdp.Page.Add_script_to_evaluate_on_load.result_to_json Cdp.Page.Add_script_to_evaluate_on_load.equal_result
-    "{\"identifier\":\"sample\"}"
-let () =
-  check "Page.Add_script_to_evaluate_on_new_document.params"
-    Cdp.Page.Add_script_to_evaluate_on_new_document.params_of_json
-    Cdp.Page.Add_script_to_evaluate_on_new_document.params_to_json
-    Cdp.Page.Add_script_to_evaluate_on_new_document.equal_params
-    "{\"source\":\"sample\",\"worldName\":\"sample\",\"includeCommandLineAPI\":true,\"runImmediately\":true}"
-let () =
-  check "Page.Add_script_to_evaluate_on_new_document.result"
-    Cdp.Page.Add_script_to_evaluate_on_new_document.result_of_json
-    Cdp.Page.Add_script_to_evaluate_on_new_document.result_to_json
-    Cdp.Page.Add_script_to_evaluate_on_new_document.equal_result "{\"identifier\":\"sample\"}"
-let () =
-  check "Page.Capture_screenshot.params" Cdp.Page.Capture_screenshot.params_of_json
-    Cdp.Page.Capture_screenshot.params_to_json Cdp.Page.Capture_screenshot.equal_params
-    "{\"format\":\"jpeg\",\"quality\":7,\"clip\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5},\"fromSurface\":true,\"captureBeyondViewport\":true,\"optimizeForSpeed\":true}"
-let () =
-  check "Page.Capture_screenshot.result" Cdp.Page.Capture_screenshot.result_of_json
-    Cdp.Page.Capture_screenshot.result_to_json Cdp.Page.Capture_screenshot.equal_result "{\"data\":\"sample\"}"
-let () =
-  check "Page.Capture_snapshot.params" Cdp.Page.Capture_snapshot.params_of_json Cdp.Page.Capture_snapshot.params_to_json
-    Cdp.Page.Capture_snapshot.equal_params "{\"format\":\"mhtml\"}"
-let () =
-  check "Page.Capture_snapshot.result" Cdp.Page.Capture_snapshot.result_of_json Cdp.Page.Capture_snapshot.result_to_json
-    Cdp.Page.Capture_snapshot.equal_result "{\"data\":\"sample\"}"
-let () =
-  check "Page.Create_isolated_world.params" Cdp.Page.Create_isolated_world.params_of_json
-    Cdp.Page.Create_isolated_world.params_to_json Cdp.Page.Create_isolated_world.equal_params
-    "{\"frameId\":\"sample\",\"worldName\":\"sample\",\"grantUniveralAccess\":true,\"contentSecurityPolicy\":\"sample\"}"
-let () =
-  check "Page.Create_isolated_world.result" Cdp.Page.Create_isolated_world.result_of_json
-    Cdp.Page.Create_isolated_world.result_to_json Cdp.Page.Create_isolated_world.equal_result
-    "{\"executionContextId\":7}"
-let () =
-  check "Page.Delete_cookie.params" Cdp.Page.Delete_cookie.params_of_json Cdp.Page.Delete_cookie.params_to_json
-    Cdp.Page.Delete_cookie.equal_params "{\"cookieName\":\"sample\",\"url\":\"sample\"}"
-let () =
-  check "Page.Enable.params" Cdp.Page.Enable.params_of_json Cdp.Page.Enable.params_to_json Cdp.Page.Enable.equal_params
-    "{\"enableFileChooserOpenedEvent\":true}"
-let () =
-  check "Page.Get_app_manifest.params" Cdp.Page.Get_app_manifest.params_of_json Cdp.Page.Get_app_manifest.params_to_json
-    Cdp.Page.Get_app_manifest.equal_params "{\"manifestId\":\"sample\"}"
-let () =
-  check "Page.Get_app_manifest.result" Cdp.Page.Get_app_manifest.result_of_json Cdp.Page.Get_app_manifest.result_to_json
-    Cdp.Page.Get_app_manifest.equal_result
-    "{\"url\":\"sample\",\"errors\":[{\"message\":\"sample\",\"critical\":7,\"line\":7,\"column\":7}],\"data\":\"sample\",\"parsed\":{\"scope\":\"sample\"},\"manifest\":{\"backgroundColor\":\"sample\",\"description\":\"sample\",\"dir\":\"sample\",\"display\":\"sample\",\"displayOverrides\":[\"sample\"],\"fileHandlers\":[{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}],\"icons\":[{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}],\"id\":\"sample\",\"lang\":\"sample\",\"launchHandler\":{\"clientMode\":\"sample\"},\"name\":\"sample\",\"orientation\":\"sample\",\"preferRelatedApplications\":true,\"protocolHandlers\":[{\"protocol\":\"sample\",\"url\":\"sample\"}],\"relatedApplications\":[{\"id\":\"sample\",\"url\":\"sample\"}],\"scope\":\"sample\",\"scopeExtensions\":[{\"origin\":\"sample\",\"hasOriginWildcard\":true}],\"screenshots\":[{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}],\"shareTarget\":{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]},\"shortName\":\"sample\",\"shortcuts\":[{\"name\":\"sample\",\"url\":\"sample\"}],\"startUrl\":\"sample\",\"themeColor\":\"sample\"}}"
-let () =
-  check "Page.Get_installability_errors.result" Cdp.Page.Get_installability_errors.result_of_json
-    Cdp.Page.Get_installability_errors.result_to_json Cdp.Page.Get_installability_errors.equal_result
-    "{\"installabilityErrors\":[{\"errorId\":\"sample\",\"errorArguments\":[{\"name\":\"sample\",\"value\":\"sample\"}]}]}"
-let () =
-  check "Page.Get_manifest_icons.result" Cdp.Page.Get_manifest_icons.result_of_json
-    Cdp.Page.Get_manifest_icons.result_to_json Cdp.Page.Get_manifest_icons.equal_result "{\"primaryIcon\":\"sample\"}"
-let () =
-  check "Page.Get_app_id.result" Cdp.Page.Get_app_id.result_of_json Cdp.Page.Get_app_id.result_to_json
-    Cdp.Page.Get_app_id.equal_result
-    "{\"appId\":\"sample\",\"recommendedId\":\"sample\",\"bundleId\":\"sample\",\"parentAppName\":\"sample\"}"
-let () =
-  check "Page.Get_sub_apps.result" Cdp.Page.Get_sub_apps.result_of_json Cdp.Page.Get_sub_apps.result_to_json
-    Cdp.Page.Get_sub_apps.equal_result
-    "{\"subApps\":[{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}]}"
-let () =
-  check "Page.Get_sibling_sub_apps.result" Cdp.Page.Get_sibling_sub_apps.result_of_json
-    Cdp.Page.Get_sibling_sub_apps.result_to_json Cdp.Page.Get_sibling_sub_apps.equal_result
-    "{\"subApps\":[{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}]}"
-let () =
-  check "Page.Get_ad_script_ancestry.params" Cdp.Page.Get_ad_script_ancestry.params_of_json
-    Cdp.Page.Get_ad_script_ancestry.params_to_json Cdp.Page.Get_ad_script_ancestry.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Get_ad_script_ancestry.result" Cdp.Page.Get_ad_script_ancestry.result_of_json
-    Cdp.Page.Get_ad_script_ancestry.result_to_json Cdp.Page.Get_ad_script_ancestry.equal_result
-    "{\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}"
-let () =
-  check "Page.Get_spell_check_custom_dictionary.params" Cdp.Page.Get_spell_check_custom_dictionary.params_of_json
-    Cdp.Page.Get_spell_check_custom_dictionary.params_to_json Cdp.Page.Get_spell_check_custom_dictionary.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Get_spell_check_custom_dictionary.result" Cdp.Page.Get_spell_check_custom_dictionary.result_of_json
-    Cdp.Page.Get_spell_check_custom_dictionary.result_to_json Cdp.Page.Get_spell_check_custom_dictionary.equal_result
-    "{\"words\":[\"sample\"]}"
-let () =
-  check "Page.Get_frame_tree.result" Cdp.Page.Get_frame_tree.result_of_json Cdp.Page.Get_frame_tree.result_to_json
-    Cdp.Page.Get_frame_tree.equal_result
-    "{\"frameTree\":{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[]}}"
-let () =
-  check "Page.Get_layout_metrics.result" Cdp.Page.Get_layout_metrics.result_of_json
-    Cdp.Page.Get_layout_metrics.result_to_json Cdp.Page.Get_layout_metrics.equal_result
-    "{\"layoutViewport\":{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7},\"visualViewport\":{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5},\"contentSize\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5},\"cssLayoutViewport\":{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7},\"cssVisualViewport\":{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5},\"cssContentSize\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
-let () =
-  check "Page.Get_navigation_history.result" Cdp.Page.Get_navigation_history.result_of_json
-    Cdp.Page.Get_navigation_history.result_to_json Cdp.Page.Get_navigation_history.equal_result
-    "{\"currentIndex\":7,\"entries\":[{\"id\":7,\"url\":\"sample\",\"userTypedURL\":\"sample\",\"title\":\"sample\",\"transitionType\":\"link\"}]}"
-let () =
-  check "Page.Get_resource_content.params" Cdp.Page.Get_resource_content.params_of_json
-    Cdp.Page.Get_resource_content.params_to_json Cdp.Page.Get_resource_content.equal_params
-    "{\"frameId\":\"sample\",\"url\":\"sample\"}"
-let () =
-  check "Page.Get_resource_content.result" Cdp.Page.Get_resource_content.result_of_json
-    Cdp.Page.Get_resource_content.result_to_json Cdp.Page.Get_resource_content.equal_result
-    "{\"content\":\"sample\",\"base64Encoded\":true}"
-let () =
-  check "Page.Get_resource_tree.result" Cdp.Page.Get_resource_tree.result_of_json
-    Cdp.Page.Get_resource_tree.result_to_json Cdp.Page.Get_resource_tree.equal_result
-    "{\"frameTree\":{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[],\"resources\":[{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}]}}"
-let () =
-  check "Page.Handle_java_script_dialog.params" Cdp.Page.Handle_java_script_dialog.params_of_json
-    Cdp.Page.Handle_java_script_dialog.params_to_json Cdp.Page.Handle_java_script_dialog.equal_params
-    "{\"accept\":true,\"promptText\":\"sample\"}"
-let () =
-  check "Page.Navigate.params" Cdp.Page.Navigate.params_of_json Cdp.Page.Navigate.params_to_json
-    Cdp.Page.Navigate.equal_params
-    "{\"url\":\"sample\",\"referrer\":\"sample\",\"transitionType\":\"link\",\"frameId\":\"sample\",\"referrerPolicy\":\"noReferrer\"}"
-let () =
-  check "Page.Navigate.result" Cdp.Page.Navigate.result_of_json Cdp.Page.Navigate.result_to_json
-    Cdp.Page.Navigate.equal_result
-    "{\"frameId\":\"sample\",\"loaderId\":\"sample\",\"errorText\":\"sample\",\"isDownload\":true}"
-let () =
-  check "Page.Navigate_to_history_entry.params" Cdp.Page.Navigate_to_history_entry.params_of_json
-    Cdp.Page.Navigate_to_history_entry.params_to_json Cdp.Page.Navigate_to_history_entry.equal_params "{\"entryId\":7}"
-let () =
-  check "Page.Print_to_pdf.params" Cdp.Page.Print_to_pdf.params_of_json Cdp.Page.Print_to_pdf.params_to_json
-    Cdp.Page.Print_to_pdf.equal_params
-    "{\"landscape\":true,\"displayHeaderFooter\":true,\"printBackground\":true,\"scale\":1.5,\"paperWidth\":1.5,\"paperHeight\":1.5,\"marginTop\":1.5,\"marginBottom\":1.5,\"marginLeft\":1.5,\"marginRight\":1.5,\"pageRanges\":\"sample\",\"headerTemplate\":\"sample\",\"footerTemplate\":\"sample\",\"preferCSSPageSize\":true,\"transferMode\":\"ReturnAsBase64\",\"generateTaggedPDF\":true,\"generateDocumentOutline\":true}"
-let () =
-  check "Page.Print_to_pdf.result" Cdp.Page.Print_to_pdf.result_of_json Cdp.Page.Print_to_pdf.result_to_json
-    Cdp.Page.Print_to_pdf.equal_result "{\"data\":\"sample\",\"stream\":\"sample\"}"
-let () =
-  check "Page.Reload.params" Cdp.Page.Reload.params_of_json Cdp.Page.Reload.params_to_json Cdp.Page.Reload.equal_params
-    "{\"ignoreCache\":true,\"scriptToEvaluateOnLoad\":\"sample\",\"loaderId\":\"sample\",\"checkForRepost\":true}"
-let () =
-  check "Page.Remove_script_to_evaluate_on_load.params" Cdp.Page.Remove_script_to_evaluate_on_load.params_of_json
-    Cdp.Page.Remove_script_to_evaluate_on_load.params_to_json Cdp.Page.Remove_script_to_evaluate_on_load.equal_params
-    "{\"identifier\":\"sample\"}"
-let () =
-  check "Page.Remove_script_to_evaluate_on_new_document.params"
-    Cdp.Page.Remove_script_to_evaluate_on_new_document.params_of_json
-    Cdp.Page.Remove_script_to_evaluate_on_new_document.params_to_json
-    Cdp.Page.Remove_script_to_evaluate_on_new_document.equal_params "{\"identifier\":\"sample\"}"
-let () =
-  check "Page.Screencast_frame_ack.params" Cdp.Page.Screencast_frame_ack.params_of_json
-    Cdp.Page.Screencast_frame_ack.params_to_json Cdp.Page.Screencast_frame_ack.equal_params "{\"sessionId\":7}"
-let () =
-  check "Page.Search_in_resource.params" Cdp.Page.Search_in_resource.params_of_json
-    Cdp.Page.Search_in_resource.params_to_json Cdp.Page.Search_in_resource.equal_params
-    "{\"frameId\":\"sample\",\"url\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
-let () =
-  check "Page.Search_in_resource.result" Cdp.Page.Search_in_resource.result_of_json
-    Cdp.Page.Search_in_resource.result_to_json Cdp.Page.Search_in_resource.equal_result
-    "{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
-let () =
-  check "Page.Set_ad_blocking_enabled.params" Cdp.Page.Set_ad_blocking_enabled.params_of_json
-    Cdp.Page.Set_ad_blocking_enabled.params_to_json Cdp.Page.Set_ad_blocking_enabled.equal_params "{\"enabled\":true}"
-let () =
-  check "Page.Set_bypass_csp.params" Cdp.Page.Set_bypass_csp.params_of_json Cdp.Page.Set_bypass_csp.params_to_json
-    Cdp.Page.Set_bypass_csp.equal_params "{\"enabled\":true}"
-let () =
-  check "Page.Get_permissions_policy_state.params" Cdp.Page.Get_permissions_policy_state.params_of_json
-    Cdp.Page.Get_permissions_policy_state.params_to_json Cdp.Page.Get_permissions_policy_state.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Get_permissions_policy_state.result" Cdp.Page.Get_permissions_policy_state.result_of_json
-    Cdp.Page.Get_permissions_policy_state.result_to_json Cdp.Page.Get_permissions_policy_state.equal_result
-    "{\"states\":[{\"feature\":\"accelerometer\",\"allowed\":true,\"locator\":{\"frameId\":\"sample\",\"blockReason\":\"Header\"}}]}"
-let () =
-  check "Page.Get_origin_trials.params" Cdp.Page.Get_origin_trials.params_of_json
-    Cdp.Page.Get_origin_trials.params_to_json Cdp.Page.Get_origin_trials.equal_params "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Get_origin_trials.result" Cdp.Page.Get_origin_trials.result_of_json
-    Cdp.Page.Get_origin_trials.result_to_json Cdp.Page.Get_origin_trials.equal_result
-    "{\"originTrials\":[{\"trialName\":\"sample\",\"status\":\"Enabled\",\"tokensWithStatus\":[{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}]}]}"
-let () =
-  check "Page.Set_device_metrics_override.params" Cdp.Page.Set_device_metrics_override.params_of_json
-    Cdp.Page.Set_device_metrics_override.params_to_json Cdp.Page.Set_device_metrics_override.equal_params
-    "{\"width\":7,\"height\":7,\"deviceScaleFactor\":1.5,\"mobile\":true,\"scale\":1.5,\"screenWidth\":7,\"screenHeight\":7,\"positionX\":7,\"positionY\":7,\"dontSetVisibleSize\":true,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"viewport\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5}}"
-let () =
-  check "Page.Set_device_orientation_override.params" Cdp.Page.Set_device_orientation_override.params_of_json
-    Cdp.Page.Set_device_orientation_override.params_to_json Cdp.Page.Set_device_orientation_override.equal_params
-    "{\"alpha\":1.5,\"beta\":1.5,\"gamma\":1.5}"
-let () =
-  check "Page.Set_font_families.params" Cdp.Page.Set_font_families.params_of_json
-    Cdp.Page.Set_font_families.params_to_json Cdp.Page.Set_font_families.equal_params
-    "{\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"},\"forScripts\":[{\"script\":\"sample\",\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}}]}"
-let () =
-  check "Page.Set_font_sizes.params" Cdp.Page.Set_font_sizes.params_of_json Cdp.Page.Set_font_sizes.params_to_json
-    Cdp.Page.Set_font_sizes.equal_params "{\"fontSizes\":{\"standard\":7,\"fixed\":7}}"
-let () =
-  check "Page.Set_document_content.params" Cdp.Page.Set_document_content.params_of_json
-    Cdp.Page.Set_document_content.params_to_json Cdp.Page.Set_document_content.equal_params
-    "{\"frameId\":\"sample\",\"html\":\"sample\"}"
-let () =
-  check "Page.Set_download_behavior.params" Cdp.Page.Set_download_behavior.params_of_json
-    Cdp.Page.Set_download_behavior.params_to_json Cdp.Page.Set_download_behavior.equal_params
-    "{\"behavior\":\"deny\",\"downloadPath\":\"sample\"}"
-let () =
-  check "Page.Set_geolocation_override.params" Cdp.Page.Set_geolocation_override.params_of_json
-    Cdp.Page.Set_geolocation_override.params_to_json Cdp.Page.Set_geolocation_override.equal_params
-    "{\"latitude\":1.5,\"longitude\":1.5,\"accuracy\":1.5}"
-let () =
-  check "Page.Set_lifecycle_events_enabled.params" Cdp.Page.Set_lifecycle_events_enabled.params_of_json
-    Cdp.Page.Set_lifecycle_events_enabled.params_to_json Cdp.Page.Set_lifecycle_events_enabled.equal_params
-    "{\"enabled\":true}"
-let () =
-  check "Page.Set_touch_emulation_enabled.params" Cdp.Page.Set_touch_emulation_enabled.params_of_json
-    Cdp.Page.Set_touch_emulation_enabled.params_to_json Cdp.Page.Set_touch_emulation_enabled.equal_params
-    "{\"enabled\":true,\"configuration\":\"mobile\"}"
-let () =
-  check "Page.Start_screencast.params" Cdp.Page.Start_screencast.params_of_json Cdp.Page.Start_screencast.params_to_json
-    Cdp.Page.Start_screencast.equal_params
-    "{\"format\":\"jpeg\",\"quality\":7,\"maxWidth\":7,\"maxHeight\":7,\"everyNthFrame\":7,\"maxFramesInFlight\":7,\"sendLastFrame\":true}"
-let () =
-  check "Page.Start_screen_recording.params" Cdp.Page.Start_screen_recording.params_of_json
-    Cdp.Page.Start_screen_recording.params_to_json Cdp.Page.Start_screen_recording.equal_params
-    "{\"audio\":true,\"maxWidth\":7,\"maxHeight\":7,\"frameRate\":7,\"captureArea\":\"target\"}"
-let () =
-  check "Page.Start_screen_recording.result" Cdp.Page.Start_screen_recording.result_of_json
-    Cdp.Page.Start_screen_recording.result_to_json Cdp.Page.Start_screen_recording.equal_result
-    "{\"stream\":\"sample\"}"
-let () =
-  check "Page.Stop_screen_recording.result" Cdp.Page.Stop_screen_recording.result_of_json
-    Cdp.Page.Stop_screen_recording.result_to_json Cdp.Page.Stop_screen_recording.equal_result "{\"stream\":\"sample\"}"
-let () =
-  check "Page.Set_web_lifecycle_state.params" Cdp.Page.Set_web_lifecycle_state.params_of_json
-    Cdp.Page.Set_web_lifecycle_state.params_to_json Cdp.Page.Set_web_lifecycle_state.equal_params
-    "{\"state\":\"frozen\"}"
-let () =
-  check "Page.Produce_compilation_cache.params" Cdp.Page.Produce_compilation_cache.params_of_json
-    Cdp.Page.Produce_compilation_cache.params_to_json Cdp.Page.Produce_compilation_cache.equal_params
-    "{\"scripts\":[{\"url\":\"sample\",\"eager\":true}]}"
-let () =
-  check "Page.Add_compilation_cache.params" Cdp.Page.Add_compilation_cache.params_of_json
-    Cdp.Page.Add_compilation_cache.params_to_json Cdp.Page.Add_compilation_cache.equal_params
-    "{\"url\":\"sample\",\"data\":\"sample\"}"
-let () =
-  check "Page.Set_spc_transaction_mode.params" Cdp.Page.Set_spc_transaction_mode.params_of_json
-    Cdp.Page.Set_spc_transaction_mode.params_to_json Cdp.Page.Set_spc_transaction_mode.equal_params
-    "{\"mode\":\"none\"}"
-let () =
-  check "Page.Set_rph_registration_mode.params" Cdp.Page.Set_rph_registration_mode.params_of_json
-    Cdp.Page.Set_rph_registration_mode.params_to_json Cdp.Page.Set_rph_registration_mode.equal_params
-    "{\"mode\":\"none\"}"
-let () =
-  check "Page.Generate_test_report.params" Cdp.Page.Generate_test_report.params_of_json
-    Cdp.Page.Generate_test_report.params_to_json Cdp.Page.Generate_test_report.equal_params
-    "{\"message\":\"sample\",\"group\":\"sample\"}"
-let () =
-  check "Page.Set_intercept_file_chooser_dialog.params" Cdp.Page.Set_intercept_file_chooser_dialog.params_of_json
-    Cdp.Page.Set_intercept_file_chooser_dialog.params_to_json Cdp.Page.Set_intercept_file_chooser_dialog.equal_params
-    "{\"enabled\":true,\"cancel\":true}"
-let () =
-  check "Page.Set_prerendering_allowed.params" Cdp.Page.Set_prerendering_allowed.params_of_json
-    Cdp.Page.Set_prerendering_allowed.params_to_json Cdp.Page.Set_prerendering_allowed.equal_params
-    "{\"isAllowed\":true}"
-let () =
-  check "Page.Get_annotated_page_content.params" Cdp.Page.Get_annotated_page_content.params_of_json
-    Cdp.Page.Get_annotated_page_content.params_to_json Cdp.Page.Get_annotated_page_content.equal_params
-    "{\"includeActionableInformation\":true}"
-let () =
-  check "Page.Get_annotated_page_content.result" Cdp.Page.Get_annotated_page_content.result_of_json
-    Cdp.Page.Get_annotated_page_content.result_to_json Cdp.Page.Get_annotated_page_content.equal_result
-    "{\"content\":\"sample\"}"
-let () =
-  check "Page.Set_input_visualization.params" Cdp.Page.Set_input_visualization.params_of_json
-    Cdp.Page.Set_input_visualization.params_to_json Cdp.Page.Set_input_visualization.equal_params "{\"clicks\":true}"
-let () =
-  check "Page.Dom_content_event_fired.params" Cdp.Page.Dom_content_event_fired.params_of_json
-    Cdp.Page.Dom_content_event_fired.params_to_json Cdp.Page.Dom_content_event_fired.equal_params "{\"timestamp\":1.5}"
-let () =
-  check "Page.File_chooser_opened.params" Cdp.Page.File_chooser_opened.params_of_json
-    Cdp.Page.File_chooser_opened.params_to_json Cdp.Page.File_chooser_opened.equal_params
-    "{\"frameId\":\"sample\",\"mode\":\"selectSingle\",\"backendNodeId\":7}"
-let () =
-  check "Page.Frame_attached.params" Cdp.Page.Frame_attached.params_of_json Cdp.Page.Frame_attached.params_to_json
-    Cdp.Page.Frame_attached.equal_params
-    "{\"frameId\":\"sample\",\"parentFrameId\":\"sample\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
-let () =
-  check "Page.Frame_cleared_scheduled_navigation.params" Cdp.Page.Frame_cleared_scheduled_navigation.params_of_json
-    Cdp.Page.Frame_cleared_scheduled_navigation.params_to_json Cdp.Page.Frame_cleared_scheduled_navigation.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Frame_detached.params" Cdp.Page.Frame_detached.params_of_json Cdp.Page.Frame_detached.params_to_json
-    Cdp.Page.Frame_detached.equal_params "{\"frameId\":\"sample\",\"reason\":\"remove\"}"
-let () =
-  check "Page.Frame_subtree_will_be_detached.params" Cdp.Page.Frame_subtree_will_be_detached.params_of_json
-    Cdp.Page.Frame_subtree_will_be_detached.params_to_json Cdp.Page.Frame_subtree_will_be_detached.equal_params
-    "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Frame_navigated.params" Cdp.Page.Frame_navigated.params_of_json Cdp.Page.Frame_navigated.params_to_json
-    Cdp.Page.Frame_navigated.equal_params
-    "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"type\":\"Navigation\"}"
-let () =
-  check "Page.Document_opened.params" Cdp.Page.Document_opened.params_of_json Cdp.Page.Document_opened.params_to_json
-    Cdp.Page.Document_opened.equal_params
-    "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]}}"
-let () =
-  check "Page.Frame_started_navigating.params" Cdp.Page.Frame_started_navigating.params_of_json
-    Cdp.Page.Frame_started_navigating.params_to_json Cdp.Page.Frame_started_navigating.equal_params
-    "{\"frameId\":\"sample\",\"url\":\"sample\",\"loaderId\":\"sample\",\"navigationType\":\"reload\"}"
-let () =
-  check "Page.Frame_requested_navigation.params" Cdp.Page.Frame_requested_navigation.params_of_json
-    Cdp.Page.Frame_requested_navigation.params_to_json Cdp.Page.Frame_requested_navigation.equal_params
-    "{\"frameId\":\"sample\",\"reason\":\"anchorClick\",\"url\":\"sample\",\"disposition\":\"currentTab\"}"
-let () =
-  check "Page.Frame_scheduled_navigation.params" Cdp.Page.Frame_scheduled_navigation.params_of_json
-    Cdp.Page.Frame_scheduled_navigation.params_to_json Cdp.Page.Frame_scheduled_navigation.equal_params
-    "{\"frameId\":\"sample\",\"delay\":1.5,\"reason\":\"anchorClick\",\"url\":\"sample\"}"
-let () =
-  check "Page.Frame_started_loading.params" Cdp.Page.Frame_started_loading.params_of_json
-    Cdp.Page.Frame_started_loading.params_to_json Cdp.Page.Frame_started_loading.equal_params "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Frame_stopped_loading.params" Cdp.Page.Frame_stopped_loading.params_of_json
-    Cdp.Page.Frame_stopped_loading.params_to_json Cdp.Page.Frame_stopped_loading.equal_params "{\"frameId\":\"sample\"}"
-let () =
-  check "Page.Download_will_begin.params" Cdp.Page.Download_will_begin.params_of_json
-    Cdp.Page.Download_will_begin.params_to_json Cdp.Page.Download_will_begin.equal_params
-    "{\"frameId\":\"sample\",\"guid\":\"sample\",\"url\":\"sample\",\"suggestedFilename\":\"sample\"}"
-let () =
-  check "Page.Download_progress.params" Cdp.Page.Download_progress.params_of_json
-    Cdp.Page.Download_progress.params_to_json Cdp.Page.Download_progress.equal_params
-    "{\"guid\":\"sample\",\"totalBytes\":1.5,\"receivedBytes\":1.5,\"state\":\"inProgress\"}"
-let () =
-  check "Page.Javascript_dialog_closed.params" Cdp.Page.Javascript_dialog_closed.params_of_json
-    Cdp.Page.Javascript_dialog_closed.params_to_json Cdp.Page.Javascript_dialog_closed.equal_params
-    "{\"frameId\":\"sample\",\"result\":true,\"userInput\":\"sample\"}"
-let () =
-  check "Page.Javascript_dialog_opening.params" Cdp.Page.Javascript_dialog_opening.params_of_json
-    Cdp.Page.Javascript_dialog_opening.params_to_json Cdp.Page.Javascript_dialog_opening.equal_params
-    "{\"url\":\"sample\",\"frameId\":\"sample\",\"message\":\"sample\",\"type\":\"alert\",\"hasBrowserHandler\":true,\"defaultPrompt\":\"sample\"}"
-let () =
-  check "Page.Lifecycle_event.params" Cdp.Page.Lifecycle_event.params_of_json Cdp.Page.Lifecycle_event.params_to_json
-    Cdp.Page.Lifecycle_event.equal_params
-    "{\"frameId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"timestamp\":1.5}"
-let () =
-  check "Page.Back_forward_cache_not_used.params" Cdp.Page.Back_forward_cache_not_used.params_of_json
-    Cdp.Page.Back_forward_cache_not_used.params_to_json Cdp.Page.Back_forward_cache_not_used.equal_params
-    "{\"loaderId\":\"sample\",\"frameId\":\"sample\",\"notRestoredExplanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"notRestoredExplanationsTree\":{\"url\":\"sample\",\"explanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"children\":[]}}"
-let () =
-  check "Page.Load_event_fired.params" Cdp.Page.Load_event_fired.params_of_json Cdp.Page.Load_event_fired.params_to_json
-    Cdp.Page.Load_event_fired.equal_params "{\"timestamp\":1.5}"
-let () =
-  check "Page.Navigated_within_document.params" Cdp.Page.Navigated_within_document.params_of_json
-    Cdp.Page.Navigated_within_document.params_to_json Cdp.Page.Navigated_within_document.equal_params
-    "{\"frameId\":\"sample\",\"url\":\"sample\",\"navigationType\":\"fragment\"}"
-let () =
-  check "Page.Screencast_frame.params" Cdp.Page.Screencast_frame.params_of_json Cdp.Page.Screencast_frame.params_to_json
-    Cdp.Page.Screencast_frame.equal_params
-    "{\"data\":\"sample\",\"metadata\":{\"offsetTop\":1.5,\"pageScaleFactor\":1.5,\"deviceWidth\":1.5,\"deviceHeight\":1.5,\"scrollOffsetX\":1.5,\"scrollOffsetY\":1.5,\"timestamp\":1.5,\"monotonicTimestamp\":1.5},\"sessionId\":7}"
-let () =
-  check "Page.Screencast_visibility_changed.params" Cdp.Page.Screencast_visibility_changed.params_of_json
-    Cdp.Page.Screencast_visibility_changed.params_to_json Cdp.Page.Screencast_visibility_changed.equal_params
-    "{\"visible\":true}"
-let () =
-  check "Page.Window_open.params" Cdp.Page.Window_open.params_of_json Cdp.Page.Window_open.params_to_json
-    Cdp.Page.Window_open.equal_params
-    "{\"url\":\"sample\",\"windowName\":\"sample\",\"windowFeatures\":[\"sample\"],\"userGesture\":true}"
-let () =
-  check "Page.Compilation_cache_produced.params" Cdp.Page.Compilation_cache_produced.params_of_json
-    Cdp.Page.Compilation_cache_produced.params_to_json Cdp.Page.Compilation_cache_produced.equal_params
-    "{\"url\":\"sample\",\"data\":\"sample\"}"
-let () =
-  check "Security.CertificateId" Cdp.Base.Security.Certificate_id.of_json Cdp.Base.Security.Certificate_id.to_json
-    Cdp.Base.Security.Certificate_id.equal "7"
-let () =
-  check "Security.MixedContentType" Cdp.Security.mixed_content_type_of_json Cdp.Security.mixed_content_type_to_json
-    Cdp.Security.equal_mixed_content_type "\"blockable\""
-let () =
-  check "Security.SecurityState" Cdp.Security.security_state_of_json Cdp.Security.security_state_to_json
-    Cdp.Security.equal_security_state "\"unknown\""
-let () =
-  check "Security.CertificateSecurityState" Cdp.Security.certificate_security_state_of_json
-    Cdp.Security.certificate_security_state_to_json Cdp.Security.equal_certificate_security_state
-    "{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true}"
-let () =
-  check "Security.SafetyTipStatus" Cdp.Security.safety_tip_status_of_json Cdp.Security.safety_tip_status_to_json
-    Cdp.Security.equal_safety_tip_status "\"badReputation\""
-let () =
-  check "Security.SafetyTipInfo" Cdp.Security.safety_tip_info_of_json Cdp.Security.safety_tip_info_to_json
-    Cdp.Security.equal_safety_tip_info "{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"}"
-let () =
-  check "Security.VisibleSecurityState" Cdp.Security.visible_security_state_of_json
-    Cdp.Security.visible_security_state_to_json Cdp.Security.equal_visible_security_state
-    "{\"securityState\":\"unknown\",\"certificateSecurityState\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true},\"safetyTipInfo\":{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"},\"securityStateIssueIds\":[\"sample\"]}"
-let () =
-  check "Security.SecurityStateExplanation" Cdp.Security.security_state_explanation_of_json
-    Cdp.Security.security_state_explanation_to_json Cdp.Security.equal_security_state_explanation
-    "{\"securityState\":\"unknown\",\"title\":\"sample\",\"summary\":\"sample\",\"description\":\"sample\",\"mixedContentType\":\"blockable\",\"certificate\":[\"sample\"],\"recommendations\":[\"sample\"]}"
-let () =
-  check "Security.InsecureContentStatus" Cdp.Security.insecure_content_status_of_json
-    Cdp.Security.insecure_content_status_to_json Cdp.Security.equal_insecure_content_status
-    "{\"ranMixedContent\":true,\"displayedMixedContent\":true,\"containedMixedForm\":true,\"ranContentWithCertErrors\":true,\"displayedContentWithCertErrors\":true,\"ranInsecureContentStyle\":\"unknown\",\"displayedInsecureContentStyle\":\"unknown\"}"
-let () =
-  check "Security.CertificateErrorAction" Cdp.Security.certificate_error_action_of_json
-    Cdp.Security.certificate_error_action_to_json Cdp.Security.equal_certificate_error_action "\"continue\""
-let () =
-  check "Security.Set_ignore_certificate_errors.params" Cdp.Security.Set_ignore_certificate_errors.params_of_json
-    Cdp.Security.Set_ignore_certificate_errors.params_to_json Cdp.Security.Set_ignore_certificate_errors.equal_params
-    "{\"ignore\":true}"
-let () =
-  check "Security.Handle_certificate_error.params" Cdp.Security.Handle_certificate_error.params_of_json
-    Cdp.Security.Handle_certificate_error.params_to_json Cdp.Security.Handle_certificate_error.equal_params
-    "{\"eventId\":7,\"action\":\"continue\"}"
-let () =
-  check "Security.Set_override_certificate_errors.params" Cdp.Security.Set_override_certificate_errors.params_of_json
-    Cdp.Security.Set_override_certificate_errors.params_to_json
-    Cdp.Security.Set_override_certificate_errors.equal_params "{\"override\":true}"
-let () =
-  check "Security.Certificate_error.params" Cdp.Security.Certificate_error.params_of_json
-    Cdp.Security.Certificate_error.params_to_json Cdp.Security.Certificate_error.equal_params
-    "{\"eventId\":7,\"errorType\":\"sample\",\"requestURL\":\"sample\"}"
-let () =
-  check "Security.Visible_security_state_changed.params" Cdp.Security.Visible_security_state_changed.params_of_json
-    Cdp.Security.Visible_security_state_changed.params_to_json Cdp.Security.Visible_security_state_changed.equal_params
-    "{\"visibleSecurityState\":{\"securityState\":\"unknown\",\"certificateSecurityState\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true},\"safetyTipInfo\":{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"},\"securityStateIssueIds\":[\"sample\"]}}"
-let () =
-  check "Security.Security_state_changed.params" Cdp.Security.Security_state_changed.params_of_json
-    Cdp.Security.Security_state_changed.params_to_json Cdp.Security.Security_state_changed.equal_params
-    "{\"securityState\":\"unknown\",\"schemeIsCryptographic\":true,\"explanations\":[{\"securityState\":\"unknown\",\"title\":\"sample\",\"summary\":\"sample\",\"description\":\"sample\",\"mixedContentType\":\"blockable\",\"certificate\":[\"sample\"],\"recommendations\":[\"sample\"]}],\"insecureContentStatus\":{\"ranMixedContent\":true,\"displayedMixedContent\":true,\"containedMixedForm\":true,\"ranContentWithCertErrors\":true,\"displayedContentWithCertErrors\":true,\"ranInsecureContentStyle\":\"unknown\",\"displayedInsecureContentStyle\":\"unknown\"},\"summary\":\"sample\"}"
-let () =
-  check "Target.TargetID" Cdp.Base.Target.Target_id.of_json Cdp.Base.Target.Target_id.to_json
-    Cdp.Base.Target.Target_id.equal "\"sample\""
-let () =
-  check "Target.SessionID" Cdp.Base.Target.Session_id.of_json Cdp.Base.Target.Session_id.to_json
-    Cdp.Base.Target.Session_id.equal "\"sample\""
-let () =
-  check "Target.TargetInfo" Cdp.Target.target_info_of_json Cdp.Target.target_info_to_json Cdp.Target.equal_target_info
-    "{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}"
-let () =
-  check "Target.FilterEntry" Cdp.Target.filter_entry_of_json Cdp.Target.filter_entry_to_json
-    Cdp.Target.equal_filter_entry "{\"exclude\":true,\"type\":\"sample\"}"
-let () =
-  check "Target.TargetFilter" Cdp.Target.target_filter_of_json Cdp.Target.target_filter_to_json
-    Cdp.Target.equal_target_filter "[{\"exclude\":true,\"type\":\"sample\"}]"
-let () =
-  check "Target.RemoteLocation" Cdp.Target.remote_location_of_json Cdp.Target.remote_location_to_json
-    Cdp.Target.equal_remote_location "{\"host\":\"sample\",\"port\":7}"
-let () =
-  check "Target.WindowState" Cdp.Target.window_state_of_json Cdp.Target.window_state_to_json
-    Cdp.Target.equal_window_state "\"normal\""
-let () =
-  check "Target.Activate_target.params" Cdp.Target.Activate_target.params_of_json
-    Cdp.Target.Activate_target.params_to_json Cdp.Target.Activate_target.equal_params "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Attach_to_target.params" Cdp.Target.Attach_to_target.params_of_json
-    Cdp.Target.Attach_to_target.params_to_json Cdp.Target.Attach_to_target.equal_params
-    "{\"targetId\":\"sample\",\"flatten\":true}"
-let () =
-  check "Target.Attach_to_target.result" Cdp.Target.Attach_to_target.result_of_json
-    Cdp.Target.Attach_to_target.result_to_json Cdp.Target.Attach_to_target.equal_result "{\"sessionId\":\"sample\"}"
-let () =
-  check "Target.Attach_to_browser_target.result" Cdp.Target.Attach_to_browser_target.result_of_json
-    Cdp.Target.Attach_to_browser_target.result_to_json Cdp.Target.Attach_to_browser_target.equal_result
-    "{\"sessionId\":\"sample\"}"
-let () =
-  check "Target.Close_target.params" Cdp.Target.Close_target.params_of_json Cdp.Target.Close_target.params_to_json
-    Cdp.Target.Close_target.equal_params "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Close_target.result" Cdp.Target.Close_target.result_of_json Cdp.Target.Close_target.result_to_json
-    Cdp.Target.Close_target.equal_result "{\"success\":true}"
-let () =
-  check "Target.Expose_dev_tools_protocol.params" Cdp.Target.Expose_dev_tools_protocol.params_of_json
-    Cdp.Target.Expose_dev_tools_protocol.params_to_json Cdp.Target.Expose_dev_tools_protocol.equal_params
-    "{\"targetId\":\"sample\",\"bindingName\":\"sample\",\"inheritPermissions\":true}"
-let () =
-  check "Target.Create_browser_context.params" Cdp.Target.Create_browser_context.params_of_json
-    Cdp.Target.Create_browser_context.params_to_json Cdp.Target.Create_browser_context.equal_params
-    "{\"disposeOnDetach\":true,\"proxyServer\":\"sample\",\"proxyBypassList\":\"sample\",\"originsWithUniversalNetworkAccess\":[\"sample\"]}"
-let () =
-  check "Target.Create_browser_context.result" Cdp.Target.Create_browser_context.result_of_json
-    Cdp.Target.Create_browser_context.result_to_json Cdp.Target.Create_browser_context.equal_result
-    "{\"browserContextId\":\"sample\"}"
-let () =
-  check "Target.Get_browser_contexts.result" Cdp.Target.Get_browser_contexts.result_of_json
-    Cdp.Target.Get_browser_contexts.result_to_json Cdp.Target.Get_browser_contexts.equal_result
-    "{\"browserContextIds\":[\"sample\"],\"defaultBrowserContextId\":\"sample\"}"
-let () =
-  check "Target.Create_target.params" Cdp.Target.Create_target.params_of_json Cdp.Target.Create_target.params_to_json
-    Cdp.Target.Create_target.equal_params
-    "{\"url\":\"sample\",\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\",\"browserContextId\":\"sample\",\"enableBeginFrameControl\":true,\"newWindow\":true,\"background\":true,\"forTab\":true,\"hidden\":true,\"focus\":true}"
-let () =
-  check "Target.Create_target.result" Cdp.Target.Create_target.result_of_json Cdp.Target.Create_target.result_to_json
-    Cdp.Target.Create_target.equal_result "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Detach_from_target.params" Cdp.Target.Detach_from_target.params_of_json
-    Cdp.Target.Detach_from_target.params_to_json Cdp.Target.Detach_from_target.equal_params
-    "{\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
-let () =
-  check "Target.Dispose_browser_context.params" Cdp.Target.Dispose_browser_context.params_of_json
-    Cdp.Target.Dispose_browser_context.params_to_json Cdp.Target.Dispose_browser_context.equal_params
-    "{\"browserContextId\":\"sample\"}"
-let () =
-  check "Target.Get_target_info.params" Cdp.Target.Get_target_info.params_of_json
-    Cdp.Target.Get_target_info.params_to_json Cdp.Target.Get_target_info.equal_params "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Get_target_info.result" Cdp.Target.Get_target_info.result_of_json
-    Cdp.Target.Get_target_info.result_to_json Cdp.Target.Get_target_info.equal_result
-    "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
-let () =
-  check "Target.Get_targets.params" Cdp.Target.Get_targets.params_of_json Cdp.Target.Get_targets.params_to_json
-    Cdp.Target.Get_targets.equal_params "{\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
-let () =
-  check "Target.Get_targets.result" Cdp.Target.Get_targets.result_of_json Cdp.Target.Get_targets.result_to_json
-    Cdp.Target.Get_targets.equal_result
-    "{\"targetInfos\":[{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}]}"
-let () =
-  check "Target.Send_message_to_target.params" Cdp.Target.Send_message_to_target.params_of_json
-    Cdp.Target.Send_message_to_target.params_to_json Cdp.Target.Send_message_to_target.equal_params
-    "{\"message\":\"sample\",\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
-let () =
-  check "Target.Set_auto_attach.params" Cdp.Target.Set_auto_attach.params_of_json
-    Cdp.Target.Set_auto_attach.params_to_json Cdp.Target.Set_auto_attach.equal_params
-    "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
-let () =
-  check "Target.Auto_attach_related.params" Cdp.Target.Auto_attach_related.params_of_json
-    Cdp.Target.Auto_attach_related.params_to_json Cdp.Target.Auto_attach_related.equal_params
-    "{\"targetId\":\"sample\",\"waitForDebuggerOnStart\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
-let () =
-  check "Target.Set_discover_targets.params" Cdp.Target.Set_discover_targets.params_of_json
-    Cdp.Target.Set_discover_targets.params_to_json Cdp.Target.Set_discover_targets.equal_params
-    "{\"discover\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
-let () =
-  check "Target.Set_remote_locations.params" Cdp.Target.Set_remote_locations.params_of_json
-    Cdp.Target.Set_remote_locations.params_to_json Cdp.Target.Set_remote_locations.equal_params
-    "{\"locations\":[{\"host\":\"sample\",\"port\":7}]}"
-let () =
-  check "Target.Get_dev_tools_target.params" Cdp.Target.Get_dev_tools_target.params_of_json
-    Cdp.Target.Get_dev_tools_target.params_to_json Cdp.Target.Get_dev_tools_target.equal_params
-    "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Get_dev_tools_target.result" Cdp.Target.Get_dev_tools_target.result_of_json
-    Cdp.Target.Get_dev_tools_target.result_to_json Cdp.Target.Get_dev_tools_target.equal_result
-    "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Open_dev_tools.params" Cdp.Target.Open_dev_tools.params_of_json Cdp.Target.Open_dev_tools.params_to_json
-    Cdp.Target.Open_dev_tools.equal_params "{\"targetId\":\"sample\",\"panelId\":\"sample\"}"
-let () =
-  check "Target.Open_dev_tools.result" Cdp.Target.Open_dev_tools.result_of_json Cdp.Target.Open_dev_tools.result_to_json
-    Cdp.Target.Open_dev_tools.equal_result "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Attached_to_target.params" Cdp.Target.Attached_to_target.params_of_json
-    Cdp.Target.Attached_to_target.params_to_json Cdp.Target.Attached_to_target.equal_params
-    "{\"sessionId\":\"sample\",\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}},\"waitingForDebugger\":true}"
-let () =
-  check "Target.Detached_from_target.params" Cdp.Target.Detached_from_target.params_of_json
-    Cdp.Target.Detached_from_target.params_to_json Cdp.Target.Detached_from_target.equal_params
-    "{\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
-let () =
-  check "Target.Received_message_from_target.params" Cdp.Target.Received_message_from_target.params_of_json
-    Cdp.Target.Received_message_from_target.params_to_json Cdp.Target.Received_message_from_target.equal_params
-    "{\"sessionId\":\"sample\",\"message\":\"sample\",\"targetId\":\"sample\"}"
-let () =
-  check "Target.Target_created.params" Cdp.Target.Target_created.params_of_json Cdp.Target.Target_created.params_to_json
-    Cdp.Target.Target_created.equal_params
-    "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
-let () =
-  check "Target.Target_destroyed.params" Cdp.Target.Target_destroyed.params_of_json
-    Cdp.Target.Target_destroyed.params_to_json Cdp.Target.Target_destroyed.equal_params "{\"targetId\":\"sample\"}"
-let () =
-  check "Target.Target_crashed.params" Cdp.Target.Target_crashed.params_of_json Cdp.Target.Target_crashed.params_to_json
-    Cdp.Target.Target_crashed.equal_params "{\"targetId\":\"sample\",\"status\":\"sample\",\"errorCode\":7}"
-let () =
-  check "Target.Target_info_changed.params" Cdp.Target.Target_info_changed.params_of_json
-    Cdp.Target.Target_info_changed.params_to_json Cdp.Target.Target_info_changed.equal_params
-    "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
-let () =
-  check "Debugger.BreakpointId" Cdp.Base.Debugger.Breakpoint_id.of_json Cdp.Base.Debugger.Breakpoint_id.to_json
-    Cdp.Base.Debugger.Breakpoint_id.equal "\"sample\""
-let () =
-  check "Debugger.CallFrameId" Cdp.Base.Debugger.Call_frame_id.of_json Cdp.Base.Debugger.Call_frame_id.to_json
-    Cdp.Base.Debugger.Call_frame_id.equal "\"sample\""
-let () =
-  check "Debugger.Location" Cdp.Debugger.location_of_json Cdp.Debugger.location_to_json Cdp.Debugger.equal_location
-    "{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
-let () =
-  check "Debugger.ScriptPosition" Cdp.Debugger.script_position_of_json Cdp.Debugger.script_position_to_json
-    Cdp.Debugger.equal_script_position "{\"lineNumber\":7,\"columnNumber\":7}"
-let () =
-  check "Debugger.LocationRange" Cdp.Debugger.location_range_of_json Cdp.Debugger.location_range_to_json
-    Cdp.Debugger.equal_location_range
-    "{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}"
-let () =
-  check "Debugger.CallFrame" Cdp.Debugger.call_frame_of_json Cdp.Debugger.call_frame_to_json
-    Cdp.Debugger.equal_call_frame
-    "{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}"
-let () =
-  check "Debugger.Scope" Cdp.Debugger.scope_of_json Cdp.Debugger.scope_to_json Cdp.Debugger.equal_scope
-    "{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}"
-let () =
-  check "Debugger.SearchMatch" Cdp.Debugger.search_match_of_json Cdp.Debugger.search_match_to_json
-    Cdp.Debugger.equal_search_match "{\"lineNumber\":1.5,\"lineContent\":\"sample\"}"
-let () =
-  check "Debugger.BreakLocation" Cdp.Debugger.break_location_of_json Cdp.Debugger.break_location_to_json
-    Cdp.Debugger.equal_break_location
-    "{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"type\":\"debuggerStatement\"}"
-let () =
-  check "Debugger.WasmDisassemblyChunk" Cdp.Debugger.wasm_disassembly_chunk_of_json
-    Cdp.Debugger.wasm_disassembly_chunk_to_json Cdp.Debugger.equal_wasm_disassembly_chunk
-    "{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}"
-let () =
-  check "Debugger.ScriptLanguage" Cdp.Debugger.script_language_of_json Cdp.Debugger.script_language_to_json
-    Cdp.Debugger.equal_script_language "\"JavaScript\""
-let () =
-  check "Debugger.DebugSymbols" Cdp.Debugger.debug_symbols_of_json Cdp.Debugger.debug_symbols_to_json
-    Cdp.Debugger.equal_debug_symbols "{\"type\":\"SourceMap\",\"externalURL\":\"sample\"}"
-let () =
-  check "Debugger.ResolvedBreakpoint" Cdp.Debugger.resolved_breakpoint_of_json Cdp.Debugger.resolved_breakpoint_to_json
-    Cdp.Debugger.equal_resolved_breakpoint
-    "{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
-let () =
-  check "Debugger.Continue_to_location.params" Cdp.Debugger.Continue_to_location.params_of_json
-    Cdp.Debugger.Continue_to_location.params_to_json Cdp.Debugger.Continue_to_location.equal_params
-    "{\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"targetCallFrames\":\"any\"}"
-let () =
-  check "Debugger.Enable.params" Cdp.Debugger.Enable.params_of_json Cdp.Debugger.Enable.params_to_json
-    Cdp.Debugger.Enable.equal_params "{\"maxScriptsCacheSize\":1.5}"
-let () =
-  check "Debugger.Enable.result" Cdp.Debugger.Enable.result_of_json Cdp.Debugger.Enable.result_to_json
-    Cdp.Debugger.Enable.equal_result "{\"debuggerId\":\"sample\"}"
-let () =
-  check "Debugger.Evaluate_on_call_frame.params" Cdp.Debugger.Evaluate_on_call_frame.params_of_json
-    Cdp.Debugger.Evaluate_on_call_frame.params_to_json Cdp.Debugger.Evaluate_on_call_frame.equal_params
-    "{\"callFrameId\":\"sample\",\"expression\":\"sample\",\"objectGroup\":\"sample\",\"includeCommandLineAPI\":true,\"silent\":true,\"returnByValue\":true,\"generatePreview\":true,\"throwOnSideEffect\":true,\"timeout\":1.5,\"scopeNumber\":7}"
-let () =
-  check "Debugger.Evaluate_on_call_frame.result" Cdp.Debugger.Evaluate_on_call_frame.result_of_json
-    Cdp.Debugger.Evaluate_on_call_frame.result_to_json Cdp.Debugger.Evaluate_on_call_frame.equal_result
-    "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Debugger.Get_possible_breakpoints.params" Cdp.Debugger.Get_possible_breakpoints.params_of_json
-    Cdp.Debugger.Get_possible_breakpoints.params_to_json Cdp.Debugger.Get_possible_breakpoints.equal_params
-    "{\"start\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"restrictToFunction\":true}"
-let () =
-  check "Debugger.Get_possible_breakpoints.result" Cdp.Debugger.Get_possible_breakpoints.result_of_json
-    Cdp.Debugger.Get_possible_breakpoints.result_to_json Cdp.Debugger.Get_possible_breakpoints.equal_result
-    "{\"locations\":[{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"type\":\"debuggerStatement\"}]}"
-let () =
-  check "Debugger.Get_scope_chain.params" Cdp.Debugger.Get_scope_chain.params_of_json
-    Cdp.Debugger.Get_scope_chain.params_to_json Cdp.Debugger.Get_scope_chain.equal_params "{\"callFrameId\":\"sample\"}"
-let () =
-  check "Debugger.Get_scope_chain.result" Cdp.Debugger.Get_scope_chain.result_of_json
-    Cdp.Debugger.Get_scope_chain.result_to_json Cdp.Debugger.Get_scope_chain.equal_result
-    "{\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}]}"
-let () =
-  check "Debugger.Get_script_source.params" Cdp.Debugger.Get_script_source.params_of_json
-    Cdp.Debugger.Get_script_source.params_to_json Cdp.Debugger.Get_script_source.equal_params
-    "{\"scriptId\":\"sample\"}"
-let () =
-  check "Debugger.Get_script_source.result" Cdp.Debugger.Get_script_source.result_of_json
-    Cdp.Debugger.Get_script_source.result_to_json Cdp.Debugger.Get_script_source.equal_result
-    "{\"scriptSource\":\"sample\",\"bytecode\":\"sample\"}"
-let () =
-  check "Debugger.Disassemble_wasm_module.params" Cdp.Debugger.Disassemble_wasm_module.params_of_json
-    Cdp.Debugger.Disassemble_wasm_module.params_to_json Cdp.Debugger.Disassemble_wasm_module.equal_params
-    "{\"scriptId\":\"sample\"}"
-let () =
-  check "Debugger.Disassemble_wasm_module.result" Cdp.Debugger.Disassemble_wasm_module.result_of_json
-    Cdp.Debugger.Disassemble_wasm_module.result_to_json Cdp.Debugger.Disassemble_wasm_module.equal_result
-    "{\"streamId\":\"sample\",\"totalNumberOfLines\":7,\"functionBodyOffsets\":[7],\"chunk\":{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}}"
-let () =
-  check "Debugger.Next_wasm_disassembly_chunk.params" Cdp.Debugger.Next_wasm_disassembly_chunk.params_of_json
-    Cdp.Debugger.Next_wasm_disassembly_chunk.params_to_json Cdp.Debugger.Next_wasm_disassembly_chunk.equal_params
-    "{\"streamId\":\"sample\"}"
-let () =
-  check "Debugger.Next_wasm_disassembly_chunk.result" Cdp.Debugger.Next_wasm_disassembly_chunk.result_of_json
-    Cdp.Debugger.Next_wasm_disassembly_chunk.result_to_json Cdp.Debugger.Next_wasm_disassembly_chunk.equal_result
-    "{\"chunk\":{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}}"
-let () =
-  check "Debugger.Get_wasm_bytecode.params" Cdp.Debugger.Get_wasm_bytecode.params_of_json
-    Cdp.Debugger.Get_wasm_bytecode.params_to_json Cdp.Debugger.Get_wasm_bytecode.equal_params
-    "{\"scriptId\":\"sample\"}"
-let () =
-  check "Debugger.Get_wasm_bytecode.result" Cdp.Debugger.Get_wasm_bytecode.result_of_json
-    Cdp.Debugger.Get_wasm_bytecode.result_to_json Cdp.Debugger.Get_wasm_bytecode.equal_result
-    "{\"bytecode\":\"sample\"}"
-let () =
-  check "Debugger.Get_stack_trace.params" Cdp.Debugger.Get_stack_trace.params_of_json
-    Cdp.Debugger.Get_stack_trace.params_to_json Cdp.Debugger.Get_stack_trace.equal_params
-    "{\"stackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
-let () =
-  check "Debugger.Get_stack_trace.result" Cdp.Debugger.Get_stack_trace.result_of_json
-    Cdp.Debugger.Get_stack_trace.result_to_json Cdp.Debugger.Get_stack_trace.equal_result
-    "{\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
-let () =
-  check "Debugger.Pause_on_async_call.params" Cdp.Debugger.Pause_on_async_call.params_of_json
-    Cdp.Debugger.Pause_on_async_call.params_to_json Cdp.Debugger.Pause_on_async_call.equal_params
-    "{\"parentStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
-let () =
-  check "Debugger.Remove_breakpoint.params" Cdp.Debugger.Remove_breakpoint.params_of_json
-    Cdp.Debugger.Remove_breakpoint.params_to_json Cdp.Debugger.Remove_breakpoint.equal_params
-    "{\"breakpointId\":\"sample\"}"
-let () =
-  check "Debugger.Restart_frame.params" Cdp.Debugger.Restart_frame.params_of_json
-    Cdp.Debugger.Restart_frame.params_to_json Cdp.Debugger.Restart_frame.equal_params
-    "{\"callFrameId\":\"sample\",\"mode\":\"StepInto\"}"
-let () =
-  check "Debugger.Restart_frame.result" Cdp.Debugger.Restart_frame.result_of_json
-    Cdp.Debugger.Restart_frame.result_to_json Cdp.Debugger.Restart_frame.equal_result
-    "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
-let () =
-  check "Debugger.Resume.params" Cdp.Debugger.Resume.params_of_json Cdp.Debugger.Resume.params_to_json
-    Cdp.Debugger.Resume.equal_params "{\"terminateOnResume\":true}"
-let () =
-  check "Debugger.Search_in_content.params" Cdp.Debugger.Search_in_content.params_of_json
-    Cdp.Debugger.Search_in_content.params_to_json Cdp.Debugger.Search_in_content.equal_params
-    "{\"scriptId\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
-let () =
-  check "Debugger.Search_in_content.result" Cdp.Debugger.Search_in_content.result_of_json
-    Cdp.Debugger.Search_in_content.result_to_json Cdp.Debugger.Search_in_content.equal_result
-    "{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
-let () =
-  check "Debugger.Set_async_call_stack_depth.params" Cdp.Debugger.Set_async_call_stack_depth.params_of_json
-    Cdp.Debugger.Set_async_call_stack_depth.params_to_json Cdp.Debugger.Set_async_call_stack_depth.equal_params
-    "{\"maxDepth\":7}"
-let () =
-  check "Debugger.Set_blackbox_execution_contexts.params" Cdp.Debugger.Set_blackbox_execution_contexts.params_of_json
-    Cdp.Debugger.Set_blackbox_execution_contexts.params_to_json
-    Cdp.Debugger.Set_blackbox_execution_contexts.equal_params "{\"uniqueIds\":[\"sample\"]}"
-let () =
-  check "Debugger.Set_blackbox_patterns.params" Cdp.Debugger.Set_blackbox_patterns.params_of_json
-    Cdp.Debugger.Set_blackbox_patterns.params_to_json Cdp.Debugger.Set_blackbox_patterns.equal_params
-    "{\"patterns\":[\"sample\"],\"skipAnonymous\":true}"
-let () =
-  check "Debugger.Set_blackboxed_ranges.params" Cdp.Debugger.Set_blackboxed_ranges.params_of_json
-    Cdp.Debugger.Set_blackboxed_ranges.params_to_json Cdp.Debugger.Set_blackboxed_ranges.equal_params
-    "{\"scriptId\":\"sample\",\"positions\":[{\"lineNumber\":7,\"columnNumber\":7}]}"
-let () =
-  check "Debugger.Set_breakpoint.params" Cdp.Debugger.Set_breakpoint.params_of_json
-    Cdp.Debugger.Set_breakpoint.params_to_json Cdp.Debugger.Set_breakpoint.equal_params
-    "{\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"condition\":\"sample\"}"
-let () =
-  check "Debugger.Set_breakpoint.result" Cdp.Debugger.Set_breakpoint.result_of_json
-    Cdp.Debugger.Set_breakpoint.result_to_json Cdp.Debugger.Set_breakpoint.equal_result
-    "{\"breakpointId\":\"sample\",\"actualLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
-let () =
-  check "Debugger.Set_instrumentation_breakpoint.params" Cdp.Debugger.Set_instrumentation_breakpoint.params_of_json
-    Cdp.Debugger.Set_instrumentation_breakpoint.params_to_json Cdp.Debugger.Set_instrumentation_breakpoint.equal_params
-    "{\"instrumentation\":\"beforeScriptExecution\"}"
-let () =
-  check "Debugger.Set_instrumentation_breakpoint.result" Cdp.Debugger.Set_instrumentation_breakpoint.result_of_json
-    Cdp.Debugger.Set_instrumentation_breakpoint.result_to_json Cdp.Debugger.Set_instrumentation_breakpoint.equal_result
-    "{\"breakpointId\":\"sample\"}"
-let () =
-  check "Debugger.Set_breakpoint_by_url.params" Cdp.Debugger.Set_breakpoint_by_url.params_of_json
-    Cdp.Debugger.Set_breakpoint_by_url.params_to_json Cdp.Debugger.Set_breakpoint_by_url.equal_params
-    "{\"lineNumber\":7,\"url\":\"sample\",\"urlRegex\":\"sample\",\"scriptHash\":\"sample\",\"columnNumber\":7,\"condition\":\"sample\"}"
-let () =
-  check "Debugger.Set_breakpoint_by_url.result" Cdp.Debugger.Set_breakpoint_by_url.result_of_json
-    Cdp.Debugger.Set_breakpoint_by_url.result_to_json Cdp.Debugger.Set_breakpoint_by_url.equal_result
-    "{\"breakpointId\":\"sample\",\"locations\":[{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}"
-let () =
-  check "Debugger.Set_breakpoint_on_function_call.params" Cdp.Debugger.Set_breakpoint_on_function_call.params_of_json
-    Cdp.Debugger.Set_breakpoint_on_function_call.params_to_json
-    Cdp.Debugger.Set_breakpoint_on_function_call.equal_params "{\"objectId\":\"sample\",\"condition\":\"sample\"}"
-let () =
-  check "Debugger.Set_breakpoint_on_function_call.result" Cdp.Debugger.Set_breakpoint_on_function_call.result_of_json
-    Cdp.Debugger.Set_breakpoint_on_function_call.result_to_json
-    Cdp.Debugger.Set_breakpoint_on_function_call.equal_result "{\"breakpointId\":\"sample\"}"
-let () =
-  check "Debugger.Set_breakpoints_active.params" Cdp.Debugger.Set_breakpoints_active.params_of_json
-    Cdp.Debugger.Set_breakpoints_active.params_to_json Cdp.Debugger.Set_breakpoints_active.equal_params
-    "{\"active\":true}"
-let () =
-  check "Debugger.Set_pause_on_exceptions.params" Cdp.Debugger.Set_pause_on_exceptions.params_of_json
-    Cdp.Debugger.Set_pause_on_exceptions.params_to_json Cdp.Debugger.Set_pause_on_exceptions.equal_params
-    "{\"state\":\"none\"}"
-let () =
-  check "Debugger.Set_return_value.params" Cdp.Debugger.Set_return_value.params_of_json
-    Cdp.Debugger.Set_return_value.params_to_json Cdp.Debugger.Set_return_value.equal_params
-    "{\"newValue\":{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}}"
-let () =
-  check "Debugger.Set_script_source.params" Cdp.Debugger.Set_script_source.params_of_json
-    Cdp.Debugger.Set_script_source.params_to_json Cdp.Debugger.Set_script_source.equal_params
-    "{\"scriptId\":\"sample\",\"scriptSource\":\"sample\",\"dryRun\":true,\"allowTopFrameEditing\":true}"
-let () =
-  check "Debugger.Set_script_source.result" Cdp.Debugger.Set_script_source.result_of_json
-    Cdp.Debugger.Set_script_source.result_to_json Cdp.Debugger.Set_script_source.equal_result
-    "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"stackChanged\":true,\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"},\"status\":\"Ok\",\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Debugger.Set_skip_all_pauses.params" Cdp.Debugger.Set_skip_all_pauses.params_of_json
-    Cdp.Debugger.Set_skip_all_pauses.params_to_json Cdp.Debugger.Set_skip_all_pauses.equal_params "{\"skip\":true}"
-let () =
-  check "Debugger.Set_variable_value.params" Cdp.Debugger.Set_variable_value.params_of_json
-    Cdp.Debugger.Set_variable_value.params_to_json Cdp.Debugger.Set_variable_value.equal_params
-    "{\"scopeNumber\":7,\"variableName\":\"sample\",\"newValue\":{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"},\"callFrameId\":\"sample\"}"
-let () =
-  check "Debugger.Step_into.params" Cdp.Debugger.Step_into.params_of_json Cdp.Debugger.Step_into.params_to_json
-    Cdp.Debugger.Step_into.equal_params
-    "{\"breakOnAsyncCall\":true,\"skipList\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}]}"
-let () =
-  check "Debugger.Step_over.params" Cdp.Debugger.Step_over.params_of_json Cdp.Debugger.Step_over.params_to_json
-    Cdp.Debugger.Step_over.equal_params
-    "{\"skipList\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}],\"enterRanges\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}]}"
-let () =
-  check "Debugger.Breakpoint_resolved.params" Cdp.Debugger.Breakpoint_resolved.params_of_json
-    Cdp.Debugger.Breakpoint_resolved.params_to_json Cdp.Debugger.Breakpoint_resolved.equal_params
-    "{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
-let () =
-  check "Debugger.Paused.params" Cdp.Debugger.Paused.params_of_json Cdp.Debugger.Paused.params_to_json
-    Cdp.Debugger.Paused.equal_params
-    "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"reason\":\"ambiguous\",\"data\":{},\"hitBreakpoints\":[\"sample\"],\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"},\"asyncCallStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
-let () =
-  check "Debugger.Script_failed_to_parse.params" Cdp.Debugger.Script_failed_to_parse.params_of_json
-    Cdp.Debugger.Script_failed_to_parse.params_to_json Cdp.Debugger.Script_failed_to_parse.equal_params
-    "{\"scriptId\":\"sample\",\"url\":\"sample\",\"startLine\":7,\"startColumn\":7,\"endLine\":7,\"endColumn\":7,\"executionContextId\":7,\"hash\":\"sample\",\"buildId\":\"sample\",\"executionContextAuxData\":{},\"sourceMapURL\":\"sample\",\"hasSourceURL\":true,\"isModule\":true,\"length\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"codeOffset\":7,\"scriptLanguage\":\"JavaScript\",\"embedderName\":\"sample\"}"
-let () =
-  check "Debugger.Script_parsed.params" Cdp.Debugger.Script_parsed.params_of_json
-    Cdp.Debugger.Script_parsed.params_to_json Cdp.Debugger.Script_parsed.equal_params
-    "{\"scriptId\":\"sample\",\"url\":\"sample\",\"startLine\":7,\"startColumn\":7,\"endLine\":7,\"endColumn\":7,\"executionContextId\":7,\"hash\":\"sample\",\"buildId\":\"sample\",\"executionContextAuxData\":{},\"isLiveEdit\":true,\"sourceMapURL\":\"sample\",\"hasSourceURL\":true,\"isModule\":true,\"length\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"codeOffset\":7,\"scriptLanguage\":\"JavaScript\",\"debugSymbols\":[{\"type\":\"SourceMap\",\"externalURL\":\"sample\"}],\"embedderName\":\"sample\",\"resolvedBreakpoints\":[{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}]}"
-let () =
-  check "Runtime.ScriptId" Cdp.Base.Runtime.Script_id.of_json Cdp.Base.Runtime.Script_id.to_json
-    Cdp.Base.Runtime.Script_id.equal "\"sample\""
-let () =
-  check "Runtime.SerializationOptions" Cdp.Runtime.serialization_options_of_json
-    Cdp.Runtime.serialization_options_to_json Cdp.Runtime.equal_serialization_options
-    "{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}"
-let () =
-  check "Runtime.DeepSerializedValue" Cdp.Runtime.deep_serialized_value_of_json
-    Cdp.Runtime.deep_serialized_value_to_json Cdp.Runtime.equal_deep_serialized_value
-    "{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7}"
-let () =
-  check "Runtime.RemoteObjectId" Cdp.Base.Runtime.Remote_object_id.of_json Cdp.Base.Runtime.Remote_object_id.to_json
-    Cdp.Base.Runtime.Remote_object_id.equal "\"sample\""
-let () =
-  check "Runtime.UnserializableValue" Cdp.Base.Runtime.Unserializable_value.of_json
-    Cdp.Base.Runtime.Unserializable_value.to_json Cdp.Base.Runtime.Unserializable_value.equal "\"sample\""
-let () =
-  check "Runtime.RemoteObject" Cdp.Runtime.remote_object_of_json Cdp.Runtime.remote_object_to_json
-    Cdp.Runtime.equal_remote_object
-    "{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}"
-let () =
-  check "Runtime.CustomPreview" Cdp.Runtime.custom_preview_of_json Cdp.Runtime.custom_preview_to_json
-    Cdp.Runtime.equal_custom_preview "{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}"
-let () =
-  check "Runtime.ObjectPreview" Cdp.Runtime.object_preview_of_json Cdp.Runtime.object_preview_to_json
-    Cdp.Runtime.equal_object_preview
-    "{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]}"
-let () =
-  check "Runtime.PropertyPreview" Cdp.Runtime.property_preview_of_json Cdp.Runtime.property_preview_to_json
-    Cdp.Runtime.equal_property_preview
-    "{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"valuePreview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[]},\"subtype\":\"array\"}"
-let () =
-  check "Runtime.EntryPreview" Cdp.Runtime.entry_preview_of_json Cdp.Runtime.entry_preview_to_json
-    Cdp.Runtime.equal_entry_preview
-    "{\"key\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}],\"entries\":[]},\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}],\"entries\":[]}}"
-let () =
-  check "Runtime.PropertyDescriptor" Cdp.Runtime.property_descriptor_of_json Cdp.Runtime.property_descriptor_to_json
-    Cdp.Runtime.equal_property_descriptor
-    "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"writable\":true,\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"configurable\":true,\"enumerable\":true,\"wasThrown\":true,\"isOwn\":true,\"symbol\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
-let () =
-  check "Runtime.InternalPropertyDescriptor" Cdp.Runtime.internal_property_descriptor_of_json
-    Cdp.Runtime.internal_property_descriptor_to_json Cdp.Runtime.equal_internal_property_descriptor
-    "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
-let () =
-  check "Runtime.PrivatePropertyDescriptor" Cdp.Runtime.private_property_descriptor_of_json
-    Cdp.Runtime.private_property_descriptor_to_json Cdp.Runtime.equal_private_property_descriptor
-    "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
-let () =
-  check "Runtime.CallArgument" Cdp.Runtime.call_argument_of_json Cdp.Runtime.call_argument_to_json
-    Cdp.Runtime.equal_call_argument "{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}"
-let () =
-  check "Runtime.ExecutionContextId" Cdp.Base.Runtime.Execution_context_id.of_json
-    Cdp.Base.Runtime.Execution_context_id.to_json Cdp.Base.Runtime.Execution_context_id.equal "7"
-let () =
-  check "Runtime.ExecutionContextDescription" Cdp.Runtime.execution_context_description_of_json
-    Cdp.Runtime.execution_context_description_to_json Cdp.Runtime.equal_execution_context_description
-    "{\"id\":7,\"origin\":\"sample\",\"name\":\"sample\",\"uniqueId\":\"sample\",\"auxData\":{}}"
-let () =
-  check "Runtime.ExceptionDetails" Cdp.Runtime.exception_details_of_json Cdp.Runtime.exception_details_to_json
-    Cdp.Runtime.equal_exception_details
-    "{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}"
-let () =
-  check "Runtime.Timestamp" Cdp.Base.Runtime.Timestamp.of_json Cdp.Base.Runtime.Timestamp.to_json
-    Cdp.Base.Runtime.Timestamp.equal "1.5"
-let () =
-  check "Runtime.TimeDelta" Cdp.Base.Runtime.Time_delta.of_json Cdp.Base.Runtime.Time_delta.to_json
-    Cdp.Base.Runtime.Time_delta.equal "1.5"
-let () =
-  check "Runtime.CallFrame" Cdp.Runtime.call_frame_of_json Cdp.Runtime.call_frame_to_json Cdp.Runtime.equal_call_frame
-    "{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
-let () =
-  check "Runtime.StackTrace" Cdp.Runtime.stack_trace_of_json Cdp.Runtime.stack_trace_to_json
-    Cdp.Runtime.equal_stack_trace
-    "{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
-let () =
-  check "Runtime.UniqueDebuggerId" Cdp.Base.Runtime.Unique_debugger_id.of_json
-    Cdp.Base.Runtime.Unique_debugger_id.to_json Cdp.Base.Runtime.Unique_debugger_id.equal "\"sample\""
-let () =
-  check "Runtime.StackTraceId" Cdp.Runtime.stack_trace_id_of_json Cdp.Runtime.stack_trace_id_to_json
-    Cdp.Runtime.equal_stack_trace_id "{\"id\":\"sample\",\"debuggerId\":\"sample\"}"
-let () =
-  check "Runtime.Await_promise.params" Cdp.Runtime.Await_promise.params_of_json Cdp.Runtime.Await_promise.params_to_json
-    Cdp.Runtime.Await_promise.equal_params
-    "{\"promiseObjectId\":\"sample\",\"returnByValue\":true,\"generatePreview\":true}"
-let () =
-  check "Runtime.Await_promise.result" Cdp.Runtime.Await_promise.result_of_json Cdp.Runtime.Await_promise.result_to_json
-    Cdp.Runtime.Await_promise.equal_result
-    "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Call_function_on.params" Cdp.Runtime.Call_function_on.params_of_json
-    Cdp.Runtime.Call_function_on.params_to_json Cdp.Runtime.Call_function_on.equal_params
-    "{\"functionDeclaration\":\"sample\",\"objectId\":\"sample\",\"arguments\":[{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}],\"silent\":true,\"returnByValue\":true,\"generatePreview\":true,\"userGesture\":true,\"awaitPromise\":true,\"executionContextId\":7,\"objectGroup\":\"sample\",\"throwOnSideEffect\":true,\"uniqueContextId\":\"sample\",\"serializationOptions\":{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}}"
-let () =
-  check "Runtime.Call_function_on.result" Cdp.Runtime.Call_function_on.result_of_json
-    Cdp.Runtime.Call_function_on.result_to_json Cdp.Runtime.Call_function_on.equal_result
-    "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Compile_script.params" Cdp.Runtime.Compile_script.params_of_json
-    Cdp.Runtime.Compile_script.params_to_json Cdp.Runtime.Compile_script.equal_params
-    "{\"expression\":\"sample\",\"sourceURL\":\"sample\",\"persistScript\":true,\"executionContextId\":7}"
-let () =
-  check "Runtime.Compile_script.result" Cdp.Runtime.Compile_script.result_of_json
-    Cdp.Runtime.Compile_script.result_to_json Cdp.Runtime.Compile_script.equal_result
-    "{\"scriptId\":\"sample\",\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Evaluate.params" Cdp.Runtime.Evaluate.params_of_json Cdp.Runtime.Evaluate.params_to_json
-    Cdp.Runtime.Evaluate.equal_params
-    "{\"expression\":\"sample\",\"objectGroup\":\"sample\",\"includeCommandLineAPI\":true,\"silent\":true,\"contextId\":7,\"returnByValue\":true,\"generatePreview\":true,\"userGesture\":true,\"awaitPromise\":true,\"throwOnSideEffect\":true,\"timeout\":1.5,\"disableBreaks\":true,\"replMode\":true,\"allowUnsafeEvalBlockedByCSP\":true,\"uniqueContextId\":\"sample\",\"serializationOptions\":{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}}"
-let () =
-  check "Runtime.Evaluate.result" Cdp.Runtime.Evaluate.result_of_json Cdp.Runtime.Evaluate.result_to_json
-    Cdp.Runtime.Evaluate.equal_result
-    "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Get_isolate_id.result" Cdp.Runtime.Get_isolate_id.result_of_json
-    Cdp.Runtime.Get_isolate_id.result_to_json Cdp.Runtime.Get_isolate_id.equal_result "{\"id\":\"sample\"}"
-let () =
-  check "Runtime.Get_heap_usage.result" Cdp.Runtime.Get_heap_usage.result_of_json
-    Cdp.Runtime.Get_heap_usage.result_to_json Cdp.Runtime.Get_heap_usage.equal_result
-    "{\"usedSize\":1.5,\"totalSize\":1.5,\"embedderHeapUsedSize\":1.5,\"backingStorageSize\":1.5}"
-let () =
-  check "Runtime.Get_properties.params" Cdp.Runtime.Get_properties.params_of_json
-    Cdp.Runtime.Get_properties.params_to_json Cdp.Runtime.Get_properties.equal_params
-    "{\"objectId\":\"sample\",\"ownProperties\":true,\"accessorPropertiesOnly\":true,\"generatePreview\":true,\"nonIndexedPropertiesOnly\":true}"
-let () =
-  check "Runtime.Get_properties.result" Cdp.Runtime.Get_properties.result_of_json
-    Cdp.Runtime.Get_properties.result_to_json Cdp.Runtime.Get_properties.equal_result
-    "{\"result\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"writable\":true,\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"configurable\":true,\"enumerable\":true,\"wasThrown\":true,\"isOwn\":true,\"symbol\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"internalProperties\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"privateProperties\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Global_lexical_scope_names.params" Cdp.Runtime.Global_lexical_scope_names.params_of_json
-    Cdp.Runtime.Global_lexical_scope_names.params_to_json Cdp.Runtime.Global_lexical_scope_names.equal_params
-    "{\"executionContextId\":7}"
-let () =
-  check "Runtime.Global_lexical_scope_names.result" Cdp.Runtime.Global_lexical_scope_names.result_of_json
-    Cdp.Runtime.Global_lexical_scope_names.result_to_json Cdp.Runtime.Global_lexical_scope_names.equal_result
-    "{\"names\":[\"sample\"]}"
-let () =
-  check "Runtime.Query_objects.params" Cdp.Runtime.Query_objects.params_of_json Cdp.Runtime.Query_objects.params_to_json
-    Cdp.Runtime.Query_objects.equal_params "{\"prototypeObjectId\":\"sample\",\"objectGroup\":\"sample\"}"
-let () =
-  check "Runtime.Query_objects.result" Cdp.Runtime.Query_objects.result_of_json Cdp.Runtime.Query_objects.result_to_json
-    Cdp.Runtime.Query_objects.equal_result
-    "{\"objects\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
-let () =
-  check "Runtime.Release_object.params" Cdp.Runtime.Release_object.params_of_json
-    Cdp.Runtime.Release_object.params_to_json Cdp.Runtime.Release_object.equal_params "{\"objectId\":\"sample\"}"
-let () =
-  check "Runtime.Release_object_group.params" Cdp.Runtime.Release_object_group.params_of_json
-    Cdp.Runtime.Release_object_group.params_to_json Cdp.Runtime.Release_object_group.equal_params
-    "{\"objectGroup\":\"sample\"}"
-let () =
-  check "Runtime.Run_script.params" Cdp.Runtime.Run_script.params_of_json Cdp.Runtime.Run_script.params_to_json
-    Cdp.Runtime.Run_script.equal_params
-    "{\"scriptId\":\"sample\",\"executionContextId\":7,\"objectGroup\":\"sample\",\"silent\":true,\"includeCommandLineAPI\":true,\"returnByValue\":true,\"generatePreview\":true,\"awaitPromise\":true}"
-let () =
-  check "Runtime.Run_script.result" Cdp.Runtime.Run_script.result_of_json Cdp.Runtime.Run_script.result_to_json
-    Cdp.Runtime.Run_script.equal_result
-    "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Set_async_call_stack_depth.params" Cdp.Runtime.Set_async_call_stack_depth.params_of_json
-    Cdp.Runtime.Set_async_call_stack_depth.params_to_json Cdp.Runtime.Set_async_call_stack_depth.equal_params
-    "{\"maxDepth\":7}"
-let () =
-  check "Runtime.Set_custom_object_formatter_enabled.params"
-    Cdp.Runtime.Set_custom_object_formatter_enabled.params_of_json
-    Cdp.Runtime.Set_custom_object_formatter_enabled.params_to_json
-    Cdp.Runtime.Set_custom_object_formatter_enabled.equal_params "{\"enabled\":true}"
-let () =
-  check "Runtime.Set_max_call_stack_size_to_capture.params"
-    Cdp.Runtime.Set_max_call_stack_size_to_capture.params_of_json
-    Cdp.Runtime.Set_max_call_stack_size_to_capture.params_to_json
-    Cdp.Runtime.Set_max_call_stack_size_to_capture.equal_params "{\"size\":7}"
-let () =
-  check "Runtime.Add_binding.params" Cdp.Runtime.Add_binding.params_of_json Cdp.Runtime.Add_binding.params_to_json
-    Cdp.Runtime.Add_binding.equal_params
-    "{\"name\":\"sample\",\"executionContextId\":7,\"executionContextName\":\"sample\"}"
-let () =
-  check "Runtime.Remove_binding.params" Cdp.Runtime.Remove_binding.params_of_json
-    Cdp.Runtime.Remove_binding.params_to_json Cdp.Runtime.Remove_binding.equal_params "{\"name\":\"sample\"}"
-let () =
-  check "Runtime.Get_exception_details.params" Cdp.Runtime.Get_exception_details.params_of_json
-    Cdp.Runtime.Get_exception_details.params_to_json Cdp.Runtime.Get_exception_details.equal_params
-    "{\"errorObjectId\":\"sample\"}"
-let () =
-  check "Runtime.Get_exception_details.result" Cdp.Runtime.Get_exception_details.result_of_json
-    Cdp.Runtime.Get_exception_details.result_to_json Cdp.Runtime.Get_exception_details.equal_result
-    "{\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Binding_called.params" Cdp.Runtime.Binding_called.params_of_json
-    Cdp.Runtime.Binding_called.params_to_json Cdp.Runtime.Binding_called.equal_params
-    "{\"name\":\"sample\",\"payload\":\"sample\",\"executionContextId\":7}"
-let () =
-  check "Runtime.Console_api_called.params" Cdp.Runtime.Console_api_called.params_of_json
-    Cdp.Runtime.Console_api_called.params_to_json Cdp.Runtime.Console_api_called.equal_params
-    "{\"type\":\"log\",\"args\":[{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}],\"executionContextId\":7,\"timestamp\":1.5,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"context\":\"sample\"}"
-let () =
-  check "Runtime.Exception_revoked.params" Cdp.Runtime.Exception_revoked.params_of_json
-    Cdp.Runtime.Exception_revoked.params_to_json Cdp.Runtime.Exception_revoked.equal_params
-    "{\"reason\":\"sample\",\"exceptionId\":7}"
-let () =
-  check "Runtime.Exception_thrown.params" Cdp.Runtime.Exception_thrown.params_of_json
-    Cdp.Runtime.Exception_thrown.params_to_json Cdp.Runtime.Exception_thrown.equal_params
-    "{\"timestamp\":1.5,\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
-let () =
-  check "Runtime.Execution_context_created.params" Cdp.Runtime.Execution_context_created.params_of_json
-    Cdp.Runtime.Execution_context_created.params_to_json Cdp.Runtime.Execution_context_created.equal_params
-    "{\"context\":{\"id\":7,\"origin\":\"sample\",\"name\":\"sample\",\"uniqueId\":\"sample\",\"auxData\":{}}}"
-let () =
-  check "Runtime.Execution_context_destroyed.params" Cdp.Runtime.Execution_context_destroyed.params_of_json
-    Cdp.Runtime.Execution_context_destroyed.params_to_json Cdp.Runtime.Execution_context_destroyed.equal_params
-    "{\"executionContextId\":7,\"executionContextUniqueId\":\"sample\"}"
-let () =
-  check "Runtime.Inspect_requested.params" Cdp.Runtime.Inspect_requested.params_of_json
-    Cdp.Runtime.Inspect_requested.params_to_json Cdp.Runtime.Inspect_requested.equal_params
-    "{\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"hints\":{},\"executionContextId\":7}"
+  check ~name:"Emulation.SafeAreaInsets" ~of_json:Cdp.Emulation.safe_area_insets_of_json
+    ~to_json:Cdp.Emulation.safe_area_insets_to_json ~equal:Cdp.Emulation.equal_safe_area_insets
+    ~raw:"{\"top\":7,\"topMax\":7,\"left\":7,\"leftMax\":7,\"bottom\":7,\"bottomMax\":7,\"right\":7,\"rightMax\":7}"
+let () =
+  check ~name:"Emulation.ScreenOrientation" ~of_json:Cdp.Emulation.screen_orientation_of_json
+    ~to_json:Cdp.Emulation.screen_orientation_to_json ~equal:Cdp.Emulation.equal_screen_orientation
+    ~raw:"{\"type\":\"portraitPrimary\",\"angle\":7}"
+let () =
+  check ~name:"Emulation.DisplayFeature" ~of_json:Cdp.Emulation.display_feature_of_json
+    ~to_json:Cdp.Emulation.display_feature_to_json ~equal:Cdp.Emulation.equal_display_feature
+    ~raw:"{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7}"
+let () =
+  check ~name:"Emulation.DevicePosture" ~of_json:Cdp.Emulation.device_posture_of_json
+    ~to_json:Cdp.Emulation.device_posture_to_json ~equal:Cdp.Emulation.equal_device_posture
+    ~raw:"{\"type\":\"continuous\"}"
+let () =
+  check ~name:"Emulation.MediaFeature" ~of_json:Cdp.Emulation.media_feature_of_json
+    ~to_json:Cdp.Emulation.media_feature_to_json ~equal:Cdp.Emulation.equal_media_feature
+    ~raw:"{\"name\":\"sample\",\"value\":\"sample\"}"
+let () =
+  check ~name:"Emulation.VirtualTimePolicy" ~of_json:Cdp.Emulation.virtual_time_policy_of_json
+    ~to_json:Cdp.Emulation.virtual_time_policy_to_json ~equal:Cdp.Emulation.equal_virtual_time_policy ~raw:"\"advance\""
+let () =
+  check ~name:"Emulation.UserAgentBrandVersion" ~of_json:Cdp.Emulation.user_agent_brand_version_of_json
+    ~to_json:Cdp.Emulation.user_agent_brand_version_to_json ~equal:Cdp.Emulation.equal_user_agent_brand_version
+    ~raw:"{\"brand\":\"sample\",\"version\":\"sample\"}"
+let () =
+  check ~name:"Emulation.UserAgentMetadata" ~of_json:Cdp.Emulation.user_agent_metadata_of_json
+    ~to_json:Cdp.Emulation.user_agent_metadata_to_json ~equal:Cdp.Emulation.equal_user_agent_metadata
+    ~raw:
+      "{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}"
+let () =
+  check ~name:"Emulation.SensorType" ~of_json:Cdp.Emulation.sensor_type_of_json
+    ~to_json:Cdp.Emulation.sensor_type_to_json ~equal:Cdp.Emulation.equal_sensor_type ~raw:"\"absolute-orientation\""
+let () =
+  check ~name:"Emulation.SensorMetadata" ~of_json:Cdp.Emulation.sensor_metadata_of_json
+    ~to_json:Cdp.Emulation.sensor_metadata_to_json ~equal:Cdp.Emulation.equal_sensor_metadata
+    ~raw:"{\"available\":true,\"minimumFrequency\":1.5,\"maximumFrequency\":1.5}"
+let () =
+  check ~name:"Emulation.SensorReadingSingle" ~of_json:Cdp.Emulation.sensor_reading_single_of_json
+    ~to_json:Cdp.Emulation.sensor_reading_single_to_json ~equal:Cdp.Emulation.equal_sensor_reading_single
+    ~raw:"{\"value\":1.5}"
+let () =
+  check ~name:"Emulation.SensorReadingXYZ" ~of_json:Cdp.Emulation.sensor_reading_xyz_of_json
+    ~to_json:Cdp.Emulation.sensor_reading_xyz_to_json ~equal:Cdp.Emulation.equal_sensor_reading_xyz
+    ~raw:"{\"x\":1.5,\"y\":1.5,\"z\":1.5}"
+let () =
+  check ~name:"Emulation.SensorReadingQuaternion" ~of_json:Cdp.Emulation.sensor_reading_quaternion_of_json
+    ~to_json:Cdp.Emulation.sensor_reading_quaternion_to_json ~equal:Cdp.Emulation.equal_sensor_reading_quaternion
+    ~raw:"{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}"
+let () =
+  check ~name:"Emulation.SensorReading" ~of_json:Cdp.Emulation.sensor_reading_of_json
+    ~to_json:Cdp.Emulation.sensor_reading_to_json ~equal:Cdp.Emulation.equal_sensor_reading
+    ~raw:
+      "{\"single\":{\"value\":1.5},\"xyz\":{\"x\":1.5,\"y\":1.5,\"z\":1.5},\"quaternion\":{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}}"
+let () =
+  check ~name:"Emulation.PressureSource" ~of_json:Cdp.Emulation.pressure_source_of_json
+    ~to_json:Cdp.Emulation.pressure_source_to_json ~equal:Cdp.Emulation.equal_pressure_source ~raw:"\"cpu\""
+let () =
+  check ~name:"Emulation.PressureState" ~of_json:Cdp.Emulation.pressure_state_of_json
+    ~to_json:Cdp.Emulation.pressure_state_to_json ~equal:Cdp.Emulation.equal_pressure_state ~raw:"\"nominal\""
+let () =
+  check ~name:"Emulation.PressureMetadata" ~of_json:Cdp.Emulation.pressure_metadata_of_json
+    ~to_json:Cdp.Emulation.pressure_metadata_to_json ~equal:Cdp.Emulation.equal_pressure_metadata
+    ~raw:"{\"available\":true}"
+let () =
+  check ~name:"Emulation.WorkAreaInsets" ~of_json:Cdp.Emulation.work_area_insets_of_json
+    ~to_json:Cdp.Emulation.work_area_insets_to_json ~equal:Cdp.Emulation.equal_work_area_insets
+    ~raw:"{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7}"
+let () =
+  check ~name:"Emulation.ScreenId" ~of_json:Cdp.Base.Emulation.Screen_id.of_json
+    ~to_json:Cdp.Base.Emulation.Screen_id.to_json ~equal:Cdp.Base.Emulation.Screen_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Emulation.ScreenInfo" ~of_json:Cdp.Emulation.screen_info_of_json
+    ~to_json:Cdp.Emulation.screen_info_to_json ~equal:Cdp.Emulation.equal_screen_info
+    ~raw:
+      "{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}"
+let () =
+  check ~name:"Emulation.DisabledImageType" ~of_json:Cdp.Emulation.disabled_image_type_of_json
+    ~to_json:Cdp.Emulation.disabled_image_type_to_json ~equal:Cdp.Emulation.equal_disabled_image_type ~raw:"\"avif\""
+let () =
+  check ~name:"Emulation.Can_emulate.result" ~of_json:Cdp.Emulation.Can_emulate.result_of_json
+    ~to_json:Cdp.Emulation.Can_emulate.result_to_json ~equal:Cdp.Emulation.Can_emulate.equal_result
+    ~raw:"{\"result\":true}"
+let () =
+  check ~name:"Emulation.Set_focus_emulation_enabled.params"
+    ~of_json:Cdp.Emulation.Set_focus_emulation_enabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_focus_emulation_enabled.params_to_json
+    ~equal:Cdp.Emulation.Set_focus_emulation_enabled.equal_params ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Emulation.Set_auto_dark_mode_override.params"
+    ~of_json:Cdp.Emulation.Set_auto_dark_mode_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_auto_dark_mode_override.params_to_json
+    ~equal:Cdp.Emulation.Set_auto_dark_mode_override.equal_params ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Emulation.Set_cpu_throttling_rate.params" ~of_json:Cdp.Emulation.Set_cpu_throttling_rate.params_of_json
+    ~to_json:Cdp.Emulation.Set_cpu_throttling_rate.params_to_json
+    ~equal:Cdp.Emulation.Set_cpu_throttling_rate.equal_params ~raw:"{\"rate\":1.5}"
+let () =
+  check ~name:"Emulation.Set_default_background_color_override.params"
+    ~of_json:Cdp.Emulation.Set_default_background_color_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_default_background_color_override.params_to_json
+    ~equal:Cdp.Emulation.Set_default_background_color_override.equal_params
+    ~raw:"{\"color\":{\"r\":7,\"g\":7,\"b\":7,\"a\":1.5}}"
+let () =
+  check ~name:"Emulation.Set_safe_area_insets_override.params"
+    ~of_json:Cdp.Emulation.Set_safe_area_insets_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_safe_area_insets_override.params_to_json
+    ~equal:Cdp.Emulation.Set_safe_area_insets_override.equal_params
+    ~raw:
+      "{\"insets\":{\"top\":7,\"topMax\":7,\"left\":7,\"leftMax\":7,\"bottom\":7,\"bottomMax\":7,\"right\":7,\"rightMax\":7}}"
+let () =
+  check ~name:"Emulation.Set_virtual_keyboard_geometry_override.params"
+    ~of_json:Cdp.Emulation.Set_virtual_keyboard_geometry_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_virtual_keyboard_geometry_override.params_to_json
+    ~equal:Cdp.Emulation.Set_virtual_keyboard_geometry_override.equal_params
+    ~raw:"{\"keyboardRect\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
+let () =
+  check ~name:"Emulation.Set_device_metrics_override.params"
+    ~of_json:Cdp.Emulation.Set_device_metrics_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_device_metrics_override.params_to_json
+    ~equal:Cdp.Emulation.Set_device_metrics_override.equal_params
+    ~raw:
+      "{\"width\":7,\"height\":7,\"deviceScaleFactor\":1.5,\"mobile\":true,\"scale\":1.5,\"screenWidth\":7,\"screenHeight\":7,\"positionX\":7,\"positionY\":7,\"dontSetVisibleSize\":true,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"viewport\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5},\"displayFeature\":{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7},\"devicePosture\":{\"type\":\"continuous\"},\"scrollbarType\":\"overlay\",\"screenOrientationLockEmulation\":true,\"viewportMeta\":\"enable\",\"textLayoutMode\":\"mobile\"}"
+let () =
+  check ~name:"Emulation.Set_device_posture_override.params"
+    ~of_json:Cdp.Emulation.Set_device_posture_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_device_posture_override.params_to_json
+    ~equal:Cdp.Emulation.Set_device_posture_override.equal_params ~raw:"{\"posture\":{\"type\":\"continuous\"}}"
+let () =
+  check ~name:"Emulation.Set_display_features_override.params"
+    ~of_json:Cdp.Emulation.Set_display_features_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_display_features_override.params_to_json
+    ~equal:Cdp.Emulation.Set_display_features_override.equal_params
+    ~raw:"{\"features\":[{\"orientation\":\"vertical\",\"offset\":7,\"maskLength\":7}]}"
+let () =
+  check ~name:"Emulation.Set_scrollbars_hidden.params" ~of_json:Cdp.Emulation.Set_scrollbars_hidden.params_of_json
+    ~to_json:Cdp.Emulation.Set_scrollbars_hidden.params_to_json ~equal:Cdp.Emulation.Set_scrollbars_hidden.equal_params
+    ~raw:"{\"hidden\":true}"
+let () =
+  check ~name:"Emulation.Set_document_cookie_disabled.params"
+    ~of_json:Cdp.Emulation.Set_document_cookie_disabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_document_cookie_disabled.params_to_json
+    ~equal:Cdp.Emulation.Set_document_cookie_disabled.equal_params ~raw:"{\"disabled\":true}"
+let () =
+  check ~name:"Emulation.Set_emit_touch_events_for_mouse.params"
+    ~of_json:Cdp.Emulation.Set_emit_touch_events_for_mouse.params_of_json
+    ~to_json:Cdp.Emulation.Set_emit_touch_events_for_mouse.params_to_json
+    ~equal:Cdp.Emulation.Set_emit_touch_events_for_mouse.equal_params
+    ~raw:"{\"enabled\":true,\"configuration\":\"mobile\"}"
+let () =
+  check ~name:"Emulation.Set_emulated_media.params" ~of_json:Cdp.Emulation.Set_emulated_media.params_of_json
+    ~to_json:Cdp.Emulation.Set_emulated_media.params_to_json ~equal:Cdp.Emulation.Set_emulated_media.equal_params
+    ~raw:"{\"media\":\"sample\",\"features\":[{\"name\":\"sample\",\"value\":\"sample\"}]}"
+let () =
+  check ~name:"Emulation.Set_emulated_vision_deficiency.params"
+    ~of_json:Cdp.Emulation.Set_emulated_vision_deficiency.params_of_json
+    ~to_json:Cdp.Emulation.Set_emulated_vision_deficiency.params_to_json
+    ~equal:Cdp.Emulation.Set_emulated_vision_deficiency.equal_params ~raw:"{\"type\":\"none\"}"
+let () =
+  check ~name:"Emulation.Set_emulated_os_text_scale.params"
+    ~of_json:Cdp.Emulation.Set_emulated_os_text_scale.params_of_json
+    ~to_json:Cdp.Emulation.Set_emulated_os_text_scale.params_to_json
+    ~equal:Cdp.Emulation.Set_emulated_os_text_scale.equal_params ~raw:"{\"scale\":1.5}"
+let () =
+  check ~name:"Emulation.Set_geolocation_override.params" ~of_json:Cdp.Emulation.Set_geolocation_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_geolocation_override.params_to_json
+    ~equal:Cdp.Emulation.Set_geolocation_override.equal_params
+    ~raw:
+      "{\"latitude\":1.5,\"longitude\":1.5,\"accuracy\":1.5,\"altitude\":1.5,\"altitudeAccuracy\":1.5,\"heading\":1.5,\"speed\":1.5}"
+let () =
+  check ~name:"Emulation.Get_overridden_sensor_information.params"
+    ~of_json:Cdp.Emulation.Get_overridden_sensor_information.params_of_json
+    ~to_json:Cdp.Emulation.Get_overridden_sensor_information.params_to_json
+    ~equal:Cdp.Emulation.Get_overridden_sensor_information.equal_params ~raw:"{\"type\":\"absolute-orientation\"}"
+let () =
+  check ~name:"Emulation.Get_overridden_sensor_information.result"
+    ~of_json:Cdp.Emulation.Get_overridden_sensor_information.result_of_json
+    ~to_json:Cdp.Emulation.Get_overridden_sensor_information.result_to_json
+    ~equal:Cdp.Emulation.Get_overridden_sensor_information.equal_result ~raw:"{\"requestedSamplingFrequency\":1.5}"
+let () =
+  check ~name:"Emulation.Set_sensor_override_enabled.params"
+    ~of_json:Cdp.Emulation.Set_sensor_override_enabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_sensor_override_enabled.params_to_json
+    ~equal:Cdp.Emulation.Set_sensor_override_enabled.equal_params
+    ~raw:
+      "{\"enabled\":true,\"type\":\"absolute-orientation\",\"metadata\":{\"available\":true,\"minimumFrequency\":1.5,\"maximumFrequency\":1.5}}"
+let () =
+  check ~name:"Emulation.Set_sensor_override_readings.params"
+    ~of_json:Cdp.Emulation.Set_sensor_override_readings.params_of_json
+    ~to_json:Cdp.Emulation.Set_sensor_override_readings.params_to_json
+    ~equal:Cdp.Emulation.Set_sensor_override_readings.equal_params
+    ~raw:
+      "{\"type\":\"absolute-orientation\",\"reading\":{\"single\":{\"value\":1.5},\"xyz\":{\"x\":1.5,\"y\":1.5,\"z\":1.5},\"quaternion\":{\"x\":1.5,\"y\":1.5,\"z\":1.5,\"w\":1.5}}}"
+let () =
+  check ~name:"Emulation.Set_pressure_source_override_enabled.params"
+    ~of_json:Cdp.Emulation.Set_pressure_source_override_enabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_pressure_source_override_enabled.params_to_json
+    ~equal:Cdp.Emulation.Set_pressure_source_override_enabled.equal_params
+    ~raw:"{\"enabled\":true,\"source\":\"cpu\",\"metadata\":{\"available\":true}}"
+let () =
+  check ~name:"Emulation.Set_pressure_state_override.params"
+    ~of_json:Cdp.Emulation.Set_pressure_state_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_pressure_state_override.params_to_json
+    ~equal:Cdp.Emulation.Set_pressure_state_override.equal_params ~raw:"{\"source\":\"cpu\",\"state\":\"nominal\"}"
+let () =
+  check ~name:"Emulation.Set_idle_override.params" ~of_json:Cdp.Emulation.Set_idle_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_idle_override.params_to_json ~equal:Cdp.Emulation.Set_idle_override.equal_params
+    ~raw:"{\"isUserActive\":true,\"isScreenUnlocked\":true}"
+let () =
+  check ~name:"Emulation.Set_navigator_overrides.params" ~of_json:Cdp.Emulation.Set_navigator_overrides.params_of_json
+    ~to_json:Cdp.Emulation.Set_navigator_overrides.params_to_json
+    ~equal:Cdp.Emulation.Set_navigator_overrides.equal_params ~raw:"{\"platform\":\"sample\"}"
+let () =
+  check ~name:"Emulation.Set_page_scale_factor.params" ~of_json:Cdp.Emulation.Set_page_scale_factor.params_of_json
+    ~to_json:Cdp.Emulation.Set_page_scale_factor.params_to_json ~equal:Cdp.Emulation.Set_page_scale_factor.equal_params
+    ~raw:"{\"pageScaleFactor\":1.5}"
+let () =
+  check ~name:"Emulation.Set_script_execution_disabled.params"
+    ~of_json:Cdp.Emulation.Set_script_execution_disabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_script_execution_disabled.params_to_json
+    ~equal:Cdp.Emulation.Set_script_execution_disabled.equal_params ~raw:"{\"value\":true}"
+let () =
+  check ~name:"Emulation.Set_touch_emulation_enabled.params"
+    ~of_json:Cdp.Emulation.Set_touch_emulation_enabled.params_of_json
+    ~to_json:Cdp.Emulation.Set_touch_emulation_enabled.params_to_json
+    ~equal:Cdp.Emulation.Set_touch_emulation_enabled.equal_params ~raw:"{\"enabled\":true,\"maxTouchPoints\":7}"
+let () =
+  check ~name:"Emulation.Set_virtual_time_policy.params" ~of_json:Cdp.Emulation.Set_virtual_time_policy.params_of_json
+    ~to_json:Cdp.Emulation.Set_virtual_time_policy.params_to_json
+    ~equal:Cdp.Emulation.Set_virtual_time_policy.equal_params
+    ~raw:"{\"policy\":\"advance\",\"budget\":1.5,\"maxVirtualTimeTaskStarvationCount\":7,\"initialVirtualTime\":1.5}"
+let () =
+  check ~name:"Emulation.Set_virtual_time_policy.result" ~of_json:Cdp.Emulation.Set_virtual_time_policy.result_of_json
+    ~to_json:Cdp.Emulation.Set_virtual_time_policy.result_to_json
+    ~equal:Cdp.Emulation.Set_virtual_time_policy.equal_result ~raw:"{\"virtualTimeTicksBase\":1.5}"
+let () =
+  check ~name:"Emulation.Set_locale_override.params" ~of_json:Cdp.Emulation.Set_locale_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_locale_override.params_to_json ~equal:Cdp.Emulation.Set_locale_override.equal_params
+    ~raw:"{\"locale\":\"sample\"}"
+let () =
+  check ~name:"Emulation.Set_timezone_override.params" ~of_json:Cdp.Emulation.Set_timezone_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_timezone_override.params_to_json ~equal:Cdp.Emulation.Set_timezone_override.equal_params
+    ~raw:"{\"timezoneId\":\"sample\"}"
+let () =
+  check ~name:"Emulation.Set_visible_size.params" ~of_json:Cdp.Emulation.Set_visible_size.params_of_json
+    ~to_json:Cdp.Emulation.Set_visible_size.params_to_json ~equal:Cdp.Emulation.Set_visible_size.equal_params
+    ~raw:"{\"width\":7,\"height\":7}"
+let () =
+  check ~name:"Emulation.Set_disabled_image_types.params" ~of_json:Cdp.Emulation.Set_disabled_image_types.params_of_json
+    ~to_json:Cdp.Emulation.Set_disabled_image_types.params_to_json
+    ~equal:Cdp.Emulation.Set_disabled_image_types.equal_params ~raw:"{\"imageTypes\":[\"avif\"]}"
+let () =
+  check ~name:"Emulation.Set_data_saver_override.params" ~of_json:Cdp.Emulation.Set_data_saver_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_data_saver_override.params_to_json
+    ~equal:Cdp.Emulation.Set_data_saver_override.equal_params ~raw:"{\"dataSaverEnabled\":true}"
+let () =
+  check ~name:"Emulation.Set_hardware_concurrency_override.params"
+    ~of_json:Cdp.Emulation.Set_hardware_concurrency_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_hardware_concurrency_override.params_to_json
+    ~equal:Cdp.Emulation.Set_hardware_concurrency_override.equal_params ~raw:"{\"hardwareConcurrency\":7}"
+let () =
+  check ~name:"Emulation.Set_cpu_performance_override.params"
+    ~of_json:Cdp.Emulation.Set_cpu_performance_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_cpu_performance_override.params_to_json
+    ~equal:Cdp.Emulation.Set_cpu_performance_override.equal_params ~raw:"{\"performanceTier\":\"unknown\"}"
+let () =
+  check ~name:"Emulation.Set_user_agent_override.params" ~of_json:Cdp.Emulation.Set_user_agent_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_user_agent_override.params_to_json
+    ~equal:Cdp.Emulation.Set_user_agent_override.equal_params
+    ~raw:
+      "{\"userAgent\":\"sample\",\"acceptLanguage\":\"sample\",\"platform\":\"sample\",\"userAgentMetadata\":{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}}"
+let () =
+  check ~name:"Emulation.Set_automation_override.params" ~of_json:Cdp.Emulation.Set_automation_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_automation_override.params_to_json
+    ~equal:Cdp.Emulation.Set_automation_override.equal_params ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Emulation.Set_small_viewport_height_difference_override.params"
+    ~of_json:Cdp.Emulation.Set_small_viewport_height_difference_override.params_of_json
+    ~to_json:Cdp.Emulation.Set_small_viewport_height_difference_override.params_to_json
+    ~equal:Cdp.Emulation.Set_small_viewport_height_difference_override.equal_params ~raw:"{\"difference\":7}"
+let () =
+  check ~name:"Emulation.Get_screen_infos.result" ~of_json:Cdp.Emulation.Get_screen_infos.result_of_json
+    ~to_json:Cdp.Emulation.Get_screen_infos.result_to_json ~equal:Cdp.Emulation.Get_screen_infos.equal_result
+    ~raw:
+      "{\"screenInfos\":[{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}]}"
+let () =
+  check ~name:"Emulation.Add_screen.params" ~of_json:Cdp.Emulation.Add_screen.params_of_json
+    ~to_json:Cdp.Emulation.Add_screen.params_to_json ~equal:Cdp.Emulation.Add_screen.equal_params
+    ~raw:
+      "{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"workAreaInsets\":{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7},\"devicePixelRatio\":1.5,\"rotation\":7,\"colorDepth\":7,\"label\":\"sample\",\"isInternal\":true}"
+let () =
+  check ~name:"Emulation.Add_screen.result" ~of_json:Cdp.Emulation.Add_screen.result_of_json
+    ~to_json:Cdp.Emulation.Add_screen.result_to_json ~equal:Cdp.Emulation.Add_screen.equal_result
+    ~raw:
+      "{\"screenInfo\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}}"
+let () =
+  check ~name:"Emulation.Update_screen.params" ~of_json:Cdp.Emulation.Update_screen.params_of_json
+    ~to_json:Cdp.Emulation.Update_screen.params_to_json ~equal:Cdp.Emulation.Update_screen.equal_params
+    ~raw:
+      "{\"screenId\":\"sample\",\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"workAreaInsets\":{\"top\":7,\"left\":7,\"bottom\":7,\"right\":7},\"devicePixelRatio\":1.5,\"rotation\":7,\"colorDepth\":7,\"label\":\"sample\",\"isInternal\":true}"
+let () =
+  check ~name:"Emulation.Update_screen.result" ~of_json:Cdp.Emulation.Update_screen.result_of_json
+    ~to_json:Cdp.Emulation.Update_screen.result_to_json ~equal:Cdp.Emulation.Update_screen.equal_result
+    ~raw:
+      "{\"screenInfo\":{\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"availLeft\":7,\"availTop\":7,\"availWidth\":7,\"availHeight\":7,\"devicePixelRatio\":1.5,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"colorDepth\":7,\"isExtended\":true,\"isInternal\":true,\"isPrimary\":true,\"label\":\"sample\",\"id\":\"sample\"}}"
+let () =
+  check ~name:"Emulation.Remove_screen.params" ~of_json:Cdp.Emulation.Remove_screen.params_of_json
+    ~to_json:Cdp.Emulation.Remove_screen.params_to_json ~equal:Cdp.Emulation.Remove_screen.equal_params
+    ~raw:"{\"screenId\":\"sample\"}"
+let () =
+  check ~name:"Emulation.Set_primary_screen.params" ~of_json:Cdp.Emulation.Set_primary_screen.params_of_json
+    ~to_json:Cdp.Emulation.Set_primary_screen.params_to_json ~equal:Cdp.Emulation.Set_primary_screen.equal_params
+    ~raw:"{\"screenId\":\"sample\"}"
+let () =
+  check ~name:"Emulation.Screen_orientation_lock_changed.params"
+    ~of_json:Cdp.Emulation.Screen_orientation_lock_changed.params_of_json
+    ~to_json:Cdp.Emulation.Screen_orientation_lock_changed.params_to_json
+    ~equal:Cdp.Emulation.Screen_orientation_lock_changed.equal_params
+    ~raw:"{\"locked\":true,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7}}"
+let () =
+  check ~name:"IO.StreamHandle" ~of_json:Cdp.Base.Io.Stream_handle.of_json ~to_json:Cdp.Base.Io.Stream_handle.to_json
+    ~equal:Cdp.Base.Io.Stream_handle.equal ~raw:"\"sample\""
+let () =
+  check ~name:"IO.Close.params" ~of_json:Cdp.Io.Close.params_of_json ~to_json:Cdp.Io.Close.params_to_json
+    ~equal:Cdp.Io.Close.equal_params ~raw:"{\"handle\":\"sample\"}"
+let () =
+  check ~name:"IO.Read.params" ~of_json:Cdp.Io.Read.params_of_json ~to_json:Cdp.Io.Read.params_to_json
+    ~equal:Cdp.Io.Read.equal_params ~raw:"{\"handle\":\"sample\",\"offset\":7,\"size\":7}"
+let () =
+  check ~name:"IO.Read.result" ~of_json:Cdp.Io.Read.result_of_json ~to_json:Cdp.Io.Read.result_to_json
+    ~equal:Cdp.Io.Read.equal_result ~raw:"{\"base64Encoded\":true,\"data\":\"sample\",\"eof\":true}"
+let () =
+  check ~name:"IO.Resolve_blob.params" ~of_json:Cdp.Io.Resolve_blob.params_of_json
+    ~to_json:Cdp.Io.Resolve_blob.params_to_json ~equal:Cdp.Io.Resolve_blob.equal_params ~raw:"{\"objectId\":\"sample\"}"
+let () =
+  check ~name:"IO.Resolve_blob.result" ~of_json:Cdp.Io.Resolve_blob.result_of_json
+    ~to_json:Cdp.Io.Resolve_blob.result_to_json ~equal:Cdp.Io.Resolve_blob.equal_result ~raw:"{\"uuid\":\"sample\"}"
+let () =
+  check ~name:"Network.ResourceType" ~of_json:Cdp.Network.resource_type_of_json
+    ~to_json:Cdp.Network.resource_type_to_json ~equal:Cdp.Network.equal_resource_type ~raw:"\"Document\""
+let () =
+  check ~name:"Network.LoaderId" ~of_json:Cdp.Base.Network.Loader_id.of_json ~to_json:Cdp.Base.Network.Loader_id.to_json
+    ~equal:Cdp.Base.Network.Loader_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Network.RequestId" ~of_json:Cdp.Base.Network.Request_id.of_json
+    ~to_json:Cdp.Base.Network.Request_id.to_json ~equal:Cdp.Base.Network.Request_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Network.ErrorReason" ~of_json:Cdp.Network.error_reason_of_json ~to_json:Cdp.Network.error_reason_to_json
+    ~equal:Cdp.Network.equal_error_reason ~raw:"\"Failed\""
+let () =
+  check ~name:"Network.TimeSinceEpoch" ~of_json:Cdp.Base.Network.Time_since_epoch.of_json
+    ~to_json:Cdp.Base.Network.Time_since_epoch.to_json ~equal:Cdp.Base.Network.Time_since_epoch.equal ~raw:"1.5"
+let () =
+  check ~name:"Network.MonotonicTime" ~of_json:Cdp.Base.Network.Monotonic_time.of_json
+    ~to_json:Cdp.Base.Network.Monotonic_time.to_json ~equal:Cdp.Base.Network.Monotonic_time.equal ~raw:"1.5"
+let () =
+  check ~name:"Network.Headers" ~of_json:Cdp.Network.headers_of_json ~to_json:Cdp.Network.headers_to_json
+    ~equal:Cdp.Network.equal_headers ~raw:"{}"
+let () =
+  check ~name:"Network.ConnectionType" ~of_json:Cdp.Network.connection_type_of_json
+    ~to_json:Cdp.Network.connection_type_to_json ~equal:Cdp.Network.equal_connection_type ~raw:"\"none\""
+let () =
+  check ~name:"Network.CookieSameSite" ~of_json:Cdp.Network.cookie_same_site_of_json
+    ~to_json:Cdp.Network.cookie_same_site_to_json ~equal:Cdp.Network.equal_cookie_same_site ~raw:"\"Strict\""
+let () =
+  check ~name:"Network.CookiePriority" ~of_json:Cdp.Network.cookie_priority_of_json
+    ~to_json:Cdp.Network.cookie_priority_to_json ~equal:Cdp.Network.equal_cookie_priority ~raw:"\"Low\""
+let () =
+  check ~name:"Network.CookieSourceScheme" ~of_json:Cdp.Network.cookie_source_scheme_of_json
+    ~to_json:Cdp.Network.cookie_source_scheme_to_json ~equal:Cdp.Network.equal_cookie_source_scheme ~raw:"\"Unset\""
+let () =
+  check ~name:"Network.ResourceTiming" ~of_json:Cdp.Network.resource_timing_of_json
+    ~to_json:Cdp.Network.resource_timing_to_json ~equal:Cdp.Network.equal_resource_timing
+    ~raw:
+      "{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5}"
+let () =
+  check ~name:"Network.ResourcePriority" ~of_json:Cdp.Network.resource_priority_of_json
+    ~to_json:Cdp.Network.resource_priority_to_json ~equal:Cdp.Network.equal_resource_priority ~raw:"\"VeryLow\""
+let () =
+  check ~name:"Network.RenderBlockingBehavior" ~of_json:Cdp.Network.render_blocking_behavior_of_json
+    ~to_json:Cdp.Network.render_blocking_behavior_to_json ~equal:Cdp.Network.equal_render_blocking_behavior
+    ~raw:"\"Blocking\""
+let () =
+  check ~name:"Network.PostDataEntry" ~of_json:Cdp.Network.post_data_entry_of_json
+    ~to_json:Cdp.Network.post_data_entry_to_json ~equal:Cdp.Network.equal_post_data_entry ~raw:"{\"bytes\":\"sample\"}"
+let () =
+  check ~name:"Network.Request" ~of_json:Cdp.Network.request_of_json ~to_json:Cdp.Network.request_to_json
+    ~equal:Cdp.Network.equal_request
+    ~raw:
+      "{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true}"
+let () =
+  check ~name:"Network.SignedCertificateTimestamp" ~of_json:Cdp.Network.signed_certificate_timestamp_of_json
+    ~to_json:Cdp.Network.signed_certificate_timestamp_to_json ~equal:Cdp.Network.equal_signed_certificate_timestamp
+    ~raw:
+      "{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}"
+let () =
+  check ~name:"Network.SecurityDetails" ~of_json:Cdp.Network.security_details_of_json
+    ~to_json:Cdp.Network.security_details_to_json ~equal:Cdp.Network.equal_security_details
+    ~raw:
+      "{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}"
+let () =
+  check ~name:"Network.CertificateTransparencyCompliance"
+    ~of_json:Cdp.Network.certificate_transparency_compliance_of_json
+    ~to_json:Cdp.Network.certificate_transparency_compliance_to_json
+    ~equal:Cdp.Network.equal_certificate_transparency_compliance ~raw:"\"unknown\""
+let () =
+  check ~name:"Network.BlockedReason" ~of_json:Cdp.Network.blocked_reason_of_json
+    ~to_json:Cdp.Network.blocked_reason_to_json ~equal:Cdp.Network.equal_blocked_reason ~raw:"\"other\""
+let () =
+  check ~name:"Network.CorsError" ~of_json:Cdp.Network.cors_error_of_json ~to_json:Cdp.Network.cors_error_to_json
+    ~equal:Cdp.Network.equal_cors_error ~raw:"\"DisallowedByMode\""
+let () =
+  check ~name:"Network.CorsErrorStatus" ~of_json:Cdp.Network.cors_error_status_of_json
+    ~to_json:Cdp.Network.cors_error_status_to_json ~equal:Cdp.Network.equal_cors_error_status
+    ~raw:"{\"corsError\":\"DisallowedByMode\",\"failedParameter\":\"sample\"}"
+let () =
+  check ~name:"Network.ServiceWorkerResponseSource" ~of_json:Cdp.Network.service_worker_response_source_of_json
+    ~to_json:Cdp.Network.service_worker_response_source_to_json ~equal:Cdp.Network.equal_service_worker_response_source
+    ~raw:"\"cache-storage\""
+let () =
+  check ~name:"Network.TrustTokenParams" ~of_json:Cdp.Network.trust_token_params_of_json
+    ~to_json:Cdp.Network.trust_token_params_to_json ~equal:Cdp.Network.equal_trust_token_params
+    ~raw:"{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]}"
+let () =
+  check ~name:"Network.TrustTokenOperationType" ~of_json:Cdp.Network.trust_token_operation_type_of_json
+    ~to_json:Cdp.Network.trust_token_operation_type_to_json ~equal:Cdp.Network.equal_trust_token_operation_type
+    ~raw:"\"Issuance\""
+let () =
+  check ~name:"Network.AlternateProtocolUsage" ~of_json:Cdp.Network.alternate_protocol_usage_of_json
+    ~to_json:Cdp.Network.alternate_protocol_usage_to_json ~equal:Cdp.Network.equal_alternate_protocol_usage
+    ~raw:"\"alternativeJobWonWithoutRace\""
+let () =
+  check ~name:"Network.ServiceWorkerRouterSource" ~of_json:Cdp.Network.service_worker_router_source_of_json
+    ~to_json:Cdp.Network.service_worker_router_source_to_json ~equal:Cdp.Network.equal_service_worker_router_source
+    ~raw:"\"network\""
+let () =
+  check ~name:"Network.ServiceWorkerRouterInfo" ~of_json:Cdp.Network.service_worker_router_info_of_json
+    ~to_json:Cdp.Network.service_worker_router_info_to_json ~equal:Cdp.Network.equal_service_worker_router_info
+    ~raw:"{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"}"
+let () =
+  check ~name:"Network.Response" ~of_json:Cdp.Network.response_of_json ~to_json:Cdp.Network.response_to_json
+    ~equal:Cdp.Network.equal_response
+    ~raw:
+      "{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}}"
+let () =
+  check ~name:"Network.WebSocketRequest" ~of_json:Cdp.Network.web_socket_request_of_json
+    ~to_json:Cdp.Network.web_socket_request_to_json ~equal:Cdp.Network.equal_web_socket_request ~raw:"{\"headers\":{}}"
+let () =
+  check ~name:"Network.WebSocketResponse" ~of_json:Cdp.Network.web_socket_response_of_json
+    ~to_json:Cdp.Network.web_socket_response_to_json ~equal:Cdp.Network.equal_web_socket_response
+    ~raw:
+      "{\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\"}"
+let () =
+  check ~name:"Network.WebSocketFrame" ~of_json:Cdp.Network.web_socket_frame_of_json
+    ~to_json:Cdp.Network.web_socket_frame_to_json ~equal:Cdp.Network.equal_web_socket_frame
+    ~raw:"{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}"
+let () =
+  check ~name:"Network.CachedResource" ~of_json:Cdp.Network.cached_resource_of_json
+    ~to_json:Cdp.Network.cached_resource_to_json ~equal:Cdp.Network.equal_cached_resource
+    ~raw:
+      "{\"url\":\"sample\",\"type\":\"Document\",\"response\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"bodySize\":1.5}"
+let () =
+  check ~name:"Network.Initiator" ~of_json:Cdp.Network.initiator_of_json ~to_json:Cdp.Network.initiator_to_json
+    ~equal:Cdp.Network.equal_initiator
+    ~raw:
+      "{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.CookiePartitionKey" ~of_json:Cdp.Network.cookie_partition_key_of_json
+    ~to_json:Cdp.Network.cookie_partition_key_to_json ~equal:Cdp.Network.equal_cookie_partition_key
+    ~raw:"{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}"
+let () =
+  check ~name:"Network.Cookie" ~of_json:Cdp.Network.cookie_of_json ~to_json:Cdp.Network.cookie_to_json
+    ~equal:Cdp.Network.equal_cookie
+    ~raw:
+      "{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}"
+let () =
+  check ~name:"Network.SetCookieBlockedReason" ~of_json:Cdp.Network.set_cookie_blocked_reason_of_json
+    ~to_json:Cdp.Network.set_cookie_blocked_reason_to_json ~equal:Cdp.Network.equal_set_cookie_blocked_reason
+    ~raw:"\"SecureOnly\""
+let () =
+  check ~name:"Network.CookieBlockedReason" ~of_json:Cdp.Network.cookie_blocked_reason_of_json
+    ~to_json:Cdp.Network.cookie_blocked_reason_to_json ~equal:Cdp.Network.equal_cookie_blocked_reason
+    ~raw:"\"SecureOnly\""
+let () =
+  check ~name:"Network.CookieExemptionReason" ~of_json:Cdp.Network.cookie_exemption_reason_of_json
+    ~to_json:Cdp.Network.cookie_exemption_reason_to_json ~equal:Cdp.Network.equal_cookie_exemption_reason
+    ~raw:"\"None\""
+let () =
+  check ~name:"Network.BlockedSetCookieWithReason" ~of_json:Cdp.Network.blocked_set_cookie_with_reason_of_json
+    ~to_json:Cdp.Network.blocked_set_cookie_with_reason_to_json ~equal:Cdp.Network.equal_blocked_set_cookie_with_reason
+    ~raw:
+      "{\"blockedReasons\":[\"SecureOnly\"],\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}"
+let () =
+  check ~name:"Network.ExemptedSetCookieWithReason" ~of_json:Cdp.Network.exempted_set_cookie_with_reason_of_json
+    ~to_json:Cdp.Network.exempted_set_cookie_with_reason_to_json
+    ~equal:Cdp.Network.equal_exempted_set_cookie_with_reason
+    ~raw:
+      "{\"exemptionReason\":\"None\",\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}"
+let () =
+  check ~name:"Network.AssociatedCookie" ~of_json:Cdp.Network.associated_cookie_of_json
+    ~to_json:Cdp.Network.associated_cookie_to_json ~equal:Cdp.Network.equal_associated_cookie
+    ~raw:
+      "{\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true},\"blockedReasons\":[\"SecureOnly\"],\"exemptionReason\":\"None\"}"
+let () =
+  check ~name:"Network.CookieParam" ~of_json:Cdp.Network.cookie_param_of_json ~to_json:Cdp.Network.cookie_param_to_json
+    ~equal:Cdp.Network.equal_cookie_param
+    ~raw:
+      "{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
+let () =
+  check ~name:"Network.AuthChallenge" ~of_json:Cdp.Network.auth_challenge_of_json
+    ~to_json:Cdp.Network.auth_challenge_to_json ~equal:Cdp.Network.equal_auth_challenge
+    ~raw:"{\"source\":\"Server\",\"origin\":\"sample\",\"scheme\":\"sample\",\"realm\":\"sample\"}"
+let () =
+  check ~name:"Network.AuthChallengeResponse" ~of_json:Cdp.Network.auth_challenge_response_of_json
+    ~to_json:Cdp.Network.auth_challenge_response_to_json ~equal:Cdp.Network.equal_auth_challenge_response
+    ~raw:"{\"response\":\"Default\",\"username\":\"sample\",\"password\":\"sample\"}"
+let () =
+  check ~name:"Network.SignedExchangeSignature" ~of_json:Cdp.Network.signed_exchange_signature_of_json
+    ~to_json:Cdp.Network.signed_exchange_signature_to_json ~equal:Cdp.Network.equal_signed_exchange_signature
+    ~raw:
+      "{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}"
+let () =
+  check ~name:"Network.SignedExchangeHeader" ~of_json:Cdp.Network.signed_exchange_header_of_json
+    ~to_json:Cdp.Network.signed_exchange_header_to_json ~equal:Cdp.Network.equal_signed_exchange_header
+    ~raw:
+      "{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"}"
+let () =
+  check ~name:"Network.SignedExchangeErrorField" ~of_json:Cdp.Network.signed_exchange_error_field_of_json
+    ~to_json:Cdp.Network.signed_exchange_error_field_to_json ~equal:Cdp.Network.equal_signed_exchange_error_field
+    ~raw:"\"signatureSig\""
+let () =
+  check ~name:"Network.SignedExchangeError" ~of_json:Cdp.Network.signed_exchange_error_of_json
+    ~to_json:Cdp.Network.signed_exchange_error_to_json ~equal:Cdp.Network.equal_signed_exchange_error
+    ~raw:"{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}"
+let () =
+  check ~name:"Network.SignedExchangeInfo" ~of_json:Cdp.Network.signed_exchange_info_of_json
+    ~to_json:Cdp.Network.signed_exchange_info_to_json ~equal:Cdp.Network.equal_signed_exchange_info
+    ~raw:
+      "{\"outerResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"header\":{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"},\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true},\"errors\":[{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}]}"
+let () =
+  check ~name:"Network.NetworkConditions" ~of_json:Cdp.Network.network_conditions_of_json
+    ~to_json:Cdp.Network.network_conditions_to_json ~equal:Cdp.Network.equal_network_conditions
+    ~raw:
+      "{\"urlPattern\":\"sample\",\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true,\"offline\":true}"
+let () =
+  check ~name:"Network.BlockPattern" ~of_json:Cdp.Network.block_pattern_of_json
+    ~to_json:Cdp.Network.block_pattern_to_json ~equal:Cdp.Network.equal_block_pattern
+    ~raw:"{\"urlPattern\":\"sample\",\"block\":true}"
+let () =
+  check ~name:"Network.DirectSocketDnsQueryType" ~of_json:Cdp.Network.direct_socket_dns_query_type_of_json
+    ~to_json:Cdp.Network.direct_socket_dns_query_type_to_json ~equal:Cdp.Network.equal_direct_socket_dns_query_type
+    ~raw:"\"ipv4\""
+let () =
+  check ~name:"Network.DirectTCPSocketOptions" ~of_json:Cdp.Network.direct_tcp_socket_options_of_json
+    ~to_json:Cdp.Network.direct_tcp_socket_options_to_json ~equal:Cdp.Network.equal_direct_tcp_socket_options
+    ~raw:
+      "{\"noDelay\":true,\"keepAliveDelay\":1.5,\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"dnsQueryType\":\"ipv4\"}"
+let () =
+  check ~name:"Network.DirectUDPSocketOptions" ~of_json:Cdp.Network.direct_udp_socket_options_of_json
+    ~to_json:Cdp.Network.direct_udp_socket_options_to_json ~equal:Cdp.Network.equal_direct_udp_socket_options
+    ~raw:
+      "{\"remoteAddr\":\"sample\",\"remotePort\":7,\"localAddr\":\"sample\",\"localPort\":7,\"dnsQueryType\":\"ipv4\",\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"multicastLoopback\":true,\"multicastTimeToLive\":7,\"multicastAllowAddressSharing\":true}"
+let () =
+  check ~name:"Network.DirectUDPMessage" ~of_json:Cdp.Network.direct_udp_message_of_json
+    ~to_json:Cdp.Network.direct_udp_message_to_json ~equal:Cdp.Network.equal_direct_udp_message
+    ~raw:"{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7}"
+let () =
+  check ~name:"Network.LocalNetworkAccessRequestPolicy" ~of_json:Cdp.Network.local_network_access_request_policy_of_json
+    ~to_json:Cdp.Network.local_network_access_request_policy_to_json
+    ~equal:Cdp.Network.equal_local_network_access_request_policy ~raw:"\"Allow\""
+let () =
+  check ~name:"Network.IPAddressSpace" ~of_json:Cdp.Network.ip_address_space_of_json
+    ~to_json:Cdp.Network.ip_address_space_to_json ~equal:Cdp.Network.equal_ip_address_space ~raw:"\"Loopback\""
+let () =
+  check ~name:"Network.ConnectTiming" ~of_json:Cdp.Network.connect_timing_of_json
+    ~to_json:Cdp.Network.connect_timing_to_json ~equal:Cdp.Network.equal_connect_timing ~raw:"{\"requestTime\":1.5}"
+let () =
+  check ~name:"Network.ClientSecurityState" ~of_json:Cdp.Network.client_security_state_of_json
+    ~to_json:Cdp.Network.client_security_state_to_json ~equal:Cdp.Network.equal_client_security_state
+    ~raw:
+      "{\"initiatorIsSecureContext\":true,\"initiatorIPAddressSpace\":\"Loopback\",\"localNetworkAccessRequestPolicy\":\"Allow\"}"
+let () =
+  check ~name:"Network.AdScriptIdentifier" ~of_json:Cdp.Network.ad_script_identifier_of_json
+    ~to_json:Cdp.Network.ad_script_identifier_to_json ~equal:Cdp.Network.equal_ad_script_identifier
+    ~raw:"{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}"
+let () =
+  check ~name:"Network.AdAncestry" ~of_json:Cdp.Network.ad_ancestry_of_json ~to_json:Cdp.Network.ad_ancestry_to_json
+    ~equal:Cdp.Network.equal_ad_ancestry
+    ~raw:
+      "{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}"
+let () =
+  check ~name:"Network.AdProvenance" ~of_json:Cdp.Network.ad_provenance_of_json
+    ~to_json:Cdp.Network.ad_provenance_to_json ~equal:Cdp.Network.equal_ad_provenance
+    ~raw:
+      "{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}"
+let () =
+  check ~name:"Network.CrossOriginOpenerPolicyValue" ~of_json:Cdp.Network.cross_origin_opener_policy_value_of_json
+    ~to_json:Cdp.Network.cross_origin_opener_policy_value_to_json
+    ~equal:Cdp.Network.equal_cross_origin_opener_policy_value ~raw:"\"SameOrigin\""
+let () =
+  check ~name:"Network.CrossOriginOpenerPolicyStatus" ~of_json:Cdp.Network.cross_origin_opener_policy_status_of_json
+    ~to_json:Cdp.Network.cross_origin_opener_policy_status_to_json
+    ~equal:Cdp.Network.equal_cross_origin_opener_policy_status
+    ~raw:
+      "{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"}"
+let () =
+  check ~name:"Network.CrossOriginEmbedderPolicyValue" ~of_json:Cdp.Network.cross_origin_embedder_policy_value_of_json
+    ~to_json:Cdp.Network.cross_origin_embedder_policy_value_to_json
+    ~equal:Cdp.Network.equal_cross_origin_embedder_policy_value ~raw:"\"None\""
+let () =
+  check ~name:"Network.CrossOriginEmbedderPolicyStatus" ~of_json:Cdp.Network.cross_origin_embedder_policy_status_of_json
+    ~to_json:Cdp.Network.cross_origin_embedder_policy_status_to_json
+    ~equal:Cdp.Network.equal_cross_origin_embedder_policy_status
+    ~raw:
+      "{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"}"
+let () =
+  check ~name:"Network.ContentSecurityPolicySource" ~of_json:Cdp.Network.content_security_policy_source_of_json
+    ~to_json:Cdp.Network.content_security_policy_source_to_json ~equal:Cdp.Network.equal_content_security_policy_source
+    ~raw:"\"HTTP\""
+let () =
+  check ~name:"Network.ContentSecurityPolicyStatus" ~of_json:Cdp.Network.content_security_policy_status_of_json
+    ~to_json:Cdp.Network.content_security_policy_status_to_json ~equal:Cdp.Network.equal_content_security_policy_status
+    ~raw:"{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}"
+let () =
+  check ~name:"Network.SecurityIsolationStatus" ~of_json:Cdp.Network.security_isolation_status_of_json
+    ~to_json:Cdp.Network.security_isolation_status_to_json ~equal:Cdp.Network.equal_security_isolation_status
+    ~raw:
+      "{\"coop\":{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"coep\":{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"csp\":[{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}]}"
+let () =
+  check ~name:"Network.ReportStatus" ~of_json:Cdp.Network.report_status_of_json
+    ~to_json:Cdp.Network.report_status_to_json ~equal:Cdp.Network.equal_report_status ~raw:"\"Queued\""
+let () =
+  check ~name:"Network.ReportId" ~of_json:Cdp.Base.Network.Report_id.of_json ~to_json:Cdp.Base.Network.Report_id.to_json
+    ~equal:Cdp.Base.Network.Report_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Network.ReportingApiReport" ~of_json:Cdp.Network.reporting_api_report_of_json
+    ~to_json:Cdp.Network.reporting_api_report_to_json ~equal:Cdp.Network.equal_reporting_api_report
+    ~raw:
+      "{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}"
+let () =
+  check ~name:"Network.ReportingApiEndpoint" ~of_json:Cdp.Network.reporting_api_endpoint_of_json
+    ~to_json:Cdp.Network.reporting_api_endpoint_to_json ~equal:Cdp.Network.equal_reporting_api_endpoint
+    ~raw:"{\"url\":\"sample\",\"groupName\":\"sample\"}"
+let () =
+  check ~name:"Network.DeviceBoundSessionKey" ~of_json:Cdp.Network.device_bound_session_key_of_json
+    ~to_json:Cdp.Network.device_bound_session_key_to_json ~equal:Cdp.Network.equal_device_bound_session_key
+    ~raw:"{\"site\":\"sample\",\"id\":\"sample\"}"
+let () =
+  check ~name:"Network.DeviceBoundSessionWithUsage" ~of_json:Cdp.Network.device_bound_session_with_usage_of_json
+    ~to_json:Cdp.Network.device_bound_session_with_usage_to_json
+    ~equal:Cdp.Network.equal_device_bound_session_with_usage
+    ~raw:"{\"sessionKey\":{\"site\":\"sample\",\"id\":\"sample\"},\"usage\":\"NotInScope\"}"
+let () =
+  check ~name:"Network.DeviceBoundSessionCookieCraving" ~of_json:Cdp.Network.device_bound_session_cookie_craving_of_json
+    ~to_json:Cdp.Network.device_bound_session_cookie_craving_to_json
+    ~equal:Cdp.Network.equal_device_bound_session_cookie_craving
+    ~raw:
+      "{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}"
+let () =
+  check ~name:"Network.DeviceBoundSessionUrlRule" ~of_json:Cdp.Network.device_bound_session_url_rule_of_json
+    ~to_json:Cdp.Network.device_bound_session_url_rule_to_json ~equal:Cdp.Network.equal_device_bound_session_url_rule
+    ~raw:"{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}"
+let () =
+  check ~name:"Network.DeviceBoundSessionInclusionRules"
+    ~of_json:Cdp.Network.device_bound_session_inclusion_rules_of_json
+    ~to_json:Cdp.Network.device_bound_session_inclusion_rules_to_json
+    ~equal:Cdp.Network.equal_device_bound_session_inclusion_rules
+    ~raw:
+      "{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]}"
+let () =
+  check ~name:"Network.DeviceBoundSession" ~of_json:Cdp.Network.device_bound_session_of_json
+    ~to_json:Cdp.Network.device_bound_session_to_json ~equal:Cdp.Network.equal_device_bound_session
+    ~raw:
+      "{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]}"
+let () =
+  check ~name:"Network.DeviceBoundSessionEventId" ~of_json:Cdp.Base.Network.Device_bound_session_event_id.of_json
+    ~to_json:Cdp.Base.Network.Device_bound_session_event_id.to_json
+    ~equal:Cdp.Base.Network.Device_bound_session_event_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Network.DeviceBoundSessionFetchResult" ~of_json:Cdp.Network.device_bound_session_fetch_result_of_json
+    ~to_json:Cdp.Network.device_bound_session_fetch_result_to_json
+    ~equal:Cdp.Network.equal_device_bound_session_fetch_result ~raw:"\"Success\""
+let () =
+  check ~name:"Network.DeviceBoundSessionFailedRequest" ~of_json:Cdp.Network.device_bound_session_failed_request_of_json
+    ~to_json:Cdp.Network.device_bound_session_failed_request_to_json
+    ~equal:Cdp.Network.equal_device_bound_session_failed_request
+    ~raw:"{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}"
+let () =
+  check ~name:"Network.CreationEventDetails" ~of_json:Cdp.Network.creation_event_details_of_json
+    ~to_json:Cdp.Network.creation_event_details_to_json ~equal:Cdp.Network.equal_creation_event_details
+    ~raw:
+      "{\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}}"
+let () =
+  check ~name:"Network.RefreshEventDetails" ~of_json:Cdp.Network.refresh_event_details_of_json
+    ~to_json:Cdp.Network.refresh_event_details_to_json ~equal:Cdp.Network.equal_refresh_event_details
+    ~raw:
+      "{\"refreshResult\":\"Refreshed\",\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"wasFullyProactiveRefresh\":true,\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}}"
+let () =
+  check ~name:"Network.TerminationEventDetails" ~of_json:Cdp.Network.termination_event_details_of_json
+    ~to_json:Cdp.Network.termination_event_details_to_json ~equal:Cdp.Network.equal_termination_event_details
+    ~raw:"{\"deletionReason\":\"Expired\"}"
+let () =
+  check ~name:"Network.ChallengeEventDetails" ~of_json:Cdp.Network.challenge_event_details_of_json
+    ~to_json:Cdp.Network.challenge_event_details_to_json ~equal:Cdp.Network.equal_challenge_event_details
+    ~raw:"{\"challengeResult\":\"Success\",\"challenge\":\"sample\"}"
+let () =
+  check ~name:"Network.LoadNetworkResourcePageResult" ~of_json:Cdp.Network.load_network_resource_page_result_of_json
+    ~to_json:Cdp.Network.load_network_resource_page_result_to_json
+    ~equal:Cdp.Network.equal_load_network_resource_page_result
+    ~raw:
+      "{\"success\":true,\"netError\":1.5,\"netErrorName\":\"sample\",\"httpStatusCode\":1.5,\"stream\":\"sample\",\"headers\":{}}"
+let () =
+  check ~name:"Network.LoadNetworkResourceOptions" ~of_json:Cdp.Network.load_network_resource_options_of_json
+    ~to_json:Cdp.Network.load_network_resource_options_to_json ~equal:Cdp.Network.equal_load_network_resource_options
+    ~raw:"{\"disableCache\":true,\"includeCredentials\":true}"
+let () =
+  check ~name:"Network.Can_clear_browser_cache.result" ~of_json:Cdp.Network.Can_clear_browser_cache.result_of_json
+    ~to_json:Cdp.Network.Can_clear_browser_cache.result_to_json ~equal:Cdp.Network.Can_clear_browser_cache.equal_result
+    ~raw:"{\"result\":true}"
+let () =
+  check ~name:"Network.Can_clear_browser_cookies.result" ~of_json:Cdp.Network.Can_clear_browser_cookies.result_of_json
+    ~to_json:Cdp.Network.Can_clear_browser_cookies.result_to_json
+    ~equal:Cdp.Network.Can_clear_browser_cookies.equal_result ~raw:"{\"result\":true}"
+let () =
+  check ~name:"Network.Can_emulate_network_conditions.result"
+    ~of_json:Cdp.Network.Can_emulate_network_conditions.result_of_json
+    ~to_json:Cdp.Network.Can_emulate_network_conditions.result_to_json
+    ~equal:Cdp.Network.Can_emulate_network_conditions.equal_result ~raw:"{\"result\":true}"
+let () =
+  check ~name:"Network.Delete_cookies.params" ~of_json:Cdp.Network.Delete_cookies.params_of_json
+    ~to_json:Cdp.Network.Delete_cookies.params_to_json ~equal:Cdp.Network.Delete_cookies.equal_params
+    ~raw:
+      "{\"name\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
+let () =
+  check ~name:"Network.Emulate_network_conditions.params" ~of_json:Cdp.Network.Emulate_network_conditions.params_of_json
+    ~to_json:Cdp.Network.Emulate_network_conditions.params_to_json
+    ~equal:Cdp.Network.Emulate_network_conditions.equal_params
+    ~raw:
+      "{\"offline\":true,\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true}"
+let () =
+  check ~name:"Network.Emulate_network_conditions_by_rule.params"
+    ~of_json:Cdp.Network.Emulate_network_conditions_by_rule.params_of_json
+    ~to_json:Cdp.Network.Emulate_network_conditions_by_rule.params_to_json
+    ~equal:Cdp.Network.Emulate_network_conditions_by_rule.equal_params
+    ~raw:
+      "{\"offline\":true,\"emulateOfflineServiceWorker\":true,\"matchedNetworkConditions\":[{\"urlPattern\":\"sample\",\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\",\"packetLoss\":1.5,\"packetQueueLength\":7,\"packetReordering\":true,\"offline\":true}]}"
+let () =
+  check ~name:"Network.Emulate_network_conditions_by_rule.result"
+    ~of_json:Cdp.Network.Emulate_network_conditions_by_rule.result_of_json
+    ~to_json:Cdp.Network.Emulate_network_conditions_by_rule.result_to_json
+    ~equal:Cdp.Network.Emulate_network_conditions_by_rule.equal_result ~raw:"{\"ruleIds\":[\"sample\"]}"
+let () =
+  check ~name:"Network.Override_network_state.params" ~of_json:Cdp.Network.Override_network_state.params_of_json
+    ~to_json:Cdp.Network.Override_network_state.params_to_json ~equal:Cdp.Network.Override_network_state.equal_params
+    ~raw:
+      "{\"offline\":true,\"latency\":1.5,\"downloadThroughput\":1.5,\"uploadThroughput\":1.5,\"connectionType\":\"none\"}"
+let () =
+  check ~name:"Network.Enable.params" ~of_json:Cdp.Network.Enable.params_of_json
+    ~to_json:Cdp.Network.Enable.params_to_json ~equal:Cdp.Network.Enable.equal_params
+    ~raw:
+      "{\"maxTotalBufferSize\":7,\"maxResourceBufferSize\":7,\"maxPostDataSize\":7,\"reportDirectSocketTraffic\":true,\"enableDurableMessages\":true}"
+let () =
+  check ~name:"Network.Configure_durable_messages.params" ~of_json:Cdp.Network.Configure_durable_messages.params_of_json
+    ~to_json:Cdp.Network.Configure_durable_messages.params_to_json
+    ~equal:Cdp.Network.Configure_durable_messages.equal_params
+    ~raw:"{\"maxTotalBufferSize\":7,\"maxResourceBufferSize\":7}"
+let () =
+  check ~name:"Network.Get_all_cookies.result" ~of_json:Cdp.Network.Get_all_cookies.result_of_json
+    ~to_json:Cdp.Network.Get_all_cookies.result_to_json ~equal:Cdp.Network.Get_all_cookies.equal_result
+    ~raw:
+      "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}]}"
+let () =
+  check ~name:"Network.Get_certificate.params" ~of_json:Cdp.Network.Get_certificate.params_of_json
+    ~to_json:Cdp.Network.Get_certificate.params_to_json ~equal:Cdp.Network.Get_certificate.equal_params
+    ~raw:"{\"origin\":\"sample\"}"
+let () =
+  check ~name:"Network.Get_certificate.result" ~of_json:Cdp.Network.Get_certificate.result_of_json
+    ~to_json:Cdp.Network.Get_certificate.result_to_json ~equal:Cdp.Network.Get_certificate.equal_result
+    ~raw:"{\"tableNames\":[\"sample\"]}"
+let () =
+  check ~name:"Network.Get_cookies.params" ~of_json:Cdp.Network.Get_cookies.params_of_json
+    ~to_json:Cdp.Network.Get_cookies.params_to_json ~equal:Cdp.Network.Get_cookies.equal_params
+    ~raw:"{\"urls\":[\"sample\"]}"
+let () =
+  check ~name:"Network.Get_cookies.result" ~of_json:Cdp.Network.Get_cookies.result_of_json
+    ~to_json:Cdp.Network.Get_cookies.result_to_json ~equal:Cdp.Network.Get_cookies.equal_result
+    ~raw:
+      "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}]}"
+let () =
+  check ~name:"Network.Get_response_body.params" ~of_json:Cdp.Network.Get_response_body.params_of_json
+    ~to_json:Cdp.Network.Get_response_body.params_to_json ~equal:Cdp.Network.Get_response_body.equal_params
+    ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.Get_response_body.result" ~of_json:Cdp.Network.Get_response_body.result_of_json
+    ~to_json:Cdp.Network.Get_response_body.result_to_json ~equal:Cdp.Network.Get_response_body.equal_result
+    ~raw:"{\"body\":\"sample\",\"base64Encoded\":true}"
+let () =
+  check ~name:"Network.Get_request_post_data.params" ~of_json:Cdp.Network.Get_request_post_data.params_of_json
+    ~to_json:Cdp.Network.Get_request_post_data.params_to_json ~equal:Cdp.Network.Get_request_post_data.equal_params
+    ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.Get_request_post_data.result" ~of_json:Cdp.Network.Get_request_post_data.result_of_json
+    ~to_json:Cdp.Network.Get_request_post_data.result_to_json ~equal:Cdp.Network.Get_request_post_data.equal_result
+    ~raw:"{\"postData\":\"sample\",\"base64Encoded\":true}"
+let () =
+  check ~name:"Network.Replay_xhr.params" ~of_json:Cdp.Network.Replay_xhr.params_of_json
+    ~to_json:Cdp.Network.Replay_xhr.params_to_json ~equal:Cdp.Network.Replay_xhr.equal_params
+    ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.Search_in_response_body.params" ~of_json:Cdp.Network.Search_in_response_body.params_of_json
+    ~to_json:Cdp.Network.Search_in_response_body.params_to_json ~equal:Cdp.Network.Search_in_response_body.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
+let () =
+  check ~name:"Network.Search_in_response_body.result" ~of_json:Cdp.Network.Search_in_response_body.result_of_json
+    ~to_json:Cdp.Network.Search_in_response_body.result_to_json ~equal:Cdp.Network.Search_in_response_body.equal_result
+    ~raw:"{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
+let () =
+  check ~name:"Network.Set_blocked_ur_ls.params" ~of_json:Cdp.Network.Set_blocked_ur_ls.params_of_json
+    ~to_json:Cdp.Network.Set_blocked_ur_ls.params_to_json ~equal:Cdp.Network.Set_blocked_ur_ls.equal_params
+    ~raw:"{\"urlPatterns\":[{\"urlPattern\":\"sample\",\"block\":true}],\"urls\":[\"sample\"]}"
+let () =
+  check ~name:"Network.Set_bypass_service_worker.params" ~of_json:Cdp.Network.Set_bypass_service_worker.params_of_json
+    ~to_json:Cdp.Network.Set_bypass_service_worker.params_to_json
+    ~equal:Cdp.Network.Set_bypass_service_worker.equal_params ~raw:"{\"bypass\":true}"
+let () =
+  check ~name:"Network.Set_cache_disabled.params" ~of_json:Cdp.Network.Set_cache_disabled.params_of_json
+    ~to_json:Cdp.Network.Set_cache_disabled.params_to_json ~equal:Cdp.Network.Set_cache_disabled.equal_params
+    ~raw:"{\"cacheDisabled\":true}"
+let () =
+  check ~name:"Network.Set_cookie.params" ~of_json:Cdp.Network.Set_cookie.params_of_json
+    ~to_json:Cdp.Network.Set_cookie.params_to_json ~equal:Cdp.Network.Set_cookie.equal_params
+    ~raw:
+      "{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}"
+let () =
+  check ~name:"Network.Set_cookie.result" ~of_json:Cdp.Network.Set_cookie.result_of_json
+    ~to_json:Cdp.Network.Set_cookie.result_to_json ~equal:Cdp.Network.Set_cookie.equal_result ~raw:"{\"success\":true}"
+let () =
+  check ~name:"Network.Set_cookies.params" ~of_json:Cdp.Network.Set_cookies.params_of_json
+    ~to_json:Cdp.Network.Set_cookies.params_to_json ~equal:Cdp.Network.Set_cookies.equal_params
+    ~raw:
+      "{\"cookies\":[{\"name\":\"sample\",\"value\":\"sample\",\"url\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\",\"expires\":1.5,\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true}}]}"
+let () =
+  check ~name:"Network.Set_extra_http_headers.params" ~of_json:Cdp.Network.Set_extra_http_headers.params_of_json
+    ~to_json:Cdp.Network.Set_extra_http_headers.params_to_json ~equal:Cdp.Network.Set_extra_http_headers.equal_params
+    ~raw:"{\"headers\":{}}"
+let () =
+  check ~name:"Network.Set_attach_debug_stack.params" ~of_json:Cdp.Network.Set_attach_debug_stack.params_of_json
+    ~to_json:Cdp.Network.Set_attach_debug_stack.params_to_json ~equal:Cdp.Network.Set_attach_debug_stack.equal_params
+    ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Network.Set_user_agent_override.params" ~of_json:Cdp.Network.Set_user_agent_override.params_of_json
+    ~to_json:Cdp.Network.Set_user_agent_override.params_to_json ~equal:Cdp.Network.Set_user_agent_override.equal_params
+    ~raw:
+      "{\"userAgent\":\"sample\",\"acceptLanguage\":\"sample\",\"platform\":\"sample\",\"userAgentMetadata\":{\"brands\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersionList\":[{\"brand\":\"sample\",\"version\":\"sample\"}],\"fullVersion\":\"sample\",\"platform\":\"sample\",\"platformVersion\":\"sample\",\"architecture\":\"sample\",\"model\":\"sample\",\"mobile\":true,\"bitness\":\"sample\",\"wow64\":true,\"formFactors\":[\"sample\"]}}"
+let () =
+  check ~name:"Network.Stream_resource_content.params" ~of_json:Cdp.Network.Stream_resource_content.params_of_json
+    ~to_json:Cdp.Network.Stream_resource_content.params_to_json ~equal:Cdp.Network.Stream_resource_content.equal_params
+    ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.Stream_resource_content.result" ~of_json:Cdp.Network.Stream_resource_content.result_of_json
+    ~to_json:Cdp.Network.Stream_resource_content.result_to_json ~equal:Cdp.Network.Stream_resource_content.equal_result
+    ~raw:"{\"bufferedData\":\"sample\"}"
+let () =
+  check ~name:"Network.Get_security_isolation_status.params"
+    ~of_json:Cdp.Network.Get_security_isolation_status.params_of_json
+    ~to_json:Cdp.Network.Get_security_isolation_status.params_to_json
+    ~equal:Cdp.Network.Get_security_isolation_status.equal_params ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Network.Get_security_isolation_status.result"
+    ~of_json:Cdp.Network.Get_security_isolation_status.result_of_json
+    ~to_json:Cdp.Network.Get_security_isolation_status.result_to_json
+    ~equal:Cdp.Network.Get_security_isolation_status.equal_result
+    ~raw:
+      "{\"status\":{\"coop\":{\"value\":\"SameOrigin\",\"reportOnlyValue\":\"SameOrigin\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"coep\":{\"value\":\"None\",\"reportOnlyValue\":\"None\",\"reportingEndpoint\":\"sample\",\"reportOnlyReportingEndpoint\":\"sample\"},\"csp\":[{\"effectiveDirectives\":\"sample\",\"isEnforced\":true,\"source\":\"HTTP\"}]}}"
+let () =
+  check ~name:"Network.Enable_reporting_api.params" ~of_json:Cdp.Network.Enable_reporting_api.params_of_json
+    ~to_json:Cdp.Network.Enable_reporting_api.params_to_json ~equal:Cdp.Network.Enable_reporting_api.equal_params
+    ~raw:"{\"enable\":true}"
+let () =
+  check ~name:"Network.Enable_device_bound_sessions.params"
+    ~of_json:Cdp.Network.Enable_device_bound_sessions.params_of_json
+    ~to_json:Cdp.Network.Enable_device_bound_sessions.params_to_json
+    ~equal:Cdp.Network.Enable_device_bound_sessions.equal_params ~raw:"{\"enable\":true}"
+let () =
+  check ~name:"Network.Delete_device_bound_session.params"
+    ~of_json:Cdp.Network.Delete_device_bound_session.params_of_json
+    ~to_json:Cdp.Network.Delete_device_bound_session.params_to_json
+    ~equal:Cdp.Network.Delete_device_bound_session.equal_params ~raw:"{\"key\":{\"site\":\"sample\",\"id\":\"sample\"}}"
+let () =
+  check ~name:"Network.Fetch_schemeful_site.params" ~of_json:Cdp.Network.Fetch_schemeful_site.params_of_json
+    ~to_json:Cdp.Network.Fetch_schemeful_site.params_to_json ~equal:Cdp.Network.Fetch_schemeful_site.equal_params
+    ~raw:"{\"origin\":\"sample\"}"
+let () =
+  check ~name:"Network.Fetch_schemeful_site.result" ~of_json:Cdp.Network.Fetch_schemeful_site.result_of_json
+    ~to_json:Cdp.Network.Fetch_schemeful_site.result_to_json ~equal:Cdp.Network.Fetch_schemeful_site.equal_result
+    ~raw:"{\"schemefulSite\":\"sample\"}"
+let () =
+  check ~name:"Network.Load_network_resource.params" ~of_json:Cdp.Network.Load_network_resource.params_of_json
+    ~to_json:Cdp.Network.Load_network_resource.params_to_json ~equal:Cdp.Network.Load_network_resource.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"url\":\"sample\",\"options\":{\"disableCache\":true,\"includeCredentials\":true}}"
+let () =
+  check ~name:"Network.Load_network_resource.result" ~of_json:Cdp.Network.Load_network_resource.result_of_json
+    ~to_json:Cdp.Network.Load_network_resource.result_to_json ~equal:Cdp.Network.Load_network_resource.equal_result
+    ~raw:
+      "{\"resource\":{\"success\":true,\"netError\":1.5,\"netErrorName\":\"sample\",\"httpStatusCode\":1.5,\"stream\":\"sample\",\"headers\":{}}}"
+let () =
+  check ~name:"Network.Set_cookie_controls.params" ~of_json:Cdp.Network.Set_cookie_controls.params_of_json
+    ~to_json:Cdp.Network.Set_cookie_controls.params_to_json ~equal:Cdp.Network.Set_cookie_controls.equal_params
+    ~raw:"{\"enableThirdPartyCookieRestriction\":true}"
+let () =
+  check ~name:"Network.Data_received.params" ~of_json:Cdp.Network.Data_received.params_of_json
+    ~to_json:Cdp.Network.Data_received.params_to_json ~equal:Cdp.Network.Data_received.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"timestamp\":1.5,\"dataLength\":7,\"encodedDataLength\":7,\"data\":\"sample\"}"
+let () =
+  check ~name:"Network.Event_source_message_received.params"
+    ~of_json:Cdp.Network.Event_source_message_received.params_of_json
+    ~to_json:Cdp.Network.Event_source_message_received.params_to_json
+    ~equal:Cdp.Network.Event_source_message_received.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"timestamp\":1.5,\"eventName\":\"sample\",\"eventId\":\"sample\",\"data\":\"sample\"}"
+let () =
+  check ~name:"Network.Loading_failed.params" ~of_json:Cdp.Network.Loading_failed.params_of_json
+    ~to_json:Cdp.Network.Loading_failed.params_to_json ~equal:Cdp.Network.Loading_failed.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"timestamp\":1.5,\"type\":\"Document\",\"errorText\":\"sample\",\"canceled\":true,\"blockedReason\":\"other\",\"corsErrorStatus\":{\"corsError\":\"DisallowedByMode\",\"failedParameter\":\"sample\"}}"
+let () =
+  check ~name:"Network.Loading_finished.params" ~of_json:Cdp.Network.Loading_finished.params_of_json
+    ~to_json:Cdp.Network.Loading_finished.params_to_json ~equal:Cdp.Network.Loading_finished.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"timestamp\":1.5,\"encodedDataLength\":1.5,\"encodedBodyLength\":1.5}"
+let () =
+  check ~name:"Network.Request_served_from_cache.params" ~of_json:Cdp.Network.Request_served_from_cache.params_of_json
+    ~to_json:Cdp.Network.Request_served_from_cache.params_to_json
+    ~equal:Cdp.Network.Request_served_from_cache.equal_params ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Network.Request_will_be_sent.params" ~of_json:Cdp.Network.Request_will_be_sent.params_of_json
+    ~to_json:Cdp.Network.Request_will_be_sent.params_to_json ~equal:Cdp.Network.Request_will_be_sent.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"loaderId\":\"sample\",\"documentURL\":\"sample\",\"request\":{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true},\"timestamp\":1.5,\"wallTime\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"},\"redirectHasExtraInfo\":true,\"redirectResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"type\":\"Document\",\"frameId\":\"sample\",\"hasUserGesture\":true,\"renderBlockingBehavior\":\"Blocking\"}"
+let () =
+  check ~name:"Network.Resource_changed_priority.params" ~of_json:Cdp.Network.Resource_changed_priority.params_of_json
+    ~to_json:Cdp.Network.Resource_changed_priority.params_to_json
+    ~equal:Cdp.Network.Resource_changed_priority.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"newPriority\":\"VeryLow\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Signed_exchange_received.params" ~of_json:Cdp.Network.Signed_exchange_received.params_of_json
+    ~to_json:Cdp.Network.Signed_exchange_received.params_to_json
+    ~equal:Cdp.Network.Signed_exchange_received.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"info\":{\"outerResponse\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"header\":{\"requestUrl\":\"sample\",\"responseCode\":7,\"responseHeaders\":{},\"signatures\":[{\"label\":\"sample\",\"signature\":\"sample\",\"integrity\":\"sample\",\"certUrl\":\"sample\",\"certSha256\":\"sample\",\"validityUrl\":\"sample\",\"date\":7,\"expires\":7,\"certificates\":[\"sample\"]}],\"headerIntegrity\":\"sample\"},\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true},\"errors\":[{\"message\":\"sample\",\"signatureIndex\":7,\"errorField\":\"signatureSig\"}]}}"
+let () =
+  check ~name:"Network.Response_received.params" ~of_json:Cdp.Network.Response_received.params_of_json
+    ~to_json:Cdp.Network.Response_received.params_to_json ~equal:Cdp.Network.Response_received.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"loaderId\":\"sample\",\"timestamp\":1.5,\"type\":\"Document\",\"response\":{\"url\":\"sample\",\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"mimeType\":\"sample\",\"charset\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\",\"connectionReused\":true,\"connectionId\":1.5,\"remoteIPAddress\":\"sample\",\"remotePort\":7,\"fromDiskCache\":true,\"fromServiceWorker\":true,\"fromPrefetchCache\":true,\"fromEarlyHints\":true,\"serviceWorkerRouterInfo\":{\"ruleIdMatched\":7,\"matchedSourceType\":\"network\",\"actualSourceType\":\"network\"},\"encodedDataLength\":1.5,\"timing\":{\"requestTime\":1.5,\"proxyStart\":1.5,\"proxyEnd\":1.5,\"dnsStart\":1.5,\"dnsEnd\":1.5,\"connectStart\":1.5,\"connectEnd\":1.5,\"sslStart\":1.5,\"sslEnd\":1.5,\"workerStart\":1.5,\"workerReady\":1.5,\"workerFetchStart\":1.5,\"workerRespondWithSettled\":1.5,\"workerRouterEvaluationStart\":1.5,\"workerCacheLookupStart\":1.5,\"sendStart\":1.5,\"sendEnd\":1.5,\"pushStart\":1.5,\"pushEnd\":1.5,\"receiveHeadersStart\":1.5,\"receiveHeadersEnd\":1.5},\"serviceWorkerResponseSource\":\"cache-storage\",\"responseTime\":1.5,\"cacheStorageCacheName\":\"sample\",\"protocol\":\"sample\",\"alternateProtocolUsage\":\"alternativeJobWonWithoutRace\",\"securityState\":\"unknown\",\"securityDetails\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificateId\":7,\"subjectName\":\"sample\",\"sanList\":[\"sample\"],\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"signedCertificateTimestampList\":[{\"status\":\"sample\",\"origin\":\"sample\",\"logDescription\":\"sample\",\"logId\":\"sample\",\"timestamp\":1.5,\"hashAlgorithm\":\"sample\",\"signatureAlgorithm\":\"sample\",\"signatureData\":\"sample\"}],\"certificateTransparencyCompliance\":\"unknown\",\"serverSignatureAlgorithm\":7,\"encryptedClientHello\":true}},\"hasExtraInfo\":true,\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Network.Web_socket_closed.params" ~of_json:Cdp.Network.Web_socket_closed.params_of_json
+    ~to_json:Cdp.Network.Web_socket_closed.params_to_json ~equal:Cdp.Network.Web_socket_closed.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Web_socket_created.params" ~of_json:Cdp.Network.Web_socket_created.params_of_json
+    ~to_json:Cdp.Network.Web_socket_created.params_to_json ~equal:Cdp.Network.Web_socket_created.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"url\":\"sample\",\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
+let () =
+  check ~name:"Network.Web_socket_frame_error.params" ~of_json:Cdp.Network.Web_socket_frame_error.params_of_json
+    ~to_json:Cdp.Network.Web_socket_frame_error.params_to_json ~equal:Cdp.Network.Web_socket_frame_error.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"timestamp\":1.5,\"errorMessage\":\"sample\"}"
+let () =
+  check ~name:"Network.Web_socket_frame_received.params" ~of_json:Cdp.Network.Web_socket_frame_received.params_of_json
+    ~to_json:Cdp.Network.Web_socket_frame_received.params_to_json
+    ~equal:Cdp.Network.Web_socket_frame_received.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}}"
+let () =
+  check ~name:"Network.Web_socket_frame_sent.params" ~of_json:Cdp.Network.Web_socket_frame_sent.params_of_json
+    ~to_json:Cdp.Network.Web_socket_frame_sent.params_to_json ~equal:Cdp.Network.Web_socket_frame_sent.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"opcode\":1.5,\"mask\":true,\"payloadData\":\"sample\"}}"
+let () =
+  check ~name:"Network.Web_socket_handshake_response_received.params"
+    ~of_json:Cdp.Network.Web_socket_handshake_response_received.params_of_json
+    ~to_json:Cdp.Network.Web_socket_handshake_response_received.params_to_json
+    ~equal:Cdp.Network.Web_socket_handshake_response_received.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"timestamp\":1.5,\"response\":{\"status\":7,\"statusText\":\"sample\",\"headers\":{},\"headersText\":\"sample\",\"requestHeaders\":{},\"requestHeadersText\":\"sample\"}}"
+let () =
+  check ~name:"Network.Web_socket_will_send_handshake_request.params"
+    ~of_json:Cdp.Network.Web_socket_will_send_handshake_request.params_of_json
+    ~to_json:Cdp.Network.Web_socket_will_send_handshake_request.params_to_json
+    ~equal:Cdp.Network.Web_socket_will_send_handshake_request.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"timestamp\":1.5,\"wallTime\":1.5,\"request\":{\"headers\":{}}}"
+let () =
+  check ~name:"Network.Web_transport_created.params" ~of_json:Cdp.Network.Web_transport_created.params_of_json
+    ~to_json:Cdp.Network.Web_transport_created.params_to_json ~equal:Cdp.Network.Web_transport_created.equal_params
+    ~raw:
+      "{\"transportId\":\"sample\",\"url\":\"sample\",\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
+let () =
+  check ~name:"Network.Web_transport_connection_established.params"
+    ~of_json:Cdp.Network.Web_transport_connection_established.params_of_json
+    ~to_json:Cdp.Network.Web_transport_connection_established.params_to_json
+    ~equal:Cdp.Network.Web_transport_connection_established.equal_params
+    ~raw:"{\"transportId\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Web_transport_closed.params" ~of_json:Cdp.Network.Web_transport_closed.params_of_json
+    ~to_json:Cdp.Network.Web_transport_closed.params_to_json ~equal:Cdp.Network.Web_transport_closed.equal_params
+    ~raw:"{\"transportId\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_created.params" ~of_json:Cdp.Network.Direct_tcp_socket_created.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_created.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_created.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7,\"options\":{\"noDelay\":true,\"keepAliveDelay\":1.5,\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"dnsQueryType\":\"ipv4\"},\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_opened.params" ~of_json:Cdp.Network.Direct_tcp_socket_opened.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_opened.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_opened.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7,\"timestamp\":1.5,\"localAddr\":\"sample\",\"localPort\":7}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_aborted.params" ~of_json:Cdp.Network.Direct_tcp_socket_aborted.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_aborted.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_aborted.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"errorMessage\":\"Failed\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_closed.params" ~of_json:Cdp.Network.Direct_tcp_socket_closed.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_closed.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_closed.equal_params ~raw:"{\"identifier\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_chunk_sent.params"
+    ~of_json:Cdp.Network.Direct_tcp_socket_chunk_sent.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_chunk_sent.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_chunk_sent.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"data\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_tcp_socket_chunk_received.params"
+    ~of_json:Cdp.Network.Direct_tcp_socket_chunk_received.params_of_json
+    ~to_json:Cdp.Network.Direct_tcp_socket_chunk_received.params_to_json
+    ~equal:Cdp.Network.Direct_tcp_socket_chunk_received.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"data\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_udp_socket_joined_multicast_group.params"
+    ~of_json:Cdp.Network.Direct_udp_socket_joined_multicast_group.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_joined_multicast_group.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_joined_multicast_group.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"IPAddress\":\"sample\",\"sourceAddress\":\"sample\"}"
+let () =
+  check ~name:"Network.Direct_udp_socket_left_multicast_group.params"
+    ~of_json:Cdp.Network.Direct_udp_socket_left_multicast_group.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_left_multicast_group.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_left_multicast_group.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"IPAddress\":\"sample\",\"sourceAddress\":\"sample\"}"
+let () =
+  check ~name:"Network.Direct_udp_socket_created.params" ~of_json:Cdp.Network.Direct_udp_socket_created.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_created.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_created.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"options\":{\"remoteAddr\":\"sample\",\"remotePort\":7,\"localAddr\":\"sample\",\"localPort\":7,\"dnsQueryType\":\"ipv4\",\"sendBufferSize\":1.5,\"receiveBufferSize\":1.5,\"multicastLoopback\":true,\"multicastTimeToLive\":7,\"multicastAllowAddressSharing\":true},\"timestamp\":1.5,\"initiator\":{\"type\":\"parser\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"url\":\"sample\",\"lineNumber\":1.5,\"columnNumber\":1.5,\"requestId\":\"sample\"}}"
+let () =
+  check ~name:"Network.Direct_udp_socket_opened.params" ~of_json:Cdp.Network.Direct_udp_socket_opened.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_opened.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_opened.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"localAddr\":\"sample\",\"localPort\":7,\"timestamp\":1.5,\"remoteAddr\":\"sample\",\"remotePort\":7}"
+let () =
+  check ~name:"Network.Direct_udp_socket_aborted.params" ~of_json:Cdp.Network.Direct_udp_socket_aborted.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_aborted.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_aborted.equal_params
+    ~raw:"{\"identifier\":\"sample\",\"errorMessage\":\"Failed\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_udp_socket_closed.params" ~of_json:Cdp.Network.Direct_udp_socket_closed.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_closed.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_closed.equal_params ~raw:"{\"identifier\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_udp_socket_chunk_sent.params"
+    ~of_json:Cdp.Network.Direct_udp_socket_chunk_sent.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_chunk_sent.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_chunk_sent.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"message\":{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7},\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Direct_udp_socket_chunk_received.params"
+    ~of_json:Cdp.Network.Direct_udp_socket_chunk_received.params_of_json
+    ~to_json:Cdp.Network.Direct_udp_socket_chunk_received.params_to_json
+    ~equal:Cdp.Network.Direct_udp_socket_chunk_received.equal_params
+    ~raw:
+      "{\"identifier\":\"sample\",\"message\":{\"data\":\"sample\",\"remoteAddr\":\"sample\",\"remotePort\":7},\"timestamp\":1.5}"
+let () =
+  check ~name:"Network.Request_will_be_sent_extra_info.params"
+    ~of_json:Cdp.Network.Request_will_be_sent_extra_info.params_of_json
+    ~to_json:Cdp.Network.Request_will_be_sent_extra_info.params_to_json
+    ~equal:Cdp.Network.Request_will_be_sent_extra_info.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"associatedCookies\":[{\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true},\"blockedReasons\":[\"SecureOnly\"],\"exemptionReason\":\"None\"}],\"headers\":{},\"connectTiming\":{\"requestTime\":1.5},\"deviceBoundSessionUsages\":[{\"sessionKey\":{\"site\":\"sample\",\"id\":\"sample\"},\"usage\":\"NotInScope\"}],\"clientSecurityState\":{\"initiatorIsSecureContext\":true,\"initiatorIPAddressSpace\":\"Loopback\",\"localNetworkAccessRequestPolicy\":\"Allow\"},\"siteHasCookieInOtherPartition\":true,\"appliedNetworkConditionsId\":\"sample\"}"
+let () =
+  check ~name:"Network.Response_received_extra_info.params"
+    ~of_json:Cdp.Network.Response_received_extra_info.params_of_json
+    ~to_json:Cdp.Network.Response_received_extra_info.params_to_json
+    ~equal:Cdp.Network.Response_received_extra_info.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"blockedCookies\":[{\"blockedReasons\":[\"SecureOnly\"],\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}],\"headers\":{},\"resourceIPAddressSpace\":\"Loopback\",\"statusCode\":7,\"headersText\":\"sample\",\"cookiePartitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"cookiePartitionKeyOpaque\":true,\"exemptedCookies\":[{\"exemptionReason\":\"None\",\"cookieLine\":\"sample\",\"cookie\":{\"name\":\"sample\",\"value\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"expires\":1.5,\"size\":7,\"httpOnly\":true,\"secure\":true,\"session\":true,\"sameSite\":\"Strict\",\"priority\":\"Low\",\"sourceScheme\":\"Unset\",\"sourcePort\":7,\"partitionKey\":{\"topLevelSite\":\"sample\",\"hasCrossSiteAncestor\":true},\"partitionKeyOpaque\":true}}]}"
+let () =
+  check ~name:"Network.Response_received_early_hints.params"
+    ~of_json:Cdp.Network.Response_received_early_hints.params_of_json
+    ~to_json:Cdp.Network.Response_received_early_hints.params_to_json
+    ~equal:Cdp.Network.Response_received_early_hints.equal_params ~raw:"{\"requestId\":\"sample\",\"headers\":{}}"
+let () =
+  check ~name:"Network.Trust_token_operation_done.params" ~of_json:Cdp.Network.Trust_token_operation_done.params_of_json
+    ~to_json:Cdp.Network.Trust_token_operation_done.params_to_json
+    ~equal:Cdp.Network.Trust_token_operation_done.equal_params
+    ~raw:
+      "{\"status\":\"Ok\",\"type\":\"Issuance\",\"requestId\":\"sample\",\"topLevelOrigin\":\"sample\",\"issuerOrigin\":\"sample\",\"issuedTokenCount\":7}"
+let () =
+  check ~name:"Network.Reporting_api_report_added.params" ~of_json:Cdp.Network.Reporting_api_report_added.params_of_json
+    ~to_json:Cdp.Network.Reporting_api_report_added.params_to_json
+    ~equal:Cdp.Network.Reporting_api_report_added.equal_params
+    ~raw:
+      "{\"report\":{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}}"
+let () =
+  check ~name:"Network.Reporting_api_report_updated.params"
+    ~of_json:Cdp.Network.Reporting_api_report_updated.params_of_json
+    ~to_json:Cdp.Network.Reporting_api_report_updated.params_to_json
+    ~equal:Cdp.Network.Reporting_api_report_updated.equal_params
+    ~raw:
+      "{\"report\":{\"id\":\"sample\",\"initiatorUrl\":\"sample\",\"destination\":\"sample\",\"type\":\"sample\",\"timestamp\":1.5,\"depth\":7,\"completedAttempts\":7,\"body\":{},\"status\":\"Queued\"}}"
+let () =
+  check ~name:"Network.Reporting_api_endpoints_changed_for_origin.params"
+    ~of_json:Cdp.Network.Reporting_api_endpoints_changed_for_origin.params_of_json
+    ~to_json:Cdp.Network.Reporting_api_endpoints_changed_for_origin.params_to_json
+    ~equal:Cdp.Network.Reporting_api_endpoints_changed_for_origin.equal_params
+    ~raw:"{\"origin\":\"sample\",\"endpoints\":[{\"url\":\"sample\",\"groupName\":\"sample\"}]}"
+let () =
+  check ~name:"Network.Device_bound_sessions_added.params"
+    ~of_json:Cdp.Network.Device_bound_sessions_added.params_of_json
+    ~to_json:Cdp.Network.Device_bound_sessions_added.params_to_json
+    ~equal:Cdp.Network.Device_bound_sessions_added.equal_params
+    ~raw:
+      "{\"sessions\":[{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]}]}"
+let () =
+  check ~name:"Network.Device_bound_session_event_occurred.params"
+    ~of_json:Cdp.Network.Device_bound_session_event_occurred.params_of_json
+    ~to_json:Cdp.Network.Device_bound_session_event_occurred.params_to_json
+    ~equal:Cdp.Network.Device_bound_session_event_occurred.equal_params
+    ~raw:
+      "{\"eventId\":\"sample\",\"site\":\"sample\",\"succeeded\":true,\"sessionId\":\"sample\",\"creationEventDetails\":{\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}},\"refreshEventDetails\":{\"refreshResult\":\"Refreshed\",\"fetchResult\":\"Success\",\"newSession\":{\"key\":{\"site\":\"sample\",\"id\":\"sample\"},\"refreshUrl\":\"sample\",\"inclusionRules\":{\"origin\":\"sample\",\"includeSite\":true,\"urlRules\":[{\"ruleType\":\"Exclude\",\"hostPattern\":\"sample\",\"pathPrefix\":\"sample\"}]},\"cookieCravings\":[{\"name\":\"sample\",\"domain\":\"sample\",\"path\":\"sample\",\"secure\":true,\"httpOnly\":true,\"sameSite\":\"Strict\"}],\"expiryDate\":1.5,\"cachedChallenge\":\"sample\",\"allowedRefreshInitiators\":[\"sample\"]},\"wasFullyProactiveRefresh\":true,\"failedRequest\":{\"requestUrl\":\"sample\",\"netError\":\"sample\",\"responseError\":7,\"responseErrorBody\":\"sample\"}},\"terminationEventDetails\":{\"deletionReason\":\"Expired\"},\"challengeEventDetails\":{\"challengeResult\":\"Success\",\"challenge\":\"sample\"}}"
+let () =
+  check ~name:"Page.FrameId" ~of_json:Cdp.Base.Page.Frame_id.of_json ~to_json:Cdp.Base.Page.Frame_id.to_json
+    ~equal:Cdp.Base.Page.Frame_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Page.AdFrameType" ~of_json:Cdp.Page.ad_frame_type_of_json ~to_json:Cdp.Page.ad_frame_type_to_json
+    ~equal:Cdp.Page.equal_ad_frame_type ~raw:"\"none\""
+let () =
+  check ~name:"Page.AdFrameExplanation" ~of_json:Cdp.Page.ad_frame_explanation_of_json
+    ~to_json:Cdp.Page.ad_frame_explanation_to_json ~equal:Cdp.Page.equal_ad_frame_explanation ~raw:"\"ParentIsAd\""
+let () =
+  check ~name:"Page.AdFrameStatus" ~of_json:Cdp.Page.ad_frame_status_of_json ~to_json:Cdp.Page.ad_frame_status_to_json
+    ~equal:Cdp.Page.equal_ad_frame_status ~raw:"{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]}"
+let () =
+  check ~name:"Page.SecureContextType" ~of_json:Cdp.Page.secure_context_type_of_json
+    ~to_json:Cdp.Page.secure_context_type_to_json ~equal:Cdp.Page.equal_secure_context_type ~raw:"\"Secure\""
+let () =
+  check ~name:"Page.CrossOriginIsolatedContextType" ~of_json:Cdp.Page.cross_origin_isolated_context_type_of_json
+    ~to_json:Cdp.Page.cross_origin_isolated_context_type_to_json
+    ~equal:Cdp.Page.equal_cross_origin_isolated_context_type ~raw:"\"Isolated\""
+let () =
+  check ~name:"Page.GatedAPIFeatures" ~of_json:Cdp.Page.gated_api_features_of_json
+    ~to_json:Cdp.Page.gated_api_features_to_json ~equal:Cdp.Page.equal_gated_api_features ~raw:"\"SharedArrayBuffers\""
+let () =
+  check ~name:"Page.PermissionsPolicyFeature" ~of_json:Cdp.Page.permissions_policy_feature_of_json
+    ~to_json:Cdp.Page.permissions_policy_feature_to_json ~equal:Cdp.Page.equal_permissions_policy_feature
+    ~raw:"\"accelerometer\""
+let () =
+  check ~name:"Page.PermissionsPolicyBlockReason" ~of_json:Cdp.Page.permissions_policy_block_reason_of_json
+    ~to_json:Cdp.Page.permissions_policy_block_reason_to_json ~equal:Cdp.Page.equal_permissions_policy_block_reason
+    ~raw:"\"Header\""
+let () =
+  check ~name:"Page.PermissionsPolicyBlockLocator" ~of_json:Cdp.Page.permissions_policy_block_locator_of_json
+    ~to_json:Cdp.Page.permissions_policy_block_locator_to_json ~equal:Cdp.Page.equal_permissions_policy_block_locator
+    ~raw:"{\"frameId\":\"sample\",\"blockReason\":\"Header\"}"
+let () =
+  check ~name:"Page.PermissionsPolicyFeatureState" ~of_json:Cdp.Page.permissions_policy_feature_state_of_json
+    ~to_json:Cdp.Page.permissions_policy_feature_state_to_json ~equal:Cdp.Page.equal_permissions_policy_feature_state
+    ~raw:
+      "{\"feature\":\"accelerometer\",\"allowed\":true,\"locator\":{\"frameId\":\"sample\",\"blockReason\":\"Header\"}}"
+let () =
+  check ~name:"Page.OriginTrialTokenStatus" ~of_json:Cdp.Page.origin_trial_token_status_of_json
+    ~to_json:Cdp.Page.origin_trial_token_status_to_json ~equal:Cdp.Page.equal_origin_trial_token_status
+    ~raw:"\"Success\""
+let () =
+  check ~name:"Page.OriginTrialStatus" ~of_json:Cdp.Page.origin_trial_status_of_json
+    ~to_json:Cdp.Page.origin_trial_status_to_json ~equal:Cdp.Page.equal_origin_trial_status ~raw:"\"Enabled\""
+let () =
+  check ~name:"Page.OriginTrialUsageRestriction" ~of_json:Cdp.Page.origin_trial_usage_restriction_of_json
+    ~to_json:Cdp.Page.origin_trial_usage_restriction_to_json ~equal:Cdp.Page.equal_origin_trial_usage_restriction
+    ~raw:"\"None\""
+let () =
+  check ~name:"Page.OriginTrialToken" ~of_json:Cdp.Page.origin_trial_token_of_json
+    ~to_json:Cdp.Page.origin_trial_token_to_json ~equal:Cdp.Page.equal_origin_trial_token
+    ~raw:
+      "{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"}"
+let () =
+  check ~name:"Page.OriginTrialTokenWithStatus" ~of_json:Cdp.Page.origin_trial_token_with_status_of_json
+    ~to_json:Cdp.Page.origin_trial_token_with_status_to_json ~equal:Cdp.Page.equal_origin_trial_token_with_status
+    ~raw:
+      "{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}"
+let () =
+  check ~name:"Page.OriginTrial" ~of_json:Cdp.Page.origin_trial_of_json ~to_json:Cdp.Page.origin_trial_to_json
+    ~equal:Cdp.Page.equal_origin_trial
+    ~raw:
+      "{\"trialName\":\"sample\",\"status\":\"Enabled\",\"tokensWithStatus\":[{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}]}"
+let () =
+  check ~name:"Page.SecurityOriginDetails" ~of_json:Cdp.Page.security_origin_details_of_json
+    ~to_json:Cdp.Page.security_origin_details_to_json ~equal:Cdp.Page.equal_security_origin_details
+    ~raw:"{\"isLocalhost\":true}"
+let () =
+  check ~name:"Page.Frame" ~of_json:Cdp.Page.frame_of_json ~to_json:Cdp.Page.frame_to_json ~equal:Cdp.Page.equal_frame
+    ~raw:
+      "{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]}"
+let () =
+  check ~name:"Page.FrameResource" ~of_json:Cdp.Page.frame_resource_of_json ~to_json:Cdp.Page.frame_resource_to_json
+    ~equal:Cdp.Page.equal_frame_resource
+    ~raw:
+      "{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}"
+let () =
+  check ~name:"Page.FrameResourceTree" ~of_json:Cdp.Page.frame_resource_tree_of_json
+    ~to_json:Cdp.Page.frame_resource_tree_to_json ~equal:Cdp.Page.equal_frame_resource_tree
+    ~raw:
+      "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[],\"resources\":[{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}]}"
+let () =
+  check ~name:"Page.FrameTree" ~of_json:Cdp.Page.frame_tree_of_json ~to_json:Cdp.Page.frame_tree_to_json
+    ~equal:Cdp.Page.equal_frame_tree
+    ~raw:
+      "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[]}"
+let () =
+  check ~name:"Page.ScriptIdentifier" ~of_json:Cdp.Base.Page.Script_identifier.of_json
+    ~to_json:Cdp.Base.Page.Script_identifier.to_json ~equal:Cdp.Base.Page.Script_identifier.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Page.TransitionType" ~of_json:Cdp.Page.transition_type_of_json ~to_json:Cdp.Page.transition_type_to_json
+    ~equal:Cdp.Page.equal_transition_type ~raw:"\"link\""
+let () =
+  check ~name:"Page.NavigationEntry" ~of_json:Cdp.Page.navigation_entry_of_json
+    ~to_json:Cdp.Page.navigation_entry_to_json ~equal:Cdp.Page.equal_navigation_entry
+    ~raw:"{\"id\":7,\"url\":\"sample\",\"userTypedURL\":\"sample\",\"title\":\"sample\",\"transitionType\":\"link\"}"
+let () =
+  check ~name:"Page.ScreencastFrameMetadata" ~of_json:Cdp.Page.screencast_frame_metadata_of_json
+    ~to_json:Cdp.Page.screencast_frame_metadata_to_json ~equal:Cdp.Page.equal_screencast_frame_metadata
+    ~raw:
+      "{\"offsetTop\":1.5,\"pageScaleFactor\":1.5,\"deviceWidth\":1.5,\"deviceHeight\":1.5,\"scrollOffsetX\":1.5,\"scrollOffsetY\":1.5,\"timestamp\":1.5,\"monotonicTimestamp\":1.5}"
+let () =
+  check ~name:"Page.DialogType" ~of_json:Cdp.Page.dialog_type_of_json ~to_json:Cdp.Page.dialog_type_to_json
+    ~equal:Cdp.Page.equal_dialog_type ~raw:"\"alert\""
+let () =
+  check ~name:"Page.AppManifestError" ~of_json:Cdp.Page.app_manifest_error_of_json
+    ~to_json:Cdp.Page.app_manifest_error_to_json ~equal:Cdp.Page.equal_app_manifest_error
+    ~raw:"{\"message\":\"sample\",\"critical\":7,\"line\":7,\"column\":7}"
+let () =
+  check ~name:"Page.AppManifestParsedProperties" ~of_json:Cdp.Page.app_manifest_parsed_properties_of_json
+    ~to_json:Cdp.Page.app_manifest_parsed_properties_to_json ~equal:Cdp.Page.equal_app_manifest_parsed_properties
+    ~raw:"{\"scope\":\"sample\"}"
+let () =
+  check ~name:"Page.LayoutViewport" ~of_json:Cdp.Page.layout_viewport_of_json ~to_json:Cdp.Page.layout_viewport_to_json
+    ~equal:Cdp.Page.equal_layout_viewport ~raw:"{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7}"
+let () =
+  check ~name:"Page.VisualViewport" ~of_json:Cdp.Page.visual_viewport_of_json ~to_json:Cdp.Page.visual_viewport_to_json
+    ~equal:Cdp.Page.equal_visual_viewport
+    ~raw:
+      "{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5}"
+let () =
+  check ~name:"Page.Viewport" ~of_json:Cdp.Page.viewport_of_json ~to_json:Cdp.Page.viewport_to_json
+    ~equal:Cdp.Page.equal_viewport ~raw:"{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5}"
+let () =
+  check ~name:"Page.FontFamilies" ~of_json:Cdp.Page.font_families_of_json ~to_json:Cdp.Page.font_families_to_json
+    ~equal:Cdp.Page.equal_font_families
+    ~raw:
+      "{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}"
+let () =
+  check ~name:"Page.ScriptFontFamilies" ~of_json:Cdp.Page.script_font_families_of_json
+    ~to_json:Cdp.Page.script_font_families_to_json ~equal:Cdp.Page.equal_script_font_families
+    ~raw:
+      "{\"script\":\"sample\",\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}}"
+let () =
+  check ~name:"Page.FontSizes" ~of_json:Cdp.Page.font_sizes_of_json ~to_json:Cdp.Page.font_sizes_to_json
+    ~equal:Cdp.Page.equal_font_sizes ~raw:"{\"standard\":7,\"fixed\":7}"
+let () =
+  check ~name:"Page.ClientNavigationReason" ~of_json:Cdp.Page.client_navigation_reason_of_json
+    ~to_json:Cdp.Page.client_navigation_reason_to_json ~equal:Cdp.Page.equal_client_navigation_reason
+    ~raw:"\"anchorClick\""
+let () =
+  check ~name:"Page.ClientNavigationDisposition" ~of_json:Cdp.Page.client_navigation_disposition_of_json
+    ~to_json:Cdp.Page.client_navigation_disposition_to_json ~equal:Cdp.Page.equal_client_navigation_disposition
+    ~raw:"\"currentTab\""
+let () =
+  check ~name:"Page.InstallabilityErrorArgument" ~of_json:Cdp.Page.installability_error_argument_of_json
+    ~to_json:Cdp.Page.installability_error_argument_to_json ~equal:Cdp.Page.equal_installability_error_argument
+    ~raw:"{\"name\":\"sample\",\"value\":\"sample\"}"
+let () =
+  check ~name:"Page.InstallabilityError" ~of_json:Cdp.Page.installability_error_of_json
+    ~to_json:Cdp.Page.installability_error_to_json ~equal:Cdp.Page.equal_installability_error
+    ~raw:"{\"errorId\":\"sample\",\"errorArguments\":[{\"name\":\"sample\",\"value\":\"sample\"}]}"
+let () =
+  check ~name:"Page.ReferrerPolicy" ~of_json:Cdp.Page.referrer_policy_of_json ~to_json:Cdp.Page.referrer_policy_to_json
+    ~equal:Cdp.Page.equal_referrer_policy ~raw:"\"noReferrer\""
+let () =
+  check ~name:"Page.CompilationCacheParams" ~of_json:Cdp.Page.compilation_cache_params_of_json
+    ~to_json:Cdp.Page.compilation_cache_params_to_json ~equal:Cdp.Page.equal_compilation_cache_params
+    ~raw:"{\"url\":\"sample\",\"eager\":true}"
+let () =
+  check ~name:"Page.FileFilter" ~of_json:Cdp.Page.file_filter_of_json ~to_json:Cdp.Page.file_filter_to_json
+    ~equal:Cdp.Page.equal_file_filter ~raw:"{\"name\":\"sample\",\"accepts\":[\"sample\"]}"
+let () =
+  check ~name:"Page.FileHandler" ~of_json:Cdp.Page.file_handler_of_json ~to_json:Cdp.Page.file_handler_to_json
+    ~equal:Cdp.Page.equal_file_handler
+    ~raw:
+      "{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}"
+let () =
+  check ~name:"Page.ImageResource" ~of_json:Cdp.Page.image_resource_of_json ~to_json:Cdp.Page.image_resource_to_json
+    ~equal:Cdp.Page.equal_image_resource ~raw:"{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}"
+let () =
+  check ~name:"Page.LaunchHandler" ~of_json:Cdp.Page.launch_handler_of_json ~to_json:Cdp.Page.launch_handler_to_json
+    ~equal:Cdp.Page.equal_launch_handler ~raw:"{\"clientMode\":\"sample\"}"
+let () =
+  check ~name:"Page.ProtocolHandler" ~of_json:Cdp.Page.protocol_handler_of_json
+    ~to_json:Cdp.Page.protocol_handler_to_json ~equal:Cdp.Page.equal_protocol_handler
+    ~raw:"{\"protocol\":\"sample\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.RelatedApplication" ~of_json:Cdp.Page.related_application_of_json
+    ~to_json:Cdp.Page.related_application_to_json ~equal:Cdp.Page.equal_related_application
+    ~raw:"{\"id\":\"sample\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.ScopeExtension" ~of_json:Cdp.Page.scope_extension_of_json ~to_json:Cdp.Page.scope_extension_to_json
+    ~equal:Cdp.Page.equal_scope_extension ~raw:"{\"origin\":\"sample\",\"hasOriginWildcard\":true}"
+let () =
+  check ~name:"Page.Screenshot" ~of_json:Cdp.Page.screenshot_of_json ~to_json:Cdp.Page.screenshot_to_json
+    ~equal:Cdp.Page.equal_screenshot
+    ~raw:
+      "{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}"
+let () =
+  check ~name:"Page.ShareTarget" ~of_json:Cdp.Page.share_target_of_json ~to_json:Cdp.Page.share_target_to_json
+    ~equal:Cdp.Page.equal_share_target
+    ~raw:
+      "{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]}"
+let () =
+  check ~name:"Page.Shortcut" ~of_json:Cdp.Page.shortcut_of_json ~to_json:Cdp.Page.shortcut_to_json
+    ~equal:Cdp.Page.equal_shortcut ~raw:"{\"name\":\"sample\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.WebAppManifest" ~of_json:Cdp.Page.web_app_manifest_of_json
+    ~to_json:Cdp.Page.web_app_manifest_to_json ~equal:Cdp.Page.equal_web_app_manifest
+    ~raw:
+      "{\"backgroundColor\":\"sample\",\"description\":\"sample\",\"dir\":\"sample\",\"display\":\"sample\",\"displayOverrides\":[\"sample\"],\"fileHandlers\":[{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}],\"icons\":[{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}],\"id\":\"sample\",\"lang\":\"sample\",\"launchHandler\":{\"clientMode\":\"sample\"},\"name\":\"sample\",\"orientation\":\"sample\",\"preferRelatedApplications\":true,\"protocolHandlers\":[{\"protocol\":\"sample\",\"url\":\"sample\"}],\"relatedApplications\":[{\"id\":\"sample\",\"url\":\"sample\"}],\"scope\":\"sample\",\"scopeExtensions\":[{\"origin\":\"sample\",\"hasOriginWildcard\":true}],\"screenshots\":[{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}],\"shareTarget\":{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]},\"shortName\":\"sample\",\"shortcuts\":[{\"name\":\"sample\",\"url\":\"sample\"}],\"startUrl\":\"sample\",\"themeColor\":\"sample\"}"
+let () =
+  check ~name:"Page.SubApp" ~of_json:Cdp.Page.sub_app_of_json ~to_json:Cdp.Page.sub_app_to_json
+    ~equal:Cdp.Page.equal_sub_app
+    ~raw:"{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}"
+let () =
+  check ~name:"Page.NavigationType" ~of_json:Cdp.Page.navigation_type_of_json ~to_json:Cdp.Page.navigation_type_to_json
+    ~equal:Cdp.Page.equal_navigation_type ~raw:"\"Navigation\""
+let () =
+  check ~name:"Page.BackForwardCacheNotRestoredReason" ~of_json:Cdp.Page.back_forward_cache_not_restored_reason_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_reason_to_json
+    ~equal:Cdp.Page.equal_back_forward_cache_not_restored_reason ~raw:"\"NotPrimaryMainFrame\""
+let () =
+  check ~name:"Page.BackForwardCacheNotRestoredReasonType"
+    ~of_json:Cdp.Page.back_forward_cache_not_restored_reason_type_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_reason_type_to_json
+    ~equal:Cdp.Page.equal_back_forward_cache_not_restored_reason_type ~raw:"\"SupportPending\""
+let () =
+  check ~name:"Page.BackForwardCacheBlockingDetails" ~of_json:Cdp.Page.back_forward_cache_blocking_details_of_json
+    ~to_json:Cdp.Page.back_forward_cache_blocking_details_to_json
+    ~equal:Cdp.Page.equal_back_forward_cache_blocking_details
+    ~raw:"{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
+let () =
+  check ~name:"Page.BackForwardCacheNotRestoredExplanation"
+    ~of_json:Cdp.Page.back_forward_cache_not_restored_explanation_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_explanation_to_json
+    ~equal:Cdp.Page.equal_back_forward_cache_not_restored_explanation
+    ~raw:
+      "{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}"
+let () =
+  check ~name:"Page.BackForwardCacheNotRestoredExplanationTree"
+    ~of_json:Cdp.Page.back_forward_cache_not_restored_explanation_tree_of_json
+    ~to_json:Cdp.Page.back_forward_cache_not_restored_explanation_tree_to_json
+    ~equal:Cdp.Page.equal_back_forward_cache_not_restored_explanation_tree
+    ~raw:
+      "{\"url\":\"sample\",\"explanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"children\":[]}"
+let () =
+  check ~name:"Page.Add_script_to_evaluate_on_load.params"
+    ~of_json:Cdp.Page.Add_script_to_evaluate_on_load.params_of_json
+    ~to_json:Cdp.Page.Add_script_to_evaluate_on_load.params_to_json
+    ~equal:Cdp.Page.Add_script_to_evaluate_on_load.equal_params ~raw:"{\"scriptSource\":\"sample\"}"
+let () =
+  check ~name:"Page.Add_script_to_evaluate_on_load.result"
+    ~of_json:Cdp.Page.Add_script_to_evaluate_on_load.result_of_json
+    ~to_json:Cdp.Page.Add_script_to_evaluate_on_load.result_to_json
+    ~equal:Cdp.Page.Add_script_to_evaluate_on_load.equal_result ~raw:"{\"identifier\":\"sample\"}"
+let () =
+  check ~name:"Page.Add_script_to_evaluate_on_new_document.params"
+    ~of_json:Cdp.Page.Add_script_to_evaluate_on_new_document.params_of_json
+    ~to_json:Cdp.Page.Add_script_to_evaluate_on_new_document.params_to_json
+    ~equal:Cdp.Page.Add_script_to_evaluate_on_new_document.equal_params
+    ~raw:"{\"source\":\"sample\",\"worldName\":\"sample\",\"includeCommandLineAPI\":true,\"runImmediately\":true}"
+let () =
+  check ~name:"Page.Add_script_to_evaluate_on_new_document.result"
+    ~of_json:Cdp.Page.Add_script_to_evaluate_on_new_document.result_of_json
+    ~to_json:Cdp.Page.Add_script_to_evaluate_on_new_document.result_to_json
+    ~equal:Cdp.Page.Add_script_to_evaluate_on_new_document.equal_result ~raw:"{\"identifier\":\"sample\"}"
+let () =
+  check ~name:"Page.Capture_screenshot.params" ~of_json:Cdp.Page.Capture_screenshot.params_of_json
+    ~to_json:Cdp.Page.Capture_screenshot.params_to_json ~equal:Cdp.Page.Capture_screenshot.equal_params
+    ~raw:
+      "{\"format\":\"jpeg\",\"quality\":7,\"clip\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5},\"fromSurface\":true,\"captureBeyondViewport\":true,\"optimizeForSpeed\":true}"
+let () =
+  check ~name:"Page.Capture_screenshot.result" ~of_json:Cdp.Page.Capture_screenshot.result_of_json
+    ~to_json:Cdp.Page.Capture_screenshot.result_to_json ~equal:Cdp.Page.Capture_screenshot.equal_result
+    ~raw:"{\"data\":\"sample\"}"
+let () =
+  check ~name:"Page.Capture_snapshot.params" ~of_json:Cdp.Page.Capture_snapshot.params_of_json
+    ~to_json:Cdp.Page.Capture_snapshot.params_to_json ~equal:Cdp.Page.Capture_snapshot.equal_params
+    ~raw:"{\"format\":\"mhtml\"}"
+let () =
+  check ~name:"Page.Capture_snapshot.result" ~of_json:Cdp.Page.Capture_snapshot.result_of_json
+    ~to_json:Cdp.Page.Capture_snapshot.result_to_json ~equal:Cdp.Page.Capture_snapshot.equal_result
+    ~raw:"{\"data\":\"sample\"}"
+let () =
+  check ~name:"Page.Create_isolated_world.params" ~of_json:Cdp.Page.Create_isolated_world.params_of_json
+    ~to_json:Cdp.Page.Create_isolated_world.params_to_json ~equal:Cdp.Page.Create_isolated_world.equal_params
+    ~raw:
+      "{\"frameId\":\"sample\",\"worldName\":\"sample\",\"grantUniveralAccess\":true,\"contentSecurityPolicy\":\"sample\"}"
+let () =
+  check ~name:"Page.Create_isolated_world.result" ~of_json:Cdp.Page.Create_isolated_world.result_of_json
+    ~to_json:Cdp.Page.Create_isolated_world.result_to_json ~equal:Cdp.Page.Create_isolated_world.equal_result
+    ~raw:"{\"executionContextId\":7}"
+let () =
+  check ~name:"Page.Delete_cookie.params" ~of_json:Cdp.Page.Delete_cookie.params_of_json
+    ~to_json:Cdp.Page.Delete_cookie.params_to_json ~equal:Cdp.Page.Delete_cookie.equal_params
+    ~raw:"{\"cookieName\":\"sample\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.Enable.params" ~of_json:Cdp.Page.Enable.params_of_json ~to_json:Cdp.Page.Enable.params_to_json
+    ~equal:Cdp.Page.Enable.equal_params ~raw:"{\"enableFileChooserOpenedEvent\":true}"
+let () =
+  check ~name:"Page.Get_app_manifest.params" ~of_json:Cdp.Page.Get_app_manifest.params_of_json
+    ~to_json:Cdp.Page.Get_app_manifest.params_to_json ~equal:Cdp.Page.Get_app_manifest.equal_params
+    ~raw:"{\"manifestId\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_app_manifest.result" ~of_json:Cdp.Page.Get_app_manifest.result_of_json
+    ~to_json:Cdp.Page.Get_app_manifest.result_to_json ~equal:Cdp.Page.Get_app_manifest.equal_result
+    ~raw:
+      "{\"url\":\"sample\",\"errors\":[{\"message\":\"sample\",\"critical\":7,\"line\":7,\"column\":7}],\"data\":\"sample\",\"parsed\":{\"scope\":\"sample\"},\"manifest\":{\"backgroundColor\":\"sample\",\"description\":\"sample\",\"dir\":\"sample\",\"display\":\"sample\",\"displayOverrides\":[\"sample\"],\"fileHandlers\":[{\"action\":\"sample\",\"name\":\"sample\",\"accepts\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}],\"launchType\":\"sample\"}],\"icons\":[{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"}],\"id\":\"sample\",\"lang\":\"sample\",\"launchHandler\":{\"clientMode\":\"sample\"},\"name\":\"sample\",\"orientation\":\"sample\",\"preferRelatedApplications\":true,\"protocolHandlers\":[{\"protocol\":\"sample\",\"url\":\"sample\"}],\"relatedApplications\":[{\"id\":\"sample\",\"url\":\"sample\"}],\"scope\":\"sample\",\"scopeExtensions\":[{\"origin\":\"sample\",\"hasOriginWildcard\":true}],\"screenshots\":[{\"image\":{\"url\":\"sample\",\"sizes\":\"sample\",\"type\":\"sample\"},\"formFactor\":\"sample\",\"label\":\"sample\"}],\"shareTarget\":{\"action\":\"sample\",\"method\":\"sample\",\"enctype\":\"sample\",\"title\":\"sample\",\"text\":\"sample\",\"url\":\"sample\",\"files\":[{\"name\":\"sample\",\"accepts\":[\"sample\"]}]},\"shortName\":\"sample\",\"shortcuts\":[{\"name\":\"sample\",\"url\":\"sample\"}],\"startUrl\":\"sample\",\"themeColor\":\"sample\"}}"
+let () =
+  check ~name:"Page.Get_installability_errors.result" ~of_json:Cdp.Page.Get_installability_errors.result_of_json
+    ~to_json:Cdp.Page.Get_installability_errors.result_to_json ~equal:Cdp.Page.Get_installability_errors.equal_result
+    ~raw:
+      "{\"installabilityErrors\":[{\"errorId\":\"sample\",\"errorArguments\":[{\"name\":\"sample\",\"value\":\"sample\"}]}]}"
+let () =
+  check ~name:"Page.Get_manifest_icons.result" ~of_json:Cdp.Page.Get_manifest_icons.result_of_json
+    ~to_json:Cdp.Page.Get_manifest_icons.result_to_json ~equal:Cdp.Page.Get_manifest_icons.equal_result
+    ~raw:"{\"primaryIcon\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_app_id.result" ~of_json:Cdp.Page.Get_app_id.result_of_json
+    ~to_json:Cdp.Page.Get_app_id.result_to_json ~equal:Cdp.Page.Get_app_id.equal_result
+    ~raw:"{\"appId\":\"sample\",\"recommendedId\":\"sample\",\"bundleId\":\"sample\",\"parentAppName\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_sub_apps.result" ~of_json:Cdp.Page.Get_sub_apps.result_of_json
+    ~to_json:Cdp.Page.Get_sub_apps.result_to_json ~equal:Cdp.Page.Get_sub_apps.equal_result
+    ~raw:"{\"subApps\":[{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}]}"
+let () =
+  check ~name:"Page.Get_sibling_sub_apps.result" ~of_json:Cdp.Page.Get_sibling_sub_apps.result_of_json
+    ~to_json:Cdp.Page.Get_sibling_sub_apps.result_to_json ~equal:Cdp.Page.Get_sibling_sub_apps.equal_result
+    ~raw:"{\"subApps\":[{\"name\":\"sample\",\"scope\":\"sample\",\"manifestId\":\"sample\",\"startUrl\":\"sample\"}]}"
+let () =
+  check ~name:"Page.Get_ad_script_ancestry.params" ~of_json:Cdp.Page.Get_ad_script_ancestry.params_of_json
+    ~to_json:Cdp.Page.Get_ad_script_ancestry.params_to_json ~equal:Cdp.Page.Get_ad_script_ancestry.equal_params
+    ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_ad_script_ancestry.result" ~of_json:Cdp.Page.Get_ad_script_ancestry.result_of_json
+    ~to_json:Cdp.Page.Get_ad_script_ancestry.result_to_json ~equal:Cdp.Page.Get_ad_script_ancestry.equal_result
+    ~raw:
+      "{\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}"
+let () =
+  check ~name:"Page.Get_spell_check_custom_dictionary.params"
+    ~of_json:Cdp.Page.Get_spell_check_custom_dictionary.params_of_json
+    ~to_json:Cdp.Page.Get_spell_check_custom_dictionary.params_to_json
+    ~equal:Cdp.Page.Get_spell_check_custom_dictionary.equal_params ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_spell_check_custom_dictionary.result"
+    ~of_json:Cdp.Page.Get_spell_check_custom_dictionary.result_of_json
+    ~to_json:Cdp.Page.Get_spell_check_custom_dictionary.result_to_json
+    ~equal:Cdp.Page.Get_spell_check_custom_dictionary.equal_result ~raw:"{\"words\":[\"sample\"]}"
+let () =
+  check ~name:"Page.Get_frame_tree.result" ~of_json:Cdp.Page.Get_frame_tree.result_of_json
+    ~to_json:Cdp.Page.Get_frame_tree.result_to_json ~equal:Cdp.Page.Get_frame_tree.equal_result
+    ~raw:
+      "{\"frameTree\":{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[]}}"
+let () =
+  check ~name:"Page.Get_layout_metrics.result" ~of_json:Cdp.Page.Get_layout_metrics.result_of_json
+    ~to_json:Cdp.Page.Get_layout_metrics.result_to_json ~equal:Cdp.Page.Get_layout_metrics.equal_result
+    ~raw:
+      "{\"layoutViewport\":{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7},\"visualViewport\":{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5},\"contentSize\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5},\"cssLayoutViewport\":{\"pageX\":7,\"pageY\":7,\"clientWidth\":7,\"clientHeight\":7},\"cssVisualViewport\":{\"offsetX\":1.5,\"offsetY\":1.5,\"pageX\":1.5,\"pageY\":1.5,\"clientWidth\":1.5,\"clientHeight\":1.5,\"scale\":1.5,\"zoom\":1.5},\"cssContentSize\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5}}"
+let () =
+  check ~name:"Page.Get_navigation_history.result" ~of_json:Cdp.Page.Get_navigation_history.result_of_json
+    ~to_json:Cdp.Page.Get_navigation_history.result_to_json ~equal:Cdp.Page.Get_navigation_history.equal_result
+    ~raw:
+      "{\"currentIndex\":7,\"entries\":[{\"id\":7,\"url\":\"sample\",\"userTypedURL\":\"sample\",\"title\":\"sample\",\"transitionType\":\"link\"}]}"
+let () =
+  check ~name:"Page.Get_resource_content.params" ~of_json:Cdp.Page.Get_resource_content.params_of_json
+    ~to_json:Cdp.Page.Get_resource_content.params_to_json ~equal:Cdp.Page.Get_resource_content.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_resource_content.result" ~of_json:Cdp.Page.Get_resource_content.result_of_json
+    ~to_json:Cdp.Page.Get_resource_content.result_to_json ~equal:Cdp.Page.Get_resource_content.equal_result
+    ~raw:"{\"content\":\"sample\",\"base64Encoded\":true}"
+let () =
+  check ~name:"Page.Get_resource_tree.result" ~of_json:Cdp.Page.Get_resource_tree.result_of_json
+    ~to_json:Cdp.Page.Get_resource_tree.result_to_json ~equal:Cdp.Page.Get_resource_tree.equal_result
+    ~raw:
+      "{\"frameTree\":{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"childFrames\":[],\"resources\":[{\"url\":\"sample\",\"type\":\"Document\",\"mimeType\":\"sample\",\"lastModified\":1.5,\"contentSize\":1.5,\"failed\":true,\"canceled\":true}]}}"
+let () =
+  check ~name:"Page.Handle_java_script_dialog.params" ~of_json:Cdp.Page.Handle_java_script_dialog.params_of_json
+    ~to_json:Cdp.Page.Handle_java_script_dialog.params_to_json ~equal:Cdp.Page.Handle_java_script_dialog.equal_params
+    ~raw:"{\"accept\":true,\"promptText\":\"sample\"}"
+let () =
+  check ~name:"Page.Navigate.params" ~of_json:Cdp.Page.Navigate.params_of_json ~to_json:Cdp.Page.Navigate.params_to_json
+    ~equal:Cdp.Page.Navigate.equal_params
+    ~raw:
+      "{\"url\":\"sample\",\"referrer\":\"sample\",\"transitionType\":\"link\",\"frameId\":\"sample\",\"referrerPolicy\":\"noReferrer\"}"
+let () =
+  check ~name:"Page.Navigate.result" ~of_json:Cdp.Page.Navigate.result_of_json ~to_json:Cdp.Page.Navigate.result_to_json
+    ~equal:Cdp.Page.Navigate.equal_result
+    ~raw:"{\"frameId\":\"sample\",\"loaderId\":\"sample\",\"errorText\":\"sample\",\"isDownload\":true}"
+let () =
+  check ~name:"Page.Navigate_to_history_entry.params" ~of_json:Cdp.Page.Navigate_to_history_entry.params_of_json
+    ~to_json:Cdp.Page.Navigate_to_history_entry.params_to_json ~equal:Cdp.Page.Navigate_to_history_entry.equal_params
+    ~raw:"{\"entryId\":7}"
+let () =
+  check ~name:"Page.Print_to_pdf.params" ~of_json:Cdp.Page.Print_to_pdf.params_of_json
+    ~to_json:Cdp.Page.Print_to_pdf.params_to_json ~equal:Cdp.Page.Print_to_pdf.equal_params
+    ~raw:
+      "{\"landscape\":true,\"displayHeaderFooter\":true,\"printBackground\":true,\"scale\":1.5,\"paperWidth\":1.5,\"paperHeight\":1.5,\"marginTop\":1.5,\"marginBottom\":1.5,\"marginLeft\":1.5,\"marginRight\":1.5,\"pageRanges\":\"sample\",\"headerTemplate\":\"sample\",\"footerTemplate\":\"sample\",\"preferCSSPageSize\":true,\"transferMode\":\"ReturnAsBase64\",\"generateTaggedPDF\":true,\"generateDocumentOutline\":true}"
+let () =
+  check ~name:"Page.Print_to_pdf.result" ~of_json:Cdp.Page.Print_to_pdf.result_of_json
+    ~to_json:Cdp.Page.Print_to_pdf.result_to_json ~equal:Cdp.Page.Print_to_pdf.equal_result
+    ~raw:"{\"data\":\"sample\",\"stream\":\"sample\"}"
+let () =
+  check ~name:"Page.Reload.params" ~of_json:Cdp.Page.Reload.params_of_json ~to_json:Cdp.Page.Reload.params_to_json
+    ~equal:Cdp.Page.Reload.equal_params
+    ~raw:"{\"ignoreCache\":true,\"scriptToEvaluateOnLoad\":\"sample\",\"loaderId\":\"sample\",\"checkForRepost\":true}"
+let () =
+  check ~name:"Page.Remove_script_to_evaluate_on_load.params"
+    ~of_json:Cdp.Page.Remove_script_to_evaluate_on_load.params_of_json
+    ~to_json:Cdp.Page.Remove_script_to_evaluate_on_load.params_to_json
+    ~equal:Cdp.Page.Remove_script_to_evaluate_on_load.equal_params ~raw:"{\"identifier\":\"sample\"}"
+let () =
+  check ~name:"Page.Remove_script_to_evaluate_on_new_document.params"
+    ~of_json:Cdp.Page.Remove_script_to_evaluate_on_new_document.params_of_json
+    ~to_json:Cdp.Page.Remove_script_to_evaluate_on_new_document.params_to_json
+    ~equal:Cdp.Page.Remove_script_to_evaluate_on_new_document.equal_params ~raw:"{\"identifier\":\"sample\"}"
+let () =
+  check ~name:"Page.Screencast_frame_ack.params" ~of_json:Cdp.Page.Screencast_frame_ack.params_of_json
+    ~to_json:Cdp.Page.Screencast_frame_ack.params_to_json ~equal:Cdp.Page.Screencast_frame_ack.equal_params
+    ~raw:"{\"sessionId\":7}"
+let () =
+  check ~name:"Page.Search_in_resource.params" ~of_json:Cdp.Page.Search_in_resource.params_of_json
+    ~to_json:Cdp.Page.Search_in_resource.params_to_json ~equal:Cdp.Page.Search_in_resource.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"url\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
+let () =
+  check ~name:"Page.Search_in_resource.result" ~of_json:Cdp.Page.Search_in_resource.result_of_json
+    ~to_json:Cdp.Page.Search_in_resource.result_to_json ~equal:Cdp.Page.Search_in_resource.equal_result
+    ~raw:"{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
+let () =
+  check ~name:"Page.Set_ad_blocking_enabled.params" ~of_json:Cdp.Page.Set_ad_blocking_enabled.params_of_json
+    ~to_json:Cdp.Page.Set_ad_blocking_enabled.params_to_json ~equal:Cdp.Page.Set_ad_blocking_enabled.equal_params
+    ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Page.Set_bypass_csp.params" ~of_json:Cdp.Page.Set_bypass_csp.params_of_json
+    ~to_json:Cdp.Page.Set_bypass_csp.params_to_json ~equal:Cdp.Page.Set_bypass_csp.equal_params
+    ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Page.Get_permissions_policy_state.params" ~of_json:Cdp.Page.Get_permissions_policy_state.params_of_json
+    ~to_json:Cdp.Page.Get_permissions_policy_state.params_to_json
+    ~equal:Cdp.Page.Get_permissions_policy_state.equal_params ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_permissions_policy_state.result" ~of_json:Cdp.Page.Get_permissions_policy_state.result_of_json
+    ~to_json:Cdp.Page.Get_permissions_policy_state.result_to_json
+    ~equal:Cdp.Page.Get_permissions_policy_state.equal_result
+    ~raw:
+      "{\"states\":[{\"feature\":\"accelerometer\",\"allowed\":true,\"locator\":{\"frameId\":\"sample\",\"blockReason\":\"Header\"}}]}"
+let () =
+  check ~name:"Page.Get_origin_trials.params" ~of_json:Cdp.Page.Get_origin_trials.params_of_json
+    ~to_json:Cdp.Page.Get_origin_trials.params_to_json ~equal:Cdp.Page.Get_origin_trials.equal_params
+    ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Get_origin_trials.result" ~of_json:Cdp.Page.Get_origin_trials.result_of_json
+    ~to_json:Cdp.Page.Get_origin_trials.result_to_json ~equal:Cdp.Page.Get_origin_trials.equal_result
+    ~raw:
+      "{\"originTrials\":[{\"trialName\":\"sample\",\"status\":\"Enabled\",\"tokensWithStatus\":[{\"rawTokenText\":\"sample\",\"parsedToken\":{\"origin\":\"sample\",\"matchSubDomains\":true,\"trialName\":\"sample\",\"expiryTime\":1.5,\"isThirdParty\":true,\"usageRestriction\":\"None\"},\"status\":\"Success\"}]}]}"
+let () =
+  check ~name:"Page.Set_device_metrics_override.params" ~of_json:Cdp.Page.Set_device_metrics_override.params_of_json
+    ~to_json:Cdp.Page.Set_device_metrics_override.params_to_json
+    ~equal:Cdp.Page.Set_device_metrics_override.equal_params
+    ~raw:
+      "{\"width\":7,\"height\":7,\"deviceScaleFactor\":1.5,\"mobile\":true,\"scale\":1.5,\"screenWidth\":7,\"screenHeight\":7,\"positionX\":7,\"positionY\":7,\"dontSetVisibleSize\":true,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":7},\"viewport\":{\"x\":1.5,\"y\":1.5,\"width\":1.5,\"height\":1.5,\"scale\":1.5}}"
+let () =
+  check ~name:"Page.Set_device_orientation_override.params"
+    ~of_json:Cdp.Page.Set_device_orientation_override.params_of_json
+    ~to_json:Cdp.Page.Set_device_orientation_override.params_to_json
+    ~equal:Cdp.Page.Set_device_orientation_override.equal_params ~raw:"{\"alpha\":1.5,\"beta\":1.5,\"gamma\":1.5}"
+let () =
+  check ~name:"Page.Set_font_families.params" ~of_json:Cdp.Page.Set_font_families.params_of_json
+    ~to_json:Cdp.Page.Set_font_families.params_to_json ~equal:Cdp.Page.Set_font_families.equal_params
+    ~raw:
+      "{\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"},\"forScripts\":[{\"script\":\"sample\",\"fontFamilies\":{\"standard\":\"sample\",\"fixed\":\"sample\",\"serif\":\"sample\",\"sansSerif\":\"sample\",\"cursive\":\"sample\",\"fantasy\":\"sample\",\"math\":\"sample\"}}]}"
+let () =
+  check ~name:"Page.Set_font_sizes.params" ~of_json:Cdp.Page.Set_font_sizes.params_of_json
+    ~to_json:Cdp.Page.Set_font_sizes.params_to_json ~equal:Cdp.Page.Set_font_sizes.equal_params
+    ~raw:"{\"fontSizes\":{\"standard\":7,\"fixed\":7}}"
+let () =
+  check ~name:"Page.Set_document_content.params" ~of_json:Cdp.Page.Set_document_content.params_of_json
+    ~to_json:Cdp.Page.Set_document_content.params_to_json ~equal:Cdp.Page.Set_document_content.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"html\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_download_behavior.params" ~of_json:Cdp.Page.Set_download_behavior.params_of_json
+    ~to_json:Cdp.Page.Set_download_behavior.params_to_json ~equal:Cdp.Page.Set_download_behavior.equal_params
+    ~raw:"{\"behavior\":\"deny\",\"downloadPath\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_geolocation_override.params" ~of_json:Cdp.Page.Set_geolocation_override.params_of_json
+    ~to_json:Cdp.Page.Set_geolocation_override.params_to_json ~equal:Cdp.Page.Set_geolocation_override.equal_params
+    ~raw:"{\"latitude\":1.5,\"longitude\":1.5,\"accuracy\":1.5}"
+let () =
+  check ~name:"Page.Set_lifecycle_events_enabled.params" ~of_json:Cdp.Page.Set_lifecycle_events_enabled.params_of_json
+    ~to_json:Cdp.Page.Set_lifecycle_events_enabled.params_to_json
+    ~equal:Cdp.Page.Set_lifecycle_events_enabled.equal_params ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Page.Set_touch_emulation_enabled.params" ~of_json:Cdp.Page.Set_touch_emulation_enabled.params_of_json
+    ~to_json:Cdp.Page.Set_touch_emulation_enabled.params_to_json
+    ~equal:Cdp.Page.Set_touch_emulation_enabled.equal_params ~raw:"{\"enabled\":true,\"configuration\":\"mobile\"}"
+let () =
+  check ~name:"Page.Start_screencast.params" ~of_json:Cdp.Page.Start_screencast.params_of_json
+    ~to_json:Cdp.Page.Start_screencast.params_to_json ~equal:Cdp.Page.Start_screencast.equal_params
+    ~raw:
+      "{\"format\":\"jpeg\",\"quality\":7,\"maxWidth\":7,\"maxHeight\":7,\"everyNthFrame\":7,\"maxFramesInFlight\":7,\"sendLastFrame\":true}"
+let () =
+  check ~name:"Page.Start_screen_recording.params" ~of_json:Cdp.Page.Start_screen_recording.params_of_json
+    ~to_json:Cdp.Page.Start_screen_recording.params_to_json ~equal:Cdp.Page.Start_screen_recording.equal_params
+    ~raw:"{\"audio\":true,\"maxWidth\":7,\"maxHeight\":7,\"frameRate\":7,\"captureArea\":\"target\"}"
+let () =
+  check ~name:"Page.Start_screen_recording.result" ~of_json:Cdp.Page.Start_screen_recording.result_of_json
+    ~to_json:Cdp.Page.Start_screen_recording.result_to_json ~equal:Cdp.Page.Start_screen_recording.equal_result
+    ~raw:"{\"stream\":\"sample\"}"
+let () =
+  check ~name:"Page.Stop_screen_recording.result" ~of_json:Cdp.Page.Stop_screen_recording.result_of_json
+    ~to_json:Cdp.Page.Stop_screen_recording.result_to_json ~equal:Cdp.Page.Stop_screen_recording.equal_result
+    ~raw:"{\"stream\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_web_lifecycle_state.params" ~of_json:Cdp.Page.Set_web_lifecycle_state.params_of_json
+    ~to_json:Cdp.Page.Set_web_lifecycle_state.params_to_json ~equal:Cdp.Page.Set_web_lifecycle_state.equal_params
+    ~raw:"{\"state\":\"frozen\"}"
+let () =
+  check ~name:"Page.Produce_compilation_cache.params" ~of_json:Cdp.Page.Produce_compilation_cache.params_of_json
+    ~to_json:Cdp.Page.Produce_compilation_cache.params_to_json ~equal:Cdp.Page.Produce_compilation_cache.equal_params
+    ~raw:"{\"scripts\":[{\"url\":\"sample\",\"eager\":true}]}"
+let () =
+  check ~name:"Page.Add_compilation_cache.params" ~of_json:Cdp.Page.Add_compilation_cache.params_of_json
+    ~to_json:Cdp.Page.Add_compilation_cache.params_to_json ~equal:Cdp.Page.Add_compilation_cache.equal_params
+    ~raw:"{\"url\":\"sample\",\"data\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_spc_transaction_mode.params" ~of_json:Cdp.Page.Set_spc_transaction_mode.params_of_json
+    ~to_json:Cdp.Page.Set_spc_transaction_mode.params_to_json ~equal:Cdp.Page.Set_spc_transaction_mode.equal_params
+    ~raw:"{\"mode\":\"none\"}"
+let () =
+  check ~name:"Page.Set_rph_registration_mode.params" ~of_json:Cdp.Page.Set_rph_registration_mode.params_of_json
+    ~to_json:Cdp.Page.Set_rph_registration_mode.params_to_json ~equal:Cdp.Page.Set_rph_registration_mode.equal_params
+    ~raw:"{\"mode\":\"none\"}"
+let () =
+  check ~name:"Page.Generate_test_report.params" ~of_json:Cdp.Page.Generate_test_report.params_of_json
+    ~to_json:Cdp.Page.Generate_test_report.params_to_json ~equal:Cdp.Page.Generate_test_report.equal_params
+    ~raw:"{\"message\":\"sample\",\"group\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_intercept_file_chooser_dialog.params"
+    ~of_json:Cdp.Page.Set_intercept_file_chooser_dialog.params_of_json
+    ~to_json:Cdp.Page.Set_intercept_file_chooser_dialog.params_to_json
+    ~equal:Cdp.Page.Set_intercept_file_chooser_dialog.equal_params ~raw:"{\"enabled\":true,\"cancel\":true}"
+let () =
+  check ~name:"Page.Set_prerendering_allowed.params" ~of_json:Cdp.Page.Set_prerendering_allowed.params_of_json
+    ~to_json:Cdp.Page.Set_prerendering_allowed.params_to_json ~equal:Cdp.Page.Set_prerendering_allowed.equal_params
+    ~raw:"{\"isAllowed\":true}"
+let () =
+  check ~name:"Page.Get_annotated_page_content.params" ~of_json:Cdp.Page.Get_annotated_page_content.params_of_json
+    ~to_json:Cdp.Page.Get_annotated_page_content.params_to_json ~equal:Cdp.Page.Get_annotated_page_content.equal_params
+    ~raw:"{\"includeActionableInformation\":true}"
+let () =
+  check ~name:"Page.Get_annotated_page_content.result" ~of_json:Cdp.Page.Get_annotated_page_content.result_of_json
+    ~to_json:Cdp.Page.Get_annotated_page_content.result_to_json ~equal:Cdp.Page.Get_annotated_page_content.equal_result
+    ~raw:"{\"content\":\"sample\"}"
+let () =
+  check ~name:"Page.Set_input_visualization.params" ~of_json:Cdp.Page.Set_input_visualization.params_of_json
+    ~to_json:Cdp.Page.Set_input_visualization.params_to_json ~equal:Cdp.Page.Set_input_visualization.equal_params
+    ~raw:"{\"clicks\":true}"
+let () =
+  check ~name:"Page.Dom_content_event_fired.params" ~of_json:Cdp.Page.Dom_content_event_fired.params_of_json
+    ~to_json:Cdp.Page.Dom_content_event_fired.params_to_json ~equal:Cdp.Page.Dom_content_event_fired.equal_params
+    ~raw:"{\"timestamp\":1.5}"
+let () =
+  check ~name:"Page.File_chooser_opened.params" ~of_json:Cdp.Page.File_chooser_opened.params_of_json
+    ~to_json:Cdp.Page.File_chooser_opened.params_to_json ~equal:Cdp.Page.File_chooser_opened.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"mode\":\"selectSingle\",\"backendNodeId\":7}"
+let () =
+  check ~name:"Page.Frame_attached.params" ~of_json:Cdp.Page.Frame_attached.params_of_json
+    ~to_json:Cdp.Page.Frame_attached.params_to_json ~equal:Cdp.Page.Frame_attached.equal_params
+    ~raw:
+      "{\"frameId\":\"sample\",\"parentFrameId\":\"sample\",\"stack\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
+let () =
+  check ~name:"Page.Frame_cleared_scheduled_navigation.params"
+    ~of_json:Cdp.Page.Frame_cleared_scheduled_navigation.params_of_json
+    ~to_json:Cdp.Page.Frame_cleared_scheduled_navigation.params_to_json
+    ~equal:Cdp.Page.Frame_cleared_scheduled_navigation.equal_params ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Frame_detached.params" ~of_json:Cdp.Page.Frame_detached.params_of_json
+    ~to_json:Cdp.Page.Frame_detached.params_to_json ~equal:Cdp.Page.Frame_detached.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"reason\":\"remove\"}"
+let () =
+  check ~name:"Page.Frame_subtree_will_be_detached.params"
+    ~of_json:Cdp.Page.Frame_subtree_will_be_detached.params_of_json
+    ~to_json:Cdp.Page.Frame_subtree_will_be_detached.params_to_json
+    ~equal:Cdp.Page.Frame_subtree_will_be_detached.equal_params ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Frame_navigated.params" ~of_json:Cdp.Page.Frame_navigated.params_of_json
+    ~to_json:Cdp.Page.Frame_navigated.params_to_json ~equal:Cdp.Page.Frame_navigated.equal_params
+    ~raw:
+      "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]},\"type\":\"Navigation\"}"
+let () =
+  check ~name:"Page.Document_opened.params" ~of_json:Cdp.Page.Document_opened.params_of_json
+    ~to_json:Cdp.Page.Document_opened.params_to_json ~equal:Cdp.Page.Document_opened.equal_params
+    ~raw:
+      "{\"frame\":{\"id\":\"sample\",\"parentId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"url\":\"sample\",\"urlFragment\":\"sample\",\"domainAndRegistry\":\"sample\",\"securityOrigin\":\"sample\",\"securityOriginDetails\":{\"isLocalhost\":true},\"mimeType\":\"sample\",\"unreachableUrl\":\"sample\",\"adFrameStatus\":{\"adFrameType\":\"none\",\"explanations\":[\"ParentIsAd\"]},\"secureContextType\":\"Secure\",\"crossOriginIsolatedContextType\":\"Isolated\",\"gatedAPIFeatures\":[\"SharedArrayBuffers\"]}}"
+let () =
+  check ~name:"Page.Frame_started_navigating.params" ~of_json:Cdp.Page.Frame_started_navigating.params_of_json
+    ~to_json:Cdp.Page.Frame_started_navigating.params_to_json ~equal:Cdp.Page.Frame_started_navigating.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"url\":\"sample\",\"loaderId\":\"sample\",\"navigationType\":\"reload\"}"
+let () =
+  check ~name:"Page.Frame_requested_navigation.params" ~of_json:Cdp.Page.Frame_requested_navigation.params_of_json
+    ~to_json:Cdp.Page.Frame_requested_navigation.params_to_json ~equal:Cdp.Page.Frame_requested_navigation.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"reason\":\"anchorClick\",\"url\":\"sample\",\"disposition\":\"currentTab\"}"
+let () =
+  check ~name:"Page.Frame_scheduled_navigation.params" ~of_json:Cdp.Page.Frame_scheduled_navigation.params_of_json
+    ~to_json:Cdp.Page.Frame_scheduled_navigation.params_to_json ~equal:Cdp.Page.Frame_scheduled_navigation.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"delay\":1.5,\"reason\":\"anchorClick\",\"url\":\"sample\"}"
+let () =
+  check ~name:"Page.Frame_started_loading.params" ~of_json:Cdp.Page.Frame_started_loading.params_of_json
+    ~to_json:Cdp.Page.Frame_started_loading.params_to_json ~equal:Cdp.Page.Frame_started_loading.equal_params
+    ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Frame_stopped_loading.params" ~of_json:Cdp.Page.Frame_stopped_loading.params_of_json
+    ~to_json:Cdp.Page.Frame_stopped_loading.params_to_json ~equal:Cdp.Page.Frame_stopped_loading.equal_params
+    ~raw:"{\"frameId\":\"sample\"}"
+let () =
+  check ~name:"Page.Download_will_begin.params" ~of_json:Cdp.Page.Download_will_begin.params_of_json
+    ~to_json:Cdp.Page.Download_will_begin.params_to_json ~equal:Cdp.Page.Download_will_begin.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"guid\":\"sample\",\"url\":\"sample\",\"suggestedFilename\":\"sample\"}"
+let () =
+  check ~name:"Page.Download_progress.params" ~of_json:Cdp.Page.Download_progress.params_of_json
+    ~to_json:Cdp.Page.Download_progress.params_to_json ~equal:Cdp.Page.Download_progress.equal_params
+    ~raw:"{\"guid\":\"sample\",\"totalBytes\":1.5,\"receivedBytes\":1.5,\"state\":\"inProgress\"}"
+let () =
+  check ~name:"Page.Javascript_dialog_closed.params" ~of_json:Cdp.Page.Javascript_dialog_closed.params_of_json
+    ~to_json:Cdp.Page.Javascript_dialog_closed.params_to_json ~equal:Cdp.Page.Javascript_dialog_closed.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"result\":true,\"userInput\":\"sample\"}"
+let () =
+  check ~name:"Page.Javascript_dialog_opening.params" ~of_json:Cdp.Page.Javascript_dialog_opening.params_of_json
+    ~to_json:Cdp.Page.Javascript_dialog_opening.params_to_json ~equal:Cdp.Page.Javascript_dialog_opening.equal_params
+    ~raw:
+      "{\"url\":\"sample\",\"frameId\":\"sample\",\"message\":\"sample\",\"type\":\"alert\",\"hasBrowserHandler\":true,\"defaultPrompt\":\"sample\"}"
+let () =
+  check ~name:"Page.Lifecycle_event.params" ~of_json:Cdp.Page.Lifecycle_event.params_of_json
+    ~to_json:Cdp.Page.Lifecycle_event.params_to_json ~equal:Cdp.Page.Lifecycle_event.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"loaderId\":\"sample\",\"name\":\"sample\",\"timestamp\":1.5}"
+let () =
+  check ~name:"Page.Back_forward_cache_not_used.params" ~of_json:Cdp.Page.Back_forward_cache_not_used.params_of_json
+    ~to_json:Cdp.Page.Back_forward_cache_not_used.params_to_json
+    ~equal:Cdp.Page.Back_forward_cache_not_used.equal_params
+    ~raw:
+      "{\"loaderId\":\"sample\",\"frameId\":\"sample\",\"notRestoredExplanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"notRestoredExplanationsTree\":{\"url\":\"sample\",\"explanations\":[{\"type\":\"SupportPending\",\"reason\":\"NotPrimaryMainFrame\",\"context\":\"sample\",\"details\":[{\"url\":\"sample\",\"function\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}],\"children\":[]}}"
+let () =
+  check ~name:"Page.Load_event_fired.params" ~of_json:Cdp.Page.Load_event_fired.params_of_json
+    ~to_json:Cdp.Page.Load_event_fired.params_to_json ~equal:Cdp.Page.Load_event_fired.equal_params
+    ~raw:"{\"timestamp\":1.5}"
+let () =
+  check ~name:"Page.Navigated_within_document.params" ~of_json:Cdp.Page.Navigated_within_document.params_of_json
+    ~to_json:Cdp.Page.Navigated_within_document.params_to_json ~equal:Cdp.Page.Navigated_within_document.equal_params
+    ~raw:"{\"frameId\":\"sample\",\"url\":\"sample\",\"navigationType\":\"fragment\"}"
+let () =
+  check ~name:"Page.Screencast_frame.params" ~of_json:Cdp.Page.Screencast_frame.params_of_json
+    ~to_json:Cdp.Page.Screencast_frame.params_to_json ~equal:Cdp.Page.Screencast_frame.equal_params
+    ~raw:
+      "{\"data\":\"sample\",\"metadata\":{\"offsetTop\":1.5,\"pageScaleFactor\":1.5,\"deviceWidth\":1.5,\"deviceHeight\":1.5,\"scrollOffsetX\":1.5,\"scrollOffsetY\":1.5,\"timestamp\":1.5,\"monotonicTimestamp\":1.5},\"sessionId\":7}"
+let () =
+  check ~name:"Page.Screencast_visibility_changed.params" ~of_json:Cdp.Page.Screencast_visibility_changed.params_of_json
+    ~to_json:Cdp.Page.Screencast_visibility_changed.params_to_json
+    ~equal:Cdp.Page.Screencast_visibility_changed.equal_params ~raw:"{\"visible\":true}"
+let () =
+  check ~name:"Page.Window_open.params" ~of_json:Cdp.Page.Window_open.params_of_json
+    ~to_json:Cdp.Page.Window_open.params_to_json ~equal:Cdp.Page.Window_open.equal_params
+    ~raw:"{\"url\":\"sample\",\"windowName\":\"sample\",\"windowFeatures\":[\"sample\"],\"userGesture\":true}"
+let () =
+  check ~name:"Page.Compilation_cache_produced.params" ~of_json:Cdp.Page.Compilation_cache_produced.params_of_json
+    ~to_json:Cdp.Page.Compilation_cache_produced.params_to_json ~equal:Cdp.Page.Compilation_cache_produced.equal_params
+    ~raw:"{\"url\":\"sample\",\"data\":\"sample\"}"
+let () =
+  check ~name:"Security.CertificateId" ~of_json:Cdp.Base.Security.Certificate_id.of_json
+    ~to_json:Cdp.Base.Security.Certificate_id.to_json ~equal:Cdp.Base.Security.Certificate_id.equal ~raw:"7"
+let () =
+  check ~name:"Security.MixedContentType" ~of_json:Cdp.Security.mixed_content_type_of_json
+    ~to_json:Cdp.Security.mixed_content_type_to_json ~equal:Cdp.Security.equal_mixed_content_type ~raw:"\"blockable\""
+let () =
+  check ~name:"Security.SecurityState" ~of_json:Cdp.Security.security_state_of_json
+    ~to_json:Cdp.Security.security_state_to_json ~equal:Cdp.Security.equal_security_state ~raw:"\"unknown\""
+let () =
+  check ~name:"Security.CertificateSecurityState" ~of_json:Cdp.Security.certificate_security_state_of_json
+    ~to_json:Cdp.Security.certificate_security_state_to_json ~equal:Cdp.Security.equal_certificate_security_state
+    ~raw:
+      "{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true}"
+let () =
+  check ~name:"Security.SafetyTipStatus" ~of_json:Cdp.Security.safety_tip_status_of_json
+    ~to_json:Cdp.Security.safety_tip_status_to_json ~equal:Cdp.Security.equal_safety_tip_status ~raw:"\"badReputation\""
+let () =
+  check ~name:"Security.SafetyTipInfo" ~of_json:Cdp.Security.safety_tip_info_of_json
+    ~to_json:Cdp.Security.safety_tip_info_to_json ~equal:Cdp.Security.equal_safety_tip_info
+    ~raw:"{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"}"
+let () =
+  check ~name:"Security.VisibleSecurityState" ~of_json:Cdp.Security.visible_security_state_of_json
+    ~to_json:Cdp.Security.visible_security_state_to_json ~equal:Cdp.Security.equal_visible_security_state
+    ~raw:
+      "{\"securityState\":\"unknown\",\"certificateSecurityState\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true},\"safetyTipInfo\":{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"},\"securityStateIssueIds\":[\"sample\"]}"
+let () =
+  check ~name:"Security.SecurityStateExplanation" ~of_json:Cdp.Security.security_state_explanation_of_json
+    ~to_json:Cdp.Security.security_state_explanation_to_json ~equal:Cdp.Security.equal_security_state_explanation
+    ~raw:
+      "{\"securityState\":\"unknown\",\"title\":\"sample\",\"summary\":\"sample\",\"description\":\"sample\",\"mixedContentType\":\"blockable\",\"certificate\":[\"sample\"],\"recommendations\":[\"sample\"]}"
+let () =
+  check ~name:"Security.InsecureContentStatus" ~of_json:Cdp.Security.insecure_content_status_of_json
+    ~to_json:Cdp.Security.insecure_content_status_to_json ~equal:Cdp.Security.equal_insecure_content_status
+    ~raw:
+      "{\"ranMixedContent\":true,\"displayedMixedContent\":true,\"containedMixedForm\":true,\"ranContentWithCertErrors\":true,\"displayedContentWithCertErrors\":true,\"ranInsecureContentStyle\":\"unknown\",\"displayedInsecureContentStyle\":\"unknown\"}"
+let () =
+  check ~name:"Security.CertificateErrorAction" ~of_json:Cdp.Security.certificate_error_action_of_json
+    ~to_json:Cdp.Security.certificate_error_action_to_json ~equal:Cdp.Security.equal_certificate_error_action
+    ~raw:"\"continue\""
+let () =
+  check ~name:"Security.Set_ignore_certificate_errors.params"
+    ~of_json:Cdp.Security.Set_ignore_certificate_errors.params_of_json
+    ~to_json:Cdp.Security.Set_ignore_certificate_errors.params_to_json
+    ~equal:Cdp.Security.Set_ignore_certificate_errors.equal_params ~raw:"{\"ignore\":true}"
+let () =
+  check ~name:"Security.Handle_certificate_error.params" ~of_json:Cdp.Security.Handle_certificate_error.params_of_json
+    ~to_json:Cdp.Security.Handle_certificate_error.params_to_json
+    ~equal:Cdp.Security.Handle_certificate_error.equal_params ~raw:"{\"eventId\":7,\"action\":\"continue\"}"
+let () =
+  check ~name:"Security.Set_override_certificate_errors.params"
+    ~of_json:Cdp.Security.Set_override_certificate_errors.params_of_json
+    ~to_json:Cdp.Security.Set_override_certificate_errors.params_to_json
+    ~equal:Cdp.Security.Set_override_certificate_errors.equal_params ~raw:"{\"override\":true}"
+let () =
+  check ~name:"Security.Certificate_error.params" ~of_json:Cdp.Security.Certificate_error.params_of_json
+    ~to_json:Cdp.Security.Certificate_error.params_to_json ~equal:Cdp.Security.Certificate_error.equal_params
+    ~raw:"{\"eventId\":7,\"errorType\":\"sample\",\"requestURL\":\"sample\"}"
+let () =
+  check ~name:"Security.Visible_security_state_changed.params"
+    ~of_json:Cdp.Security.Visible_security_state_changed.params_of_json
+    ~to_json:Cdp.Security.Visible_security_state_changed.params_to_json
+    ~equal:Cdp.Security.Visible_security_state_changed.equal_params
+    ~raw:
+      "{\"visibleSecurityState\":{\"securityState\":\"unknown\",\"certificateSecurityState\":{\"protocol\":\"sample\",\"keyExchange\":\"sample\",\"keyExchangeGroup\":\"sample\",\"cipher\":\"sample\",\"mac\":\"sample\",\"certificate\":[\"sample\"],\"subjectName\":\"sample\",\"issuer\":\"sample\",\"validFrom\":1.5,\"validTo\":1.5,\"certificateNetworkError\":\"sample\",\"certificateHasWeakSignature\":true,\"certificateHasSha1Signature\":true,\"modernSSL\":true,\"obsoleteSslProtocol\":true,\"obsoleteSslKeyExchange\":true,\"obsoleteSslCipher\":true,\"obsoleteSslSignature\":true},\"safetyTipInfo\":{\"safetyTipStatus\":\"badReputation\",\"safeUrl\":\"sample\"},\"securityStateIssueIds\":[\"sample\"]}}"
+let () =
+  check ~name:"Security.Security_state_changed.params" ~of_json:Cdp.Security.Security_state_changed.params_of_json
+    ~to_json:Cdp.Security.Security_state_changed.params_to_json ~equal:Cdp.Security.Security_state_changed.equal_params
+    ~raw:
+      "{\"securityState\":\"unknown\",\"schemeIsCryptographic\":true,\"explanations\":[{\"securityState\":\"unknown\",\"title\":\"sample\",\"summary\":\"sample\",\"description\":\"sample\",\"mixedContentType\":\"blockable\",\"certificate\":[\"sample\"],\"recommendations\":[\"sample\"]}],\"insecureContentStatus\":{\"ranMixedContent\":true,\"displayedMixedContent\":true,\"containedMixedForm\":true,\"ranContentWithCertErrors\":true,\"displayedContentWithCertErrors\":true,\"ranInsecureContentStyle\":\"unknown\",\"displayedInsecureContentStyle\":\"unknown\"},\"summary\":\"sample\"}"
+let () =
+  check ~name:"Target.TargetID" ~of_json:Cdp.Base.Target.Target_id.of_json ~to_json:Cdp.Base.Target.Target_id.to_json
+    ~equal:Cdp.Base.Target.Target_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Target.SessionID" ~of_json:Cdp.Base.Target.Session_id.of_json ~to_json:Cdp.Base.Target.Session_id.to_json
+    ~equal:Cdp.Base.Target.Session_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Target.TargetInfo" ~of_json:Cdp.Target.target_info_of_json ~to_json:Cdp.Target.target_info_to_json
+    ~equal:Cdp.Target.equal_target_info
+    ~raw:
+      "{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}"
+let () =
+  check ~name:"Target.FilterEntry" ~of_json:Cdp.Target.filter_entry_of_json ~to_json:Cdp.Target.filter_entry_to_json
+    ~equal:Cdp.Target.equal_filter_entry ~raw:"{\"exclude\":true,\"type\":\"sample\"}"
+let () =
+  check ~name:"Target.TargetFilter" ~of_json:Cdp.Target.target_filter_of_json ~to_json:Cdp.Target.target_filter_to_json
+    ~equal:Cdp.Target.equal_target_filter ~raw:"[{\"exclude\":true,\"type\":\"sample\"}]"
+let () =
+  check ~name:"Target.RemoteLocation" ~of_json:Cdp.Target.remote_location_of_json
+    ~to_json:Cdp.Target.remote_location_to_json ~equal:Cdp.Target.equal_remote_location
+    ~raw:"{\"host\":\"sample\",\"port\":7}"
+let () =
+  check ~name:"Target.WindowState" ~of_json:Cdp.Target.window_state_of_json ~to_json:Cdp.Target.window_state_to_json
+    ~equal:Cdp.Target.equal_window_state ~raw:"\"normal\""
+let () =
+  check ~name:"Target.Activate_target.params" ~of_json:Cdp.Target.Activate_target.params_of_json
+    ~to_json:Cdp.Target.Activate_target.params_to_json ~equal:Cdp.Target.Activate_target.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Attach_to_target.params" ~of_json:Cdp.Target.Attach_to_target.params_of_json
+    ~to_json:Cdp.Target.Attach_to_target.params_to_json ~equal:Cdp.Target.Attach_to_target.equal_params
+    ~raw:"{\"targetId\":\"sample\",\"flatten\":true}"
+let () =
+  check ~name:"Target.Attach_to_target.result" ~of_json:Cdp.Target.Attach_to_target.result_of_json
+    ~to_json:Cdp.Target.Attach_to_target.result_to_json ~equal:Cdp.Target.Attach_to_target.equal_result
+    ~raw:"{\"sessionId\":\"sample\"}"
+let () =
+  check ~name:"Target.Attach_to_browser_target.result" ~of_json:Cdp.Target.Attach_to_browser_target.result_of_json
+    ~to_json:Cdp.Target.Attach_to_browser_target.result_to_json ~equal:Cdp.Target.Attach_to_browser_target.equal_result
+    ~raw:"{\"sessionId\":\"sample\"}"
+let () =
+  check ~name:"Target.Close_target.params" ~of_json:Cdp.Target.Close_target.params_of_json
+    ~to_json:Cdp.Target.Close_target.params_to_json ~equal:Cdp.Target.Close_target.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Close_target.result" ~of_json:Cdp.Target.Close_target.result_of_json
+    ~to_json:Cdp.Target.Close_target.result_to_json ~equal:Cdp.Target.Close_target.equal_result
+    ~raw:"{\"success\":true}"
+let () =
+  check ~name:"Target.Expose_dev_tools_protocol.params" ~of_json:Cdp.Target.Expose_dev_tools_protocol.params_of_json
+    ~to_json:Cdp.Target.Expose_dev_tools_protocol.params_to_json
+    ~equal:Cdp.Target.Expose_dev_tools_protocol.equal_params
+    ~raw:"{\"targetId\":\"sample\",\"bindingName\":\"sample\",\"inheritPermissions\":true}"
+let () =
+  check ~name:"Target.Create_browser_context.params" ~of_json:Cdp.Target.Create_browser_context.params_of_json
+    ~to_json:Cdp.Target.Create_browser_context.params_to_json ~equal:Cdp.Target.Create_browser_context.equal_params
+    ~raw:
+      "{\"disposeOnDetach\":true,\"proxyServer\":\"sample\",\"proxyBypassList\":\"sample\",\"originsWithUniversalNetworkAccess\":[\"sample\"]}"
+let () =
+  check ~name:"Target.Create_browser_context.result" ~of_json:Cdp.Target.Create_browser_context.result_of_json
+    ~to_json:Cdp.Target.Create_browser_context.result_to_json ~equal:Cdp.Target.Create_browser_context.equal_result
+    ~raw:"{\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Target.Get_browser_contexts.result" ~of_json:Cdp.Target.Get_browser_contexts.result_of_json
+    ~to_json:Cdp.Target.Get_browser_contexts.result_to_json ~equal:Cdp.Target.Get_browser_contexts.equal_result
+    ~raw:"{\"browserContextIds\":[\"sample\"],\"defaultBrowserContextId\":\"sample\"}"
+let () =
+  check ~name:"Target.Create_target.params" ~of_json:Cdp.Target.Create_target.params_of_json
+    ~to_json:Cdp.Target.Create_target.params_to_json ~equal:Cdp.Target.Create_target.equal_params
+    ~raw:
+      "{\"url\":\"sample\",\"left\":7,\"top\":7,\"width\":7,\"height\":7,\"windowState\":\"normal\",\"browserContextId\":\"sample\",\"enableBeginFrameControl\":true,\"newWindow\":true,\"background\":true,\"forTab\":true,\"hidden\":true,\"focus\":true}"
+let () =
+  check ~name:"Target.Create_target.result" ~of_json:Cdp.Target.Create_target.result_of_json
+    ~to_json:Cdp.Target.Create_target.result_to_json ~equal:Cdp.Target.Create_target.equal_result
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Detach_from_target.params" ~of_json:Cdp.Target.Detach_from_target.params_of_json
+    ~to_json:Cdp.Target.Detach_from_target.params_to_json ~equal:Cdp.Target.Detach_from_target.equal_params
+    ~raw:"{\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Dispose_browser_context.params" ~of_json:Cdp.Target.Dispose_browser_context.params_of_json
+    ~to_json:Cdp.Target.Dispose_browser_context.params_to_json ~equal:Cdp.Target.Dispose_browser_context.equal_params
+    ~raw:"{\"browserContextId\":\"sample\"}"
+let () =
+  check ~name:"Target.Get_target_info.params" ~of_json:Cdp.Target.Get_target_info.params_of_json
+    ~to_json:Cdp.Target.Get_target_info.params_to_json ~equal:Cdp.Target.Get_target_info.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Get_target_info.result" ~of_json:Cdp.Target.Get_target_info.result_of_json
+    ~to_json:Cdp.Target.Get_target_info.result_to_json ~equal:Cdp.Target.Get_target_info.equal_result
+    ~raw:
+      "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
+let () =
+  check ~name:"Target.Get_targets.params" ~of_json:Cdp.Target.Get_targets.params_of_json
+    ~to_json:Cdp.Target.Get_targets.params_to_json ~equal:Cdp.Target.Get_targets.equal_params
+    ~raw:"{\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
+let () =
+  check ~name:"Target.Get_targets.result" ~of_json:Cdp.Target.Get_targets.result_of_json
+    ~to_json:Cdp.Target.Get_targets.result_to_json ~equal:Cdp.Target.Get_targets.equal_result
+    ~raw:
+      "{\"targetInfos\":[{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}]}"
+let () =
+  check ~name:"Target.Send_message_to_target.params" ~of_json:Cdp.Target.Send_message_to_target.params_of_json
+    ~to_json:Cdp.Target.Send_message_to_target.params_to_json ~equal:Cdp.Target.Send_message_to_target.equal_params
+    ~raw:"{\"message\":\"sample\",\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Set_auto_attach.params" ~of_json:Cdp.Target.Set_auto_attach.params_of_json
+    ~to_json:Cdp.Target.Set_auto_attach.params_to_json ~equal:Cdp.Target.Set_auto_attach.equal_params
+    ~raw:
+      "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
+let () =
+  check ~name:"Target.Auto_attach_related.params" ~of_json:Cdp.Target.Auto_attach_related.params_of_json
+    ~to_json:Cdp.Target.Auto_attach_related.params_to_json ~equal:Cdp.Target.Auto_attach_related.equal_params
+    ~raw:"{\"targetId\":\"sample\",\"waitForDebuggerOnStart\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
+let () =
+  check ~name:"Target.Set_discover_targets.params" ~of_json:Cdp.Target.Set_discover_targets.params_of_json
+    ~to_json:Cdp.Target.Set_discover_targets.params_to_json ~equal:Cdp.Target.Set_discover_targets.equal_params
+    ~raw:"{\"discover\":true,\"filter\":[{\"exclude\":true,\"type\":\"sample\"}]}"
+let () =
+  check ~name:"Target.Set_remote_locations.params" ~of_json:Cdp.Target.Set_remote_locations.params_of_json
+    ~to_json:Cdp.Target.Set_remote_locations.params_to_json ~equal:Cdp.Target.Set_remote_locations.equal_params
+    ~raw:"{\"locations\":[{\"host\":\"sample\",\"port\":7}]}"
+let () =
+  check ~name:"Target.Get_dev_tools_target.params" ~of_json:Cdp.Target.Get_dev_tools_target.params_of_json
+    ~to_json:Cdp.Target.Get_dev_tools_target.params_to_json ~equal:Cdp.Target.Get_dev_tools_target.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Get_dev_tools_target.result" ~of_json:Cdp.Target.Get_dev_tools_target.result_of_json
+    ~to_json:Cdp.Target.Get_dev_tools_target.result_to_json ~equal:Cdp.Target.Get_dev_tools_target.equal_result
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Open_dev_tools.params" ~of_json:Cdp.Target.Open_dev_tools.params_of_json
+    ~to_json:Cdp.Target.Open_dev_tools.params_to_json ~equal:Cdp.Target.Open_dev_tools.equal_params
+    ~raw:"{\"targetId\":\"sample\",\"panelId\":\"sample\"}"
+let () =
+  check ~name:"Target.Open_dev_tools.result" ~of_json:Cdp.Target.Open_dev_tools.result_of_json
+    ~to_json:Cdp.Target.Open_dev_tools.result_to_json ~equal:Cdp.Target.Open_dev_tools.equal_result
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Attached_to_target.params" ~of_json:Cdp.Target.Attached_to_target.params_of_json
+    ~to_json:Cdp.Target.Attached_to_target.params_to_json ~equal:Cdp.Target.Attached_to_target.equal_params
+    ~raw:
+      "{\"sessionId\":\"sample\",\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}},\"waitingForDebugger\":true}"
+let () =
+  check ~name:"Target.Detached_from_target.params" ~of_json:Cdp.Target.Detached_from_target.params_of_json
+    ~to_json:Cdp.Target.Detached_from_target.params_to_json ~equal:Cdp.Target.Detached_from_target.equal_params
+    ~raw:"{\"sessionId\":\"sample\",\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Received_message_from_target.params"
+    ~of_json:Cdp.Target.Received_message_from_target.params_of_json
+    ~to_json:Cdp.Target.Received_message_from_target.params_to_json
+    ~equal:Cdp.Target.Received_message_from_target.equal_params
+    ~raw:"{\"sessionId\":\"sample\",\"message\":\"sample\",\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Target_created.params" ~of_json:Cdp.Target.Target_created.params_of_json
+    ~to_json:Cdp.Target.Target_created.params_to_json ~equal:Cdp.Target.Target_created.equal_params
+    ~raw:
+      "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
+let () =
+  check ~name:"Target.Target_destroyed.params" ~of_json:Cdp.Target.Target_destroyed.params_of_json
+    ~to_json:Cdp.Target.Target_destroyed.params_to_json ~equal:Cdp.Target.Target_destroyed.equal_params
+    ~raw:"{\"targetId\":\"sample\"}"
+let () =
+  check ~name:"Target.Target_crashed.params" ~of_json:Cdp.Target.Target_crashed.params_of_json
+    ~to_json:Cdp.Target.Target_crashed.params_to_json ~equal:Cdp.Target.Target_crashed.equal_params
+    ~raw:"{\"targetId\":\"sample\",\"status\":\"sample\",\"errorCode\":7}"
+let () =
+  check ~name:"Target.Target_info_changed.params" ~of_json:Cdp.Target.Target_info_changed.params_of_json
+    ~to_json:Cdp.Target.Target_info_changed.params_to_json ~equal:Cdp.Target.Target_info_changed.equal_params
+    ~raw:
+      "{\"targetInfo\":{\"targetId\":\"sample\",\"type\":\"sample\",\"title\":\"sample\",\"url\":\"sample\",\"attached\":true,\"parentId\":\"sample\",\"openerId\":\"sample\",\"canAccessOpener\":true,\"openerFrameId\":\"sample\",\"parentFrameId\":\"sample\",\"browserContextId\":\"sample\",\"subtype\":\"sample\",\"embedderData\":{}}}"
+let () =
+  check ~name:"Debugger.BreakpointId" ~of_json:Cdp.Base.Debugger.Breakpoint_id.of_json
+    ~to_json:Cdp.Base.Debugger.Breakpoint_id.to_json ~equal:Cdp.Base.Debugger.Breakpoint_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Debugger.CallFrameId" ~of_json:Cdp.Base.Debugger.Call_frame_id.of_json
+    ~to_json:Cdp.Base.Debugger.Call_frame_id.to_json ~equal:Cdp.Base.Debugger.Call_frame_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Debugger.Location" ~of_json:Cdp.Debugger.location_of_json ~to_json:Cdp.Debugger.location_to_json
+    ~equal:Cdp.Debugger.equal_location ~raw:"{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
+let () =
+  check ~name:"Debugger.ScriptPosition" ~of_json:Cdp.Debugger.script_position_of_json
+    ~to_json:Cdp.Debugger.script_position_to_json ~equal:Cdp.Debugger.equal_script_position
+    ~raw:"{\"lineNumber\":7,\"columnNumber\":7}"
+let () =
+  check ~name:"Debugger.LocationRange" ~of_json:Cdp.Debugger.location_range_of_json
+    ~to_json:Cdp.Debugger.location_range_to_json ~equal:Cdp.Debugger.equal_location_range
+    ~raw:
+      "{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}"
+let () =
+  check ~name:"Debugger.CallFrame" ~of_json:Cdp.Debugger.call_frame_of_json ~to_json:Cdp.Debugger.call_frame_to_json
+    ~equal:Cdp.Debugger.equal_call_frame
+    ~raw:
+      "{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}"
+let () =
+  check ~name:"Debugger.Scope" ~of_json:Cdp.Debugger.scope_of_json ~to_json:Cdp.Debugger.scope_to_json
+    ~equal:Cdp.Debugger.equal_scope
+    ~raw:
+      "{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}"
+let () =
+  check ~name:"Debugger.SearchMatch" ~of_json:Cdp.Debugger.search_match_of_json
+    ~to_json:Cdp.Debugger.search_match_to_json ~equal:Cdp.Debugger.equal_search_match
+    ~raw:"{\"lineNumber\":1.5,\"lineContent\":\"sample\"}"
+let () =
+  check ~name:"Debugger.BreakLocation" ~of_json:Cdp.Debugger.break_location_of_json
+    ~to_json:Cdp.Debugger.break_location_to_json ~equal:Cdp.Debugger.equal_break_location
+    ~raw:"{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"type\":\"debuggerStatement\"}"
+let () =
+  check ~name:"Debugger.WasmDisassemblyChunk" ~of_json:Cdp.Debugger.wasm_disassembly_chunk_of_json
+    ~to_json:Cdp.Debugger.wasm_disassembly_chunk_to_json ~equal:Cdp.Debugger.equal_wasm_disassembly_chunk
+    ~raw:"{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}"
+let () =
+  check ~name:"Debugger.ScriptLanguage" ~of_json:Cdp.Debugger.script_language_of_json
+    ~to_json:Cdp.Debugger.script_language_to_json ~equal:Cdp.Debugger.equal_script_language ~raw:"\"JavaScript\""
+let () =
+  check ~name:"Debugger.DebugSymbols" ~of_json:Cdp.Debugger.debug_symbols_of_json
+    ~to_json:Cdp.Debugger.debug_symbols_to_json ~equal:Cdp.Debugger.equal_debug_symbols
+    ~raw:"{\"type\":\"SourceMap\",\"externalURL\":\"sample\"}"
+let () =
+  check ~name:"Debugger.ResolvedBreakpoint" ~of_json:Cdp.Debugger.resolved_breakpoint_of_json
+    ~to_json:Cdp.Debugger.resolved_breakpoint_to_json ~equal:Cdp.Debugger.equal_resolved_breakpoint
+    ~raw:"{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
+let () =
+  check ~name:"Debugger.Continue_to_location.params" ~of_json:Cdp.Debugger.Continue_to_location.params_of_json
+    ~to_json:Cdp.Debugger.Continue_to_location.params_to_json ~equal:Cdp.Debugger.Continue_to_location.equal_params
+    ~raw:"{\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"targetCallFrames\":\"any\"}"
+let () =
+  check ~name:"Debugger.Enable.params" ~of_json:Cdp.Debugger.Enable.params_of_json
+    ~to_json:Cdp.Debugger.Enable.params_to_json ~equal:Cdp.Debugger.Enable.equal_params
+    ~raw:"{\"maxScriptsCacheSize\":1.5}"
+let () =
+  check ~name:"Debugger.Enable.result" ~of_json:Cdp.Debugger.Enable.result_of_json
+    ~to_json:Cdp.Debugger.Enable.result_to_json ~equal:Cdp.Debugger.Enable.equal_result
+    ~raw:"{\"debuggerId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Evaluate_on_call_frame.params" ~of_json:Cdp.Debugger.Evaluate_on_call_frame.params_of_json
+    ~to_json:Cdp.Debugger.Evaluate_on_call_frame.params_to_json ~equal:Cdp.Debugger.Evaluate_on_call_frame.equal_params
+    ~raw:
+      "{\"callFrameId\":\"sample\",\"expression\":\"sample\",\"objectGroup\":\"sample\",\"includeCommandLineAPI\":true,\"silent\":true,\"returnByValue\":true,\"generatePreview\":true,\"throwOnSideEffect\":true,\"timeout\":1.5,\"scopeNumber\":7}"
+let () =
+  check ~name:"Debugger.Evaluate_on_call_frame.result" ~of_json:Cdp.Debugger.Evaluate_on_call_frame.result_of_json
+    ~to_json:Cdp.Debugger.Evaluate_on_call_frame.result_to_json ~equal:Cdp.Debugger.Evaluate_on_call_frame.equal_result
+    ~raw:
+      "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Debugger.Get_possible_breakpoints.params" ~of_json:Cdp.Debugger.Get_possible_breakpoints.params_of_json
+    ~to_json:Cdp.Debugger.Get_possible_breakpoints.params_to_json
+    ~equal:Cdp.Debugger.Get_possible_breakpoints.equal_params
+    ~raw:
+      "{\"start\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"restrictToFunction\":true}"
+let () =
+  check ~name:"Debugger.Get_possible_breakpoints.result" ~of_json:Cdp.Debugger.Get_possible_breakpoints.result_of_json
+    ~to_json:Cdp.Debugger.Get_possible_breakpoints.result_to_json
+    ~equal:Cdp.Debugger.Get_possible_breakpoints.equal_result
+    ~raw:
+      "{\"locations\":[{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"type\":\"debuggerStatement\"}]}"
+let () =
+  check ~name:"Debugger.Get_scope_chain.params" ~of_json:Cdp.Debugger.Get_scope_chain.params_of_json
+    ~to_json:Cdp.Debugger.Get_scope_chain.params_to_json ~equal:Cdp.Debugger.Get_scope_chain.equal_params
+    ~raw:"{\"callFrameId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Get_scope_chain.result" ~of_json:Cdp.Debugger.Get_scope_chain.result_of_json
+    ~to_json:Cdp.Debugger.Get_scope_chain.result_to_json ~equal:Cdp.Debugger.Get_scope_chain.equal_result
+    ~raw:
+      "{\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}]}"
+let () =
+  check ~name:"Debugger.Get_script_source.params" ~of_json:Cdp.Debugger.Get_script_source.params_of_json
+    ~to_json:Cdp.Debugger.Get_script_source.params_to_json ~equal:Cdp.Debugger.Get_script_source.equal_params
+    ~raw:"{\"scriptId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Get_script_source.result" ~of_json:Cdp.Debugger.Get_script_source.result_of_json
+    ~to_json:Cdp.Debugger.Get_script_source.result_to_json ~equal:Cdp.Debugger.Get_script_source.equal_result
+    ~raw:"{\"scriptSource\":\"sample\",\"bytecode\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Disassemble_wasm_module.params" ~of_json:Cdp.Debugger.Disassemble_wasm_module.params_of_json
+    ~to_json:Cdp.Debugger.Disassemble_wasm_module.params_to_json
+    ~equal:Cdp.Debugger.Disassemble_wasm_module.equal_params ~raw:"{\"scriptId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Disassemble_wasm_module.result" ~of_json:Cdp.Debugger.Disassemble_wasm_module.result_of_json
+    ~to_json:Cdp.Debugger.Disassemble_wasm_module.result_to_json
+    ~equal:Cdp.Debugger.Disassemble_wasm_module.equal_result
+    ~raw:
+      "{\"streamId\":\"sample\",\"totalNumberOfLines\":7,\"functionBodyOffsets\":[7],\"chunk\":{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}}"
+let () =
+  check ~name:"Debugger.Next_wasm_disassembly_chunk.params"
+    ~of_json:Cdp.Debugger.Next_wasm_disassembly_chunk.params_of_json
+    ~to_json:Cdp.Debugger.Next_wasm_disassembly_chunk.params_to_json
+    ~equal:Cdp.Debugger.Next_wasm_disassembly_chunk.equal_params ~raw:"{\"streamId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Next_wasm_disassembly_chunk.result"
+    ~of_json:Cdp.Debugger.Next_wasm_disassembly_chunk.result_of_json
+    ~to_json:Cdp.Debugger.Next_wasm_disassembly_chunk.result_to_json
+    ~equal:Cdp.Debugger.Next_wasm_disassembly_chunk.equal_result
+    ~raw:"{\"chunk\":{\"lines\":[\"sample\"],\"bytecodeOffsets\":[7]}}"
+let () =
+  check ~name:"Debugger.Get_wasm_bytecode.params" ~of_json:Cdp.Debugger.Get_wasm_bytecode.params_of_json
+    ~to_json:Cdp.Debugger.Get_wasm_bytecode.params_to_json ~equal:Cdp.Debugger.Get_wasm_bytecode.equal_params
+    ~raw:"{\"scriptId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Get_wasm_bytecode.result" ~of_json:Cdp.Debugger.Get_wasm_bytecode.result_of_json
+    ~to_json:Cdp.Debugger.Get_wasm_bytecode.result_to_json ~equal:Cdp.Debugger.Get_wasm_bytecode.equal_result
+    ~raw:"{\"bytecode\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Get_stack_trace.params" ~of_json:Cdp.Debugger.Get_stack_trace.params_of_json
+    ~to_json:Cdp.Debugger.Get_stack_trace.params_to_json ~equal:Cdp.Debugger.Get_stack_trace.equal_params
+    ~raw:"{\"stackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
+let () =
+  check ~name:"Debugger.Get_stack_trace.result" ~of_json:Cdp.Debugger.Get_stack_trace.result_of_json
+    ~to_json:Cdp.Debugger.Get_stack_trace.result_to_json ~equal:Cdp.Debugger.Get_stack_trace.equal_result
+    ~raw:
+      "{\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}}"
+let () =
+  check ~name:"Debugger.Pause_on_async_call.params" ~of_json:Cdp.Debugger.Pause_on_async_call.params_of_json
+    ~to_json:Cdp.Debugger.Pause_on_async_call.params_to_json ~equal:Cdp.Debugger.Pause_on_async_call.equal_params
+    ~raw:"{\"parentStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
+let () =
+  check ~name:"Debugger.Remove_breakpoint.params" ~of_json:Cdp.Debugger.Remove_breakpoint.params_of_json
+    ~to_json:Cdp.Debugger.Remove_breakpoint.params_to_json ~equal:Cdp.Debugger.Remove_breakpoint.equal_params
+    ~raw:"{\"breakpointId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Restart_frame.params" ~of_json:Cdp.Debugger.Restart_frame.params_of_json
+    ~to_json:Cdp.Debugger.Restart_frame.params_to_json ~equal:Cdp.Debugger.Restart_frame.equal_params
+    ~raw:"{\"callFrameId\":\"sample\",\"mode\":\"StepInto\"}"
+let () =
+  check ~name:"Debugger.Restart_frame.result" ~of_json:Cdp.Debugger.Restart_frame.result_of_json
+    ~to_json:Cdp.Debugger.Restart_frame.result_to_json ~equal:Cdp.Debugger.Restart_frame.equal_result
+    ~raw:
+      "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
+let () =
+  check ~name:"Debugger.Resume.params" ~of_json:Cdp.Debugger.Resume.params_of_json
+    ~to_json:Cdp.Debugger.Resume.params_to_json ~equal:Cdp.Debugger.Resume.equal_params
+    ~raw:"{\"terminateOnResume\":true}"
+let () =
+  check ~name:"Debugger.Search_in_content.params" ~of_json:Cdp.Debugger.Search_in_content.params_of_json
+    ~to_json:Cdp.Debugger.Search_in_content.params_to_json ~equal:Cdp.Debugger.Search_in_content.equal_params
+    ~raw:"{\"scriptId\":\"sample\",\"query\":\"sample\",\"caseSensitive\":true,\"isRegex\":true}"
+let () =
+  check ~name:"Debugger.Search_in_content.result" ~of_json:Cdp.Debugger.Search_in_content.result_of_json
+    ~to_json:Cdp.Debugger.Search_in_content.result_to_json ~equal:Cdp.Debugger.Search_in_content.equal_result
+    ~raw:"{\"result\":[{\"lineNumber\":1.5,\"lineContent\":\"sample\"}]}"
+let () =
+  check ~name:"Debugger.Set_async_call_stack_depth.params"
+    ~of_json:Cdp.Debugger.Set_async_call_stack_depth.params_of_json
+    ~to_json:Cdp.Debugger.Set_async_call_stack_depth.params_to_json
+    ~equal:Cdp.Debugger.Set_async_call_stack_depth.equal_params ~raw:"{\"maxDepth\":7}"
+let () =
+  check ~name:"Debugger.Set_blackbox_execution_contexts.params"
+    ~of_json:Cdp.Debugger.Set_blackbox_execution_contexts.params_of_json
+    ~to_json:Cdp.Debugger.Set_blackbox_execution_contexts.params_to_json
+    ~equal:Cdp.Debugger.Set_blackbox_execution_contexts.equal_params ~raw:"{\"uniqueIds\":[\"sample\"]}"
+let () =
+  check ~name:"Debugger.Set_blackbox_patterns.params" ~of_json:Cdp.Debugger.Set_blackbox_patterns.params_of_json
+    ~to_json:Cdp.Debugger.Set_blackbox_patterns.params_to_json ~equal:Cdp.Debugger.Set_blackbox_patterns.equal_params
+    ~raw:"{\"patterns\":[\"sample\"],\"skipAnonymous\":true}"
+let () =
+  check ~name:"Debugger.Set_blackboxed_ranges.params" ~of_json:Cdp.Debugger.Set_blackboxed_ranges.params_of_json
+    ~to_json:Cdp.Debugger.Set_blackboxed_ranges.params_to_json ~equal:Cdp.Debugger.Set_blackboxed_ranges.equal_params
+    ~raw:"{\"scriptId\":\"sample\",\"positions\":[{\"lineNumber\":7,\"columnNumber\":7}]}"
+let () =
+  check ~name:"Debugger.Set_breakpoint.params" ~of_json:Cdp.Debugger.Set_breakpoint.params_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint.params_to_json ~equal:Cdp.Debugger.Set_breakpoint.equal_params
+    ~raw:"{\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"condition\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Set_breakpoint.result" ~of_json:Cdp.Debugger.Set_breakpoint.result_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint.result_to_json ~equal:Cdp.Debugger.Set_breakpoint.equal_result
+    ~raw:
+      "{\"breakpointId\":\"sample\",\"actualLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
+let () =
+  check ~name:"Debugger.Set_instrumentation_breakpoint.params"
+    ~of_json:Cdp.Debugger.Set_instrumentation_breakpoint.params_of_json
+    ~to_json:Cdp.Debugger.Set_instrumentation_breakpoint.params_to_json
+    ~equal:Cdp.Debugger.Set_instrumentation_breakpoint.equal_params
+    ~raw:"{\"instrumentation\":\"beforeScriptExecution\"}"
+let () =
+  check ~name:"Debugger.Set_instrumentation_breakpoint.result"
+    ~of_json:Cdp.Debugger.Set_instrumentation_breakpoint.result_of_json
+    ~to_json:Cdp.Debugger.Set_instrumentation_breakpoint.result_to_json
+    ~equal:Cdp.Debugger.Set_instrumentation_breakpoint.equal_result ~raw:"{\"breakpointId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Set_breakpoint_by_url.params" ~of_json:Cdp.Debugger.Set_breakpoint_by_url.params_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint_by_url.params_to_json ~equal:Cdp.Debugger.Set_breakpoint_by_url.equal_params
+    ~raw:
+      "{\"lineNumber\":7,\"url\":\"sample\",\"urlRegex\":\"sample\",\"scriptHash\":\"sample\",\"columnNumber\":7,\"condition\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Set_breakpoint_by_url.result" ~of_json:Cdp.Debugger.Set_breakpoint_by_url.result_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint_by_url.result_to_json ~equal:Cdp.Debugger.Set_breakpoint_by_url.equal_result
+    ~raw:"{\"breakpointId\":\"sample\",\"locations\":[{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}]}"
+let () =
+  check ~name:"Debugger.Set_breakpoint_on_function_call.params"
+    ~of_json:Cdp.Debugger.Set_breakpoint_on_function_call.params_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint_on_function_call.params_to_json
+    ~equal:Cdp.Debugger.Set_breakpoint_on_function_call.equal_params
+    ~raw:"{\"objectId\":\"sample\",\"condition\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Set_breakpoint_on_function_call.result"
+    ~of_json:Cdp.Debugger.Set_breakpoint_on_function_call.result_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoint_on_function_call.result_to_json
+    ~equal:Cdp.Debugger.Set_breakpoint_on_function_call.equal_result ~raw:"{\"breakpointId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Set_breakpoints_active.params" ~of_json:Cdp.Debugger.Set_breakpoints_active.params_of_json
+    ~to_json:Cdp.Debugger.Set_breakpoints_active.params_to_json ~equal:Cdp.Debugger.Set_breakpoints_active.equal_params
+    ~raw:"{\"active\":true}"
+let () =
+  check ~name:"Debugger.Set_pause_on_exceptions.params" ~of_json:Cdp.Debugger.Set_pause_on_exceptions.params_of_json
+    ~to_json:Cdp.Debugger.Set_pause_on_exceptions.params_to_json
+    ~equal:Cdp.Debugger.Set_pause_on_exceptions.equal_params ~raw:"{\"state\":\"none\"}"
+let () =
+  check ~name:"Debugger.Set_return_value.params" ~of_json:Cdp.Debugger.Set_return_value.params_of_json
+    ~to_json:Cdp.Debugger.Set_return_value.params_to_json ~equal:Cdp.Debugger.Set_return_value.equal_params
+    ~raw:"{\"newValue\":{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}}"
+let () =
+  check ~name:"Debugger.Set_script_source.params" ~of_json:Cdp.Debugger.Set_script_source.params_of_json
+    ~to_json:Cdp.Debugger.Set_script_source.params_to_json ~equal:Cdp.Debugger.Set_script_source.equal_params
+    ~raw:"{\"scriptId\":\"sample\",\"scriptSource\":\"sample\",\"dryRun\":true,\"allowTopFrameEditing\":true}"
+let () =
+  check ~name:"Debugger.Set_script_source.result" ~of_json:Cdp.Debugger.Set_script_source.result_of_json
+    ~to_json:Cdp.Debugger.Set_script_source.result_to_json ~equal:Cdp.Debugger.Set_script_source.equal_result
+    ~raw:
+      "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"stackChanged\":true,\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"},\"status\":\"Ok\",\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Debugger.Set_skip_all_pauses.params" ~of_json:Cdp.Debugger.Set_skip_all_pauses.params_of_json
+    ~to_json:Cdp.Debugger.Set_skip_all_pauses.params_to_json ~equal:Cdp.Debugger.Set_skip_all_pauses.equal_params
+    ~raw:"{\"skip\":true}"
+let () =
+  check ~name:"Debugger.Set_variable_value.params" ~of_json:Cdp.Debugger.Set_variable_value.params_of_json
+    ~to_json:Cdp.Debugger.Set_variable_value.params_to_json ~equal:Cdp.Debugger.Set_variable_value.equal_params
+    ~raw:
+      "{\"scopeNumber\":7,\"variableName\":\"sample\",\"newValue\":{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"},\"callFrameId\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Step_into.params" ~of_json:Cdp.Debugger.Step_into.params_of_json
+    ~to_json:Cdp.Debugger.Step_into.params_to_json ~equal:Cdp.Debugger.Step_into.equal_params
+    ~raw:
+      "{\"breakOnAsyncCall\":true,\"skipList\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}]}"
+let () =
+  check ~name:"Debugger.Step_over.params" ~of_json:Cdp.Debugger.Step_over.params_of_json
+    ~to_json:Cdp.Debugger.Step_over.params_to_json ~equal:Cdp.Debugger.Step_over.equal_params
+    ~raw:
+      "{\"skipList\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}],\"enterRanges\":[{\"scriptId\":\"sample\",\"start\":{\"lineNumber\":7,\"columnNumber\":7},\"end\":{\"lineNumber\":7,\"columnNumber\":7}}]}"
+let () =
+  check ~name:"Debugger.Breakpoint_resolved.params" ~of_json:Cdp.Debugger.Breakpoint_resolved.params_of_json
+    ~to_json:Cdp.Debugger.Breakpoint_resolved.params_to_json ~equal:Cdp.Debugger.Breakpoint_resolved.equal_params
+    ~raw:"{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}"
+let () =
+  check ~name:"Debugger.Paused.params" ~of_json:Cdp.Debugger.Paused.params_of_json
+    ~to_json:Cdp.Debugger.Paused.params_to_json ~equal:Cdp.Debugger.Paused.equal_params
+    ~raw:
+      "{\"callFrames\":[{\"callFrameId\":\"sample\",\"functionName\":\"sample\",\"functionLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"url\":\"sample\",\"scopeChain\":[{\"type\":\"global\",\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"name\":\"sample\",\"startLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"endLocation\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7},\"emptyReason\":\"no-variables\"}],\"this\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"returnValue\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"canBeRestarted\":true}],\"reason\":\"ambiguous\",\"data\":{},\"hitBreakpoints\":[\"sample\"],\"asyncStackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"asyncStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"},\"asyncCallStackTraceId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
+let () =
+  check ~name:"Debugger.Script_failed_to_parse.params" ~of_json:Cdp.Debugger.Script_failed_to_parse.params_of_json
+    ~to_json:Cdp.Debugger.Script_failed_to_parse.params_to_json ~equal:Cdp.Debugger.Script_failed_to_parse.equal_params
+    ~raw:
+      "{\"scriptId\":\"sample\",\"url\":\"sample\",\"startLine\":7,\"startColumn\":7,\"endLine\":7,\"endColumn\":7,\"executionContextId\":7,\"hash\":\"sample\",\"buildId\":\"sample\",\"executionContextAuxData\":{},\"sourceMapURL\":\"sample\",\"hasSourceURL\":true,\"isModule\":true,\"length\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"codeOffset\":7,\"scriptLanguage\":\"JavaScript\",\"embedderName\":\"sample\"}"
+let () =
+  check ~name:"Debugger.Script_parsed.params" ~of_json:Cdp.Debugger.Script_parsed.params_of_json
+    ~to_json:Cdp.Debugger.Script_parsed.params_to_json ~equal:Cdp.Debugger.Script_parsed.equal_params
+    ~raw:
+      "{\"scriptId\":\"sample\",\"url\":\"sample\",\"startLine\":7,\"startColumn\":7,\"endLine\":7,\"endColumn\":7,\"executionContextId\":7,\"hash\":\"sample\",\"buildId\":\"sample\",\"executionContextAuxData\":{},\"isLiveEdit\":true,\"sourceMapURL\":\"sample\",\"hasSourceURL\":true,\"isModule\":true,\"length\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"codeOffset\":7,\"scriptLanguage\":\"JavaScript\",\"debugSymbols\":[{\"type\":\"SourceMap\",\"externalURL\":\"sample\"}],\"embedderName\":\"sample\",\"resolvedBreakpoints\":[{\"breakpointId\":\"sample\",\"location\":{\"scriptId\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}}]}"
+let () =
+  check ~name:"Runtime.ScriptId" ~of_json:Cdp.Base.Runtime.Script_id.of_json ~to_json:Cdp.Base.Runtime.Script_id.to_json
+    ~equal:Cdp.Base.Runtime.Script_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Runtime.SerializationOptions" ~of_json:Cdp.Runtime.serialization_options_of_json
+    ~to_json:Cdp.Runtime.serialization_options_to_json ~equal:Cdp.Runtime.equal_serialization_options
+    ~raw:"{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}"
+let () =
+  check ~name:"Runtime.DeepSerializedValue" ~of_json:Cdp.Runtime.deep_serialized_value_of_json
+    ~to_json:Cdp.Runtime.deep_serialized_value_to_json ~equal:Cdp.Runtime.equal_deep_serialized_value
+    ~raw:"{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7}"
+let () =
+  check ~name:"Runtime.RemoteObjectId" ~of_json:Cdp.Base.Runtime.Remote_object_id.of_json
+    ~to_json:Cdp.Base.Runtime.Remote_object_id.to_json ~equal:Cdp.Base.Runtime.Remote_object_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Runtime.UnserializableValue" ~of_json:Cdp.Base.Runtime.Unserializable_value.of_json
+    ~to_json:Cdp.Base.Runtime.Unserializable_value.to_json ~equal:Cdp.Base.Runtime.Unserializable_value.equal
+    ~raw:"\"sample\""
+let () =
+  check ~name:"Runtime.RemoteObject" ~of_json:Cdp.Runtime.remote_object_of_json
+    ~to_json:Cdp.Runtime.remote_object_to_json ~equal:Cdp.Runtime.equal_remote_object
+    ~raw:
+      "{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}"
+let () =
+  check ~name:"Runtime.CustomPreview" ~of_json:Cdp.Runtime.custom_preview_of_json
+    ~to_json:Cdp.Runtime.custom_preview_to_json ~equal:Cdp.Runtime.equal_custom_preview
+    ~raw:"{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.ObjectPreview" ~of_json:Cdp.Runtime.object_preview_of_json
+    ~to_json:Cdp.Runtime.object_preview_to_json ~equal:Cdp.Runtime.equal_object_preview
+    ~raw:
+      "{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]}"
+let () =
+  check ~name:"Runtime.PropertyPreview" ~of_json:Cdp.Runtime.property_preview_of_json
+    ~to_json:Cdp.Runtime.property_preview_to_json ~equal:Cdp.Runtime.equal_property_preview
+    ~raw:
+      "{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"valuePreview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[]},\"subtype\":\"array\"}"
+let () =
+  check ~name:"Runtime.EntryPreview" ~of_json:Cdp.Runtime.entry_preview_of_json
+    ~to_json:Cdp.Runtime.entry_preview_to_json ~equal:Cdp.Runtime.equal_entry_preview
+    ~raw:
+      "{\"key\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}],\"entries\":[]},\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}],\"entries\":[]}}"
+let () =
+  check ~name:"Runtime.PropertyDescriptor" ~of_json:Cdp.Runtime.property_descriptor_of_json
+    ~to_json:Cdp.Runtime.property_descriptor_to_json ~equal:Cdp.Runtime.equal_property_descriptor
+    ~raw:
+      "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"writable\":true,\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"configurable\":true,\"enumerable\":true,\"wasThrown\":true,\"isOwn\":true,\"symbol\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
+let () =
+  check ~name:"Runtime.InternalPropertyDescriptor" ~of_json:Cdp.Runtime.internal_property_descriptor_of_json
+    ~to_json:Cdp.Runtime.internal_property_descriptor_to_json ~equal:Cdp.Runtime.equal_internal_property_descriptor
+    ~raw:
+      "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
+let () =
+  check ~name:"Runtime.PrivatePropertyDescriptor" ~of_json:Cdp.Runtime.private_property_descriptor_of_json
+    ~to_json:Cdp.Runtime.private_property_descriptor_to_json ~equal:Cdp.Runtime.equal_private_property_descriptor
+    ~raw:
+      "{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
+let () =
+  check ~name:"Runtime.CallArgument" ~of_json:Cdp.Runtime.call_argument_of_json
+    ~to_json:Cdp.Runtime.call_argument_to_json ~equal:Cdp.Runtime.equal_call_argument
+    ~raw:"{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.ExecutionContextId" ~of_json:Cdp.Base.Runtime.Execution_context_id.of_json
+    ~to_json:Cdp.Base.Runtime.Execution_context_id.to_json ~equal:Cdp.Base.Runtime.Execution_context_id.equal ~raw:"7"
+let () =
+  check ~name:"Runtime.ExecutionContextDescription" ~of_json:Cdp.Runtime.execution_context_description_of_json
+    ~to_json:Cdp.Runtime.execution_context_description_to_json ~equal:Cdp.Runtime.equal_execution_context_description
+    ~raw:"{\"id\":7,\"origin\":\"sample\",\"name\":\"sample\",\"uniqueId\":\"sample\",\"auxData\":{}}"
+let () =
+  check ~name:"Runtime.ExceptionDetails" ~of_json:Cdp.Runtime.exception_details_of_json
+    ~to_json:Cdp.Runtime.exception_details_to_json ~equal:Cdp.Runtime.equal_exception_details
+    ~raw:
+      "{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}"
+let () =
+  check ~name:"Runtime.Timestamp" ~of_json:Cdp.Base.Runtime.Timestamp.of_json
+    ~to_json:Cdp.Base.Runtime.Timestamp.to_json ~equal:Cdp.Base.Runtime.Timestamp.equal ~raw:"1.5"
+let () =
+  check ~name:"Runtime.TimeDelta" ~of_json:Cdp.Base.Runtime.Time_delta.of_json
+    ~to_json:Cdp.Base.Runtime.Time_delta.to_json ~equal:Cdp.Base.Runtime.Time_delta.equal ~raw:"1.5"
+let () =
+  check ~name:"Runtime.CallFrame" ~of_json:Cdp.Runtime.call_frame_of_json ~to_json:Cdp.Runtime.call_frame_to_json
+    ~equal:Cdp.Runtime.equal_call_frame
+    ~raw:"{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}"
+let () =
+  check ~name:"Runtime.StackTrace" ~of_json:Cdp.Runtime.stack_trace_of_json ~to_json:Cdp.Runtime.stack_trace_to_json
+    ~equal:Cdp.Runtime.equal_stack_trace
+    ~raw:
+      "{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}}"
+let () =
+  check ~name:"Runtime.UniqueDebuggerId" ~of_json:Cdp.Base.Runtime.Unique_debugger_id.of_json
+    ~to_json:Cdp.Base.Runtime.Unique_debugger_id.to_json ~equal:Cdp.Base.Runtime.Unique_debugger_id.equal
+    ~raw:"\"sample\""
+let () =
+  check ~name:"Runtime.StackTraceId" ~of_json:Cdp.Runtime.stack_trace_id_of_json
+    ~to_json:Cdp.Runtime.stack_trace_id_to_json ~equal:Cdp.Runtime.equal_stack_trace_id
+    ~raw:"{\"id\":\"sample\",\"debuggerId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Await_promise.params" ~of_json:Cdp.Runtime.Await_promise.params_of_json
+    ~to_json:Cdp.Runtime.Await_promise.params_to_json ~equal:Cdp.Runtime.Await_promise.equal_params
+    ~raw:"{\"promiseObjectId\":\"sample\",\"returnByValue\":true,\"generatePreview\":true}"
+let () =
+  check ~name:"Runtime.Await_promise.result" ~of_json:Cdp.Runtime.Await_promise.result_of_json
+    ~to_json:Cdp.Runtime.Await_promise.result_to_json ~equal:Cdp.Runtime.Await_promise.equal_result
+    ~raw:
+      "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Call_function_on.params" ~of_json:Cdp.Runtime.Call_function_on.params_of_json
+    ~to_json:Cdp.Runtime.Call_function_on.params_to_json ~equal:Cdp.Runtime.Call_function_on.equal_params
+    ~raw:
+      "{\"functionDeclaration\":\"sample\",\"objectId\":\"sample\",\"arguments\":[{\"value\":{},\"unserializableValue\":\"sample\",\"objectId\":\"sample\"}],\"silent\":true,\"returnByValue\":true,\"generatePreview\":true,\"userGesture\":true,\"awaitPromise\":true,\"executionContextId\":7,\"objectGroup\":\"sample\",\"throwOnSideEffect\":true,\"uniqueContextId\":\"sample\",\"serializationOptions\":{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}}"
+let () =
+  check ~name:"Runtime.Call_function_on.result" ~of_json:Cdp.Runtime.Call_function_on.result_of_json
+    ~to_json:Cdp.Runtime.Call_function_on.result_to_json ~equal:Cdp.Runtime.Call_function_on.equal_result
+    ~raw:
+      "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Compile_script.params" ~of_json:Cdp.Runtime.Compile_script.params_of_json
+    ~to_json:Cdp.Runtime.Compile_script.params_to_json ~equal:Cdp.Runtime.Compile_script.equal_params
+    ~raw:"{\"expression\":\"sample\",\"sourceURL\":\"sample\",\"persistScript\":true,\"executionContextId\":7}"
+let () =
+  check ~name:"Runtime.Compile_script.result" ~of_json:Cdp.Runtime.Compile_script.result_of_json
+    ~to_json:Cdp.Runtime.Compile_script.result_to_json ~equal:Cdp.Runtime.Compile_script.equal_result
+    ~raw:
+      "{\"scriptId\":\"sample\",\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Evaluate.params" ~of_json:Cdp.Runtime.Evaluate.params_of_json
+    ~to_json:Cdp.Runtime.Evaluate.params_to_json ~equal:Cdp.Runtime.Evaluate.equal_params
+    ~raw:
+      "{\"expression\":\"sample\",\"objectGroup\":\"sample\",\"includeCommandLineAPI\":true,\"silent\":true,\"contextId\":7,\"returnByValue\":true,\"generatePreview\":true,\"userGesture\":true,\"awaitPromise\":true,\"throwOnSideEffect\":true,\"timeout\":1.5,\"disableBreaks\":true,\"replMode\":true,\"allowUnsafeEvalBlockedByCSP\":true,\"uniqueContextId\":\"sample\",\"serializationOptions\":{\"serialization\":\"deep\",\"maxDepth\":7,\"additionalParameters\":{}}}"
+let () =
+  check ~name:"Runtime.Evaluate.result" ~of_json:Cdp.Runtime.Evaluate.result_of_json
+    ~to_json:Cdp.Runtime.Evaluate.result_to_json ~equal:Cdp.Runtime.Evaluate.equal_result
+    ~raw:
+      "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Get_isolate_id.result" ~of_json:Cdp.Runtime.Get_isolate_id.result_of_json
+    ~to_json:Cdp.Runtime.Get_isolate_id.result_to_json ~equal:Cdp.Runtime.Get_isolate_id.equal_result
+    ~raw:"{\"id\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Get_heap_usage.result" ~of_json:Cdp.Runtime.Get_heap_usage.result_of_json
+    ~to_json:Cdp.Runtime.Get_heap_usage.result_to_json ~equal:Cdp.Runtime.Get_heap_usage.equal_result
+    ~raw:"{\"usedSize\":1.5,\"totalSize\":1.5,\"embedderHeapUsedSize\":1.5,\"backingStorageSize\":1.5}"
+let () =
+  check ~name:"Runtime.Get_properties.params" ~of_json:Cdp.Runtime.Get_properties.params_of_json
+    ~to_json:Cdp.Runtime.Get_properties.params_to_json ~equal:Cdp.Runtime.Get_properties.equal_params
+    ~raw:
+      "{\"objectId\":\"sample\",\"ownProperties\":true,\"accessorPropertiesOnly\":true,\"generatePreview\":true,\"nonIndexedPropertiesOnly\":true}"
+let () =
+  check ~name:"Runtime.Get_properties.result" ~of_json:Cdp.Runtime.Get_properties.result_of_json
+    ~to_json:Cdp.Runtime.Get_properties.result_to_json ~equal:Cdp.Runtime.Get_properties.equal_result
+    ~raw:
+      "{\"result\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"writable\":true,\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"configurable\":true,\"enumerable\":true,\"wasThrown\":true,\"isOwn\":true,\"symbol\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"internalProperties\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"privateProperties\":[{\"name\":\"sample\",\"value\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"get\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"set\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}],\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Global_lexical_scope_names.params" ~of_json:Cdp.Runtime.Global_lexical_scope_names.params_of_json
+    ~to_json:Cdp.Runtime.Global_lexical_scope_names.params_to_json
+    ~equal:Cdp.Runtime.Global_lexical_scope_names.equal_params ~raw:"{\"executionContextId\":7}"
+let () =
+  check ~name:"Runtime.Global_lexical_scope_names.result" ~of_json:Cdp.Runtime.Global_lexical_scope_names.result_of_json
+    ~to_json:Cdp.Runtime.Global_lexical_scope_names.result_to_json
+    ~equal:Cdp.Runtime.Global_lexical_scope_names.equal_result ~raw:"{\"names\":[\"sample\"]}"
+let () =
+  check ~name:"Runtime.Query_objects.params" ~of_json:Cdp.Runtime.Query_objects.params_of_json
+    ~to_json:Cdp.Runtime.Query_objects.params_to_json ~equal:Cdp.Runtime.Query_objects.equal_params
+    ~raw:"{\"prototypeObjectId\":\"sample\",\"objectGroup\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Query_objects.result" ~of_json:Cdp.Runtime.Query_objects.result_of_json
+    ~to_json:Cdp.Runtime.Query_objects.result_to_json ~equal:Cdp.Runtime.Query_objects.equal_result
+    ~raw:
+      "{\"objects\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}}"
+let () =
+  check ~name:"Runtime.Release_object.params" ~of_json:Cdp.Runtime.Release_object.params_of_json
+    ~to_json:Cdp.Runtime.Release_object.params_to_json ~equal:Cdp.Runtime.Release_object.equal_params
+    ~raw:"{\"objectId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Release_object_group.params" ~of_json:Cdp.Runtime.Release_object_group.params_of_json
+    ~to_json:Cdp.Runtime.Release_object_group.params_to_json ~equal:Cdp.Runtime.Release_object_group.equal_params
+    ~raw:"{\"objectGroup\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Run_script.params" ~of_json:Cdp.Runtime.Run_script.params_of_json
+    ~to_json:Cdp.Runtime.Run_script.params_to_json ~equal:Cdp.Runtime.Run_script.equal_params
+    ~raw:
+      "{\"scriptId\":\"sample\",\"executionContextId\":7,\"objectGroup\":\"sample\",\"silent\":true,\"includeCommandLineAPI\":true,\"returnByValue\":true,\"generatePreview\":true,\"awaitPromise\":true}"
+let () =
+  check ~name:"Runtime.Run_script.result" ~of_json:Cdp.Runtime.Run_script.result_of_json
+    ~to_json:Cdp.Runtime.Run_script.result_to_json ~equal:Cdp.Runtime.Run_script.equal_result
+    ~raw:
+      "{\"result\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Set_async_call_stack_depth.params" ~of_json:Cdp.Runtime.Set_async_call_stack_depth.params_of_json
+    ~to_json:Cdp.Runtime.Set_async_call_stack_depth.params_to_json
+    ~equal:Cdp.Runtime.Set_async_call_stack_depth.equal_params ~raw:"{\"maxDepth\":7}"
+let () =
+  check ~name:"Runtime.Set_custom_object_formatter_enabled.params"
+    ~of_json:Cdp.Runtime.Set_custom_object_formatter_enabled.params_of_json
+    ~to_json:Cdp.Runtime.Set_custom_object_formatter_enabled.params_to_json
+    ~equal:Cdp.Runtime.Set_custom_object_formatter_enabled.equal_params ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Runtime.Set_max_call_stack_size_to_capture.params"
+    ~of_json:Cdp.Runtime.Set_max_call_stack_size_to_capture.params_of_json
+    ~to_json:Cdp.Runtime.Set_max_call_stack_size_to_capture.params_to_json
+    ~equal:Cdp.Runtime.Set_max_call_stack_size_to_capture.equal_params ~raw:"{\"size\":7}"
+let () =
+  check ~name:"Runtime.Add_binding.params" ~of_json:Cdp.Runtime.Add_binding.params_of_json
+    ~to_json:Cdp.Runtime.Add_binding.params_to_json ~equal:Cdp.Runtime.Add_binding.equal_params
+    ~raw:"{\"name\":\"sample\",\"executionContextId\":7,\"executionContextName\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Remove_binding.params" ~of_json:Cdp.Runtime.Remove_binding.params_of_json
+    ~to_json:Cdp.Runtime.Remove_binding.params_to_json ~equal:Cdp.Runtime.Remove_binding.equal_params
+    ~raw:"{\"name\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Get_exception_details.params" ~of_json:Cdp.Runtime.Get_exception_details.params_of_json
+    ~to_json:Cdp.Runtime.Get_exception_details.params_to_json ~equal:Cdp.Runtime.Get_exception_details.equal_params
+    ~raw:"{\"errorObjectId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Get_exception_details.result" ~of_json:Cdp.Runtime.Get_exception_details.result_of_json
+    ~to_json:Cdp.Runtime.Get_exception_details.result_to_json ~equal:Cdp.Runtime.Get_exception_details.equal_result
+    ~raw:
+      "{\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Binding_called.params" ~of_json:Cdp.Runtime.Binding_called.params_of_json
+    ~to_json:Cdp.Runtime.Binding_called.params_to_json ~equal:Cdp.Runtime.Binding_called.equal_params
+    ~raw:"{\"name\":\"sample\",\"payload\":\"sample\",\"executionContextId\":7}"
+let () =
+  check ~name:"Runtime.Console_api_called.params" ~of_json:Cdp.Runtime.Console_api_called.params_of_json
+    ~to_json:Cdp.Runtime.Console_api_called.params_to_json ~equal:Cdp.Runtime.Console_api_called.equal_params
+    ~raw:
+      "{\"type\":\"log\",\"args\":[{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}],\"executionContextId\":7,\"timestamp\":1.5,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"context\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Exception_revoked.params" ~of_json:Cdp.Runtime.Exception_revoked.params_of_json
+    ~to_json:Cdp.Runtime.Exception_revoked.params_to_json ~equal:Cdp.Runtime.Exception_revoked.equal_params
+    ~raw:"{\"reason\":\"sample\",\"exceptionId\":7}"
+let () =
+  check ~name:"Runtime.Exception_thrown.params" ~of_json:Cdp.Runtime.Exception_thrown.params_of_json
+    ~to_json:Cdp.Runtime.Exception_thrown.params_to_json ~equal:Cdp.Runtime.Exception_thrown.equal_params
+    ~raw:
+      "{\"timestamp\":1.5,\"exceptionDetails\":{\"exceptionId\":7,\"text\":\"sample\",\"lineNumber\":7,\"columnNumber\":7,\"scriptId\":\"sample\",\"url\":\"sample\",\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"exception\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"executionContextId\":7,\"exceptionMetaData\":{}}}"
+let () =
+  check ~name:"Runtime.Execution_context_created.params" ~of_json:Cdp.Runtime.Execution_context_created.params_of_json
+    ~to_json:Cdp.Runtime.Execution_context_created.params_to_json
+    ~equal:Cdp.Runtime.Execution_context_created.equal_params
+    ~raw:"{\"context\":{\"id\":7,\"origin\":\"sample\",\"name\":\"sample\",\"uniqueId\":\"sample\",\"auxData\":{}}}"
+let () =
+  check ~name:"Runtime.Execution_context_destroyed.params"
+    ~of_json:Cdp.Runtime.Execution_context_destroyed.params_of_json
+    ~to_json:Cdp.Runtime.Execution_context_destroyed.params_to_json
+    ~equal:Cdp.Runtime.Execution_context_destroyed.equal_params
+    ~raw:"{\"executionContextId\":7,\"executionContextUniqueId\":\"sample\"}"
+let () =
+  check ~name:"Runtime.Inspect_requested.params" ~of_json:Cdp.Runtime.Inspect_requested.params_of_json
+    ~to_json:Cdp.Runtime.Inspect_requested.params_to_json ~equal:Cdp.Runtime.Inspect_requested.equal_params
+    ~raw:
+      "{\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"hints\":{},\"executionContextId\":7}"
 
-let () =
-  match !failures with
-  | 0 -> print_endline "all roundtrip tests passed"
-  | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+let () = Check_failures.report ()

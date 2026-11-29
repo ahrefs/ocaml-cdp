@@ -3,6 +3,9 @@
    - an array gets one element, or [] when the element type is being built already
    - re-entering a type through a required non-array field cannot end. it fails and the caller skips the type *)
 
+(* building this type needs the same type again through a required field: Demo.Chain *)
+exception Required_field_cycle of string
+
 let of_enum_values values : Yojson.Safe.t =
   match values with
   | first :: _rest -> `String first
@@ -24,11 +27,13 @@ let rec of_type_expr ~type_index ~visiting (type_expr : Model.Type_expr.t) : Yoj
 
 and of_named ~type_index ~visiting (type_ref : Model.Type_ref.t) : Yojson.Safe.t =
   (match is_visiting ~visiting type_ref with
-  | true -> failwith (Printf.sprintf "cdp-gen: required-field cycle through %s.%s" type_ref.domain type_ref.id)
-  | false -> ());
+  | false -> ()
+  | true ->
+    raise
+      (Required_field_cycle (Printf.sprintf "cdp-gen: required-field cycle through %s.%s" type_ref.domain type_ref.id)));
   match Model.Type_index.find type_index type_ref with
-  | None -> failwith (Printf.sprintf "cdp-gen: sample synthesis: unknown type %s.%s" type_ref.domain type_ref.id)
   | Some type_def -> of_type_def ~type_index ~visiting:(type_ref :: visiting) type_def
+  | None -> failwith (Printf.sprintf "cdp-gen: sample synthesis: unknown type %s.%s" type_ref.domain type_ref.id)
 
 and of_type_def ~type_index ~visiting (type_def : Model.Type_def.t) : Yojson.Safe.t =
   match type_def.shape with
@@ -62,4 +67,4 @@ and of_property ~type_index ~visiting (property : Model.Property.t) =
   | true ->
   match build_value () with
   | value -> Some (property.name, value)
-  | exception Failure _no_finite_sample -> None
+  | exception Required_field_cycle _no_finite_sample -> None
