@@ -55,12 +55,6 @@ let request ~id ?session ~name ~params () : Cdp_json.t =
 let build_request ~id ?session (command : _ Cdp_command.t) : Cdp_json.t =
   request ~id ?session ~name:command.name ~params:command.params ()
 
-(* the message as JSON text for an error message, or a placeholder when it holds infinity *)
-let quote_message (json : Cdp_json.t) =
-  match Yojson.Basic.to_string json with
-  | text -> text
-  | exception Yojson.Json_error _not_printable -> "<JSON with a non-finite number>"
-
 let parse (json : Cdp_json.t) : (incoming, string) result =
   let member = Yojson.Basic.Util.member in
   let session_of json =
@@ -73,7 +67,7 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
     let code =
       match member "code" error_json with
       | `Int code -> Some code
-      | `Float code when Float.is_integer code && Float.of_int min_int <= code && code < Float.of_int max_int ->
+      | `Float code when Float.is_integer code && Float.of_int min_int <= code && code < -.Float.of_int min_int ->
         Some (int_of_float code)
       | _not_a_whole_number -> None
     in
@@ -88,7 +82,7 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
   in
   match member "id" json, member "method" json with
   | exception Yojson.Basic.Util.Type_error (_reason, _value) ->
-    Error ("cdp: message is not a JSON object: " ^ quote_message json)
+    Error ("cdp: message is not a JSON object: " ^ Cdp_json.show json)
   | `Int id, `Null ->
     let session = session_of json in
     (match member "error" json with
@@ -102,7 +96,7 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
       let reason = "the error needs a whole-number code and a string message" in
       Ok (Malformed_response { id; session; reason; raw_error = error_json }))
   | `Null, `String name -> Ok (Event { name; params = member "params" json; session = session_of json })
-  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ quote_message json)
+  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ Cdp_json.show json)
 
 (* raw websocket text to a message, Chrome's JSON quirks repaired first; a transport needs only this *)
 let parse_string raw : (incoming, string) result =

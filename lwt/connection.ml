@@ -25,9 +25,7 @@ let () =
     | Protocol_error { code; message; data = _extra } ->
       Some (Printf.sprintf "Cdp_lwt.Connection.Protocol_error: %d %s" code message)
     | Malformed_reply { id; session = _; reason; raw_error } ->
-      Some
-        (Printf.sprintf "Cdp_lwt.Connection.Malformed_reply: call %d: %s: %s" id reason
-           (Cdp.Envelope.quote_message raw_error))
+      Some (Printf.sprintf "Cdp_lwt.Connection.Malformed_reply: call %d: %s: %s" id reason (Cdp.Json.show raw_error))
     | Session_detached session ->
       Some ("Cdp_lwt.Connection.Session_detached: " ^ Cdp.Target.Session_id.to_string session)
     | _other_exception -> None)

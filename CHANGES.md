@@ -1,5 +1,9 @@
 # Unreleased
 
+- `cdp`: `Cdp_json.show`, and so every derived `show` and `pp`, prints an
+  infinite or NaN number as `"inf"`, `"-inf"` or `"nan"` instead of raising.
+  Yojson 3 refuses to print them, and Chrome messages can hold them (`1e400`).
+
 - `cdp`, `cdp-gen`, `cdp-lwt`: need yojson 3.0 or later. Older versions have
   JSON shapes the glue does not handle.
 

@@ -513,4 +513,19 @@ let () =
     Lwt.return_unit
     end
 
+let () =
+  let malformed =
+    {
+      Cdp.Envelope.id = 1;
+      session = None;
+      reason = "the error needs a whole-number code and a string message";
+      raw_error = `Assoc [ "message", `String "boom"; "data", `Float infinity ];
+    }
+  in
+  assert (
+    String.equal
+      (Printexc.to_string (Cdp_lwt.Connection.Malformed_reply malformed))
+      {|Cdp_lwt.Connection.Malformed_reply: call 1: the error needs a whole-number code and a string message: {"message":"boom","data":"inf"}|});
+  pass "a Malformed_reply with an infinite number still prints the error message"
+
 let () = print_endline "all connection tests passed"

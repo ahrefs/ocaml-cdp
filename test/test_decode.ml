@@ -166,4 +166,16 @@ let () =
   assert (Float.is_nan (Cdp.Network.Monotonic_time.to_float params.timestamp));
   pass "null in a number field decodes as nan"
 
+let () =
+  assert (String.equal (Cdp.Json.show (`Float infinity)) {|"inf"|});
+  assert (String.equal (Cdp.Json.show (`Float Float.nan)) {|"nan"|});
+  assert (String.equal (Cdp.Json.show (`Float (0. /. 0.))) {|"nan"|});
+  let long_array = `List (List.init 1_000_000 (fun index -> `Int index)) in
+  assert (String.length (Cdp.Json.show long_array) > 1_000_000);
+  assert (
+    String.equal
+      (Cdp.Json.show (`Assoc [ "size", `List [ `Float Float.neg_infinity; `Int 1 ] ]))
+      {|{"size":["-inf",1]}|});
+  pass "show prints infinite and NaN numbers as text instead of raising"
+
 let () = print_endline "all tests passed"
