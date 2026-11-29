@@ -35,7 +35,14 @@
                             -- copies of the hand-written glue in gen/glue/,
                                so the output compiles on its own *)
 
-open Cdp_gen
+module Dependencies = Cdp_gen.Dependencies
+module Emit = Cdp_gen.Emit
+module Fetch = Cdp_gen.Fetch
+module Glue = Cdp_gen.Glue
+module Model = Cdp_gen.Model
+module Naming = Cdp_gen.Naming
+module Output_dir = Cdp_gen.Output_dir
+module Roundtrip = Cdp_gen.Roundtrip
 
 module Protocol : sig
   type t = private {
