@@ -5,6 +5,9 @@
 (** Chrome answered the command with an error. *)
 exception Protocol_error of Cdp.Envelope.error
 
+(** Chrome answered the command, but its error could not be read; carries the raw error. *)
+exception Malformed_reply of Cdp.Envelope.malformed_response
+
 (** The transport closed; in-flight calls and event waits fail with this. A transport that died with its own error (like
     [Curl_transport.Message_too_large]) delivers that error instead. *)
 exception Connection_closed
@@ -21,6 +24,8 @@ let () =
     | Call_timeout command_name -> Some ("Cdp_lwt.Connection.Call_timeout: " ^ command_name)
     | Protocol_error { code; message; data = _extra } ->
       Some (Printf.sprintf "Cdp_lwt.Connection.Protocol_error: %d %s" code message)
+    | Malformed_reply { id; session = _; reason; raw_error } ->
+      Some (Printf.sprintf "Cdp_lwt.Connection.Malformed_reply: call %d: %s: %s" id reason (Cdp.Json.show raw_error))
     | Session_detached session ->
       Some ("Cdp_lwt.Connection.Session_detached: " ^ Cdp.Target.Session_id.to_string session)
     | _other_exception -> None)
@@ -29,6 +34,7 @@ let () =
 type outcome =
   | Result of Cdp_json.t
   | Protocol_failure of Cdp.Envelope.error
+  | Malformed_failure of Cdp.Envelope.malformed_response
   | Died of exn
 
 type event_waiter = {
@@ -142,27 +148,15 @@ let rec read_loop connection =
   | exception transport_failure -> stop connection ~failure:transport_failure
   | None -> stop connection ~failure:Connection_closed
   | Some raw ->
-    (* unpaired surrogates must be repaired BEFORE parsing *)
-    let repaired = Cdp.Json.repair_lone_surrogates raw in
-    let parsed =
-      match Yojson.Basic.from_string repaired with
-      | json -> Some json
-      | exception Yojson.Json_error _strict_parser_rejected ->
-      (* integers past OCaml's 63 bits: the tolerant reparse carries them as floats *)
-      match Yojson.Safe.from_string repaired with
-      | json -> Some (Cdp.Json.basic_of_safe json)
-      | exception Yojson.Json_error _still_malformed -> None
-    in
     (try
-       match parsed with
-       | None -> () (* not JSON: ignore, keep the connection alive *)
-       | Some json ->
-       match Cdp.Envelope.parse json with
-       | Error _classification_error -> () (* unknown shape: ignore *)
+       match Cdp.Envelope.parse_string raw with
+       | Error _not_a_cdp_message -> () (* not JSON or an unknown shape: ignore, keep the connection alive *)
        | Ok (Response { id; outcome = Ok result_json; session = _ignored }) ->
          handle_response connection ~id ~outcome:(Result result_json)
        | Ok (Response { id; outcome = Error protocol_error; session = _ignored }) ->
          handle_response connection ~id ~outcome:(Protocol_failure protocol_error)
+       | Ok (Malformed_response malformed) ->
+         handle_response connection ~id:malformed.id ~outcome:(Malformed_failure malformed)
        | Ok (Event { name; params; session }) ->
          (match name with
          | "Target.detachedFromTarget" -> handle_detach connection ~params
@@ -211,6 +205,7 @@ let is_closed connection =
     - [session]: target one attached session.
     - [timeout]: seconds to wait, 180 by default; pass [Float.infinity] to wait forever. On expiry raises
       {!Call_timeout} and drops the late response. Failures: {!Protocol_error} — Chrome answered with an error;
+      {!Malformed_reply} — Chrome answered with an error that could not be read;
       {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
       transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
       forgets the command. *)
@@ -228,6 +223,7 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
           match outcome with
           | Died failure -> Lwt.wakeup_later_exn resolve_result failure
           | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
+          | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
           | Result result_json ->
           match command.Cdp.Command.parse result_json with
           | parsed -> Lwt.wakeup_later resolve_result parsed

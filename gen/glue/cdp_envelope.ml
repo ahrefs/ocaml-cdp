@@ -1,5 +1,8 @@
 (* edit gen/glue/, not lib/: generate overwrites the lib/ copy *)
 
+(* the generated files next to this one build with warnings off; this hand-written file keeps them on *)
+[@@@ocaml.warning "+a-4-40-41-42-44-45-70"]
+
 (* The CDP wire envelope. Outgoing requests are JSON objects
    {id, method, params?, sessionId?}; incoming messages are either responses
    {id, result | error, sessionId?} or events {method, params?, sessionId?}.
@@ -12,12 +15,21 @@ type error = {
   data : Cdp_json.t option;
 }
 
+(* an answer to call [id] whose "error" cannot be read; the transport fails that call with it *)
+type malformed_response = {
+  id : int;
+  session : string option;
+  reason : string; (* "the error is not a JSON object" *)
+  raw_error : Cdp_json.t; (* exactly what came under "error" *)
+}
+
 type incoming =
   | Response of {
       id : int;
       outcome : (Cdp_json.t, error) result;
       session : string option;
     }
+  | Malformed_response of malformed_response
   | Event of {
       name : string;
       params : Cdp_json.t;
@@ -45,36 +57,59 @@ let build_request ~id ?session (command : _ Cdp_command.t) : Cdp_json.t =
 
 let parse (json : Cdp_json.t) : (incoming, string) result =
   let member = Yojson.Basic.Util.member in
-  let malformed_error () = Error ("cdp: malformed error object: " ^ Yojson.Basic.to_string json) in
   let session_of json =
     match member "sessionId" json with
     | `String session_id -> Some session_id
     | _absent -> None
   in
-  (* the error code is an integer, but tolerate servers sending it as a float *)
-  let error_fields error_json =
-    match member "code" error_json, member "message" error_json with
-    | `Int code, `String message -> Some (code, message)
-    | `Float code, `String message -> Some (int_of_float code, message)
-    | _malformed -> None
+  (* the code is an integer; a server may write a whole number as a float, like -32000.0 *)
+  let read_error error_json =
+    let code =
+      match member "code" error_json with
+      | `Int code -> Some code
+      | `Float code when Float.is_integer code && Float.of_int min_int <= code && code < -.Float.of_int min_int ->
+        Some (int_of_float code)
+      | _not_a_whole_number -> None
+    in
+    let data =
+      match member "data" error_json with
+      | `Null -> None
+      | payload -> Some payload
+    in
+    match code, member "message" error_json with
+    | Some code, `String message -> Some { code; message; data }
+    | _unreadable -> None
   in
   match member "id" json, member "method" json with
   | exception Yojson.Basic.Util.Type_error (_reason, _value) ->
-    Error ("cdp: message is not a JSON object: " ^ Yojson.Basic.to_string json)
+    Error ("cdp: message is not a JSON object: " ^ Cdp_json.show json)
   | `Int id, `Null ->
     let session = session_of json in
     (match member "error" json with
     | `Null -> Ok (Response { id; outcome = Ok (member "result" json); session })
-    | error_json ->
-    match error_fields error_json with
-    | exception Yojson.Basic.Util.Type_error (_reason, _value) -> malformed_error ()
-    | None -> malformed_error ()
-    | Some (code, message) ->
-      let data =
-        match member "data" error_json with
-        | `Null -> None
-        | payload -> Some payload
-      in
-      Ok (Response { id; outcome = Error { code; message; data }; session }))
+    | (`Bool _ | `Float _ | `Int _ | `List _ | `String _) as raw_error ->
+      Ok (Malformed_response { id; session; reason = "the error is not a JSON object"; raw_error })
+    | `Assoc _ as error_json ->
+    match read_error error_json with
+    | Some error -> Ok (Response { id; outcome = Error error; session })
+    | None ->
+      let reason = "the error needs a whole-number code and a string message" in
+      Ok (Malformed_response { id; session; reason; raw_error = error_json }))
   | `Null, `String name -> Ok (Event { name; params = member "params" json; session = session_of json })
-  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ Yojson.Basic.to_string json)
+  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ Cdp_json.show json)
+
+(* raw websocket text to a message, Chrome's JSON quirks repaired first; a transport needs only this *)
+let parse_string raw : (incoming, string) result =
+  let repaired = Cdp_json.repair_lone_surrogates raw in
+  let parsed =
+    match Yojson.Basic.from_string repaired with
+    | json -> Ok json
+    | exception Yojson.Json_error _strict_parser_rejected ->
+    (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
+    match Yojson.Safe.from_string repaired with
+    | json -> Ok (Cdp_json.basic_of_safe json)
+    | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
+  in
+  match parsed with
+  | Error reason -> Error reason
+  | Ok json -> parse json

@@ -1,5 +1,8 @@
 (* edit gen/glue/, not lib/: generate overwrites the lib/ copy *)
 
+(* the generated files next to this one build with warnings off; this hand-written file keeps them on *)
+[@@@ocaml.warning "+a-4-40-41-42-44-45-70"]
+
 (* Hand-written JSON glue for the generated code.
    - raw JSON type
    - payload of the Other enum constructor
@@ -14,7 +17,27 @@ let to_json (value : t) : Jsonkit.t = value
 
 (* derive layer for [Cdp_json.t] fields: [@@deriving show, eq] looks these up *)
 let equal : t -> t -> bool = Yojson.Basic.equal
-let show (value : t) : string = Yojson.Basic.to_string value
+
+(* "nan", "inf" or "-inf"; Float.to_string can write "-nan" *)
+let describe_non_finite number =
+  match Float.is_nan number, Float.sign_bit number with
+  | true, _any_sign -> "nan"
+  | false, false -> "inf"
+  | false, true -> "-inf"
+
+(* infinity and NaN as text, since Yojson 3 refuses to print them as numbers; rev_map keeps long arrays off the stack *)
+let rec replace_non_finite (json : t) : t =
+  match json with
+  | `Float number when not (Float.is_finite number) -> `String (describe_non_finite number)
+  | (`Null | `Bool _ | `Int _ | `Float _ | `String _) as scalar -> scalar
+  | `List items -> `List (items |> List.rev_map replace_non_finite |> List.rev)
+  | `Assoc fields -> `Assoc (fields |> List.rev_map (fun (key, value) -> key, replace_non_finite value) |> List.rev)
+
+(* the plain printer first: copying the tree is only needed when a number is infinite or NaN *)
+let show (value : t) : string =
+  match Yojson.Basic.to_string value with
+  | text -> text
+  | exception Yojson.Json_error _non_finite_number -> value |> replace_non_finite |> Yojson.Basic.to_string
 let pp fmt (value : t) = Format.pp_print_string fmt (show value)
 
 (** A protocol [number]. JavaScript has NaN and the infinities, JSON does not, so Chrome writes them as [null].
@@ -141,8 +164,8 @@ let repair_lone_surrogates raw =
 let rec basic_of_safe (json : Yojson.Safe.t) : t =
   match json with
   | `Intlit big_integer -> `Float (float_of_string big_integer)
-  | `Assoc fields -> `Assoc (List.map (fun (key, value) -> key, basic_of_safe value) fields)
-  | `List items -> `List (List.map basic_of_safe items)
+  | `Assoc fields -> `Assoc (fields |> List.rev_map (fun (key, value) -> key, basic_of_safe value) |> List.rev)
+  | `List items -> `List (items |> List.rev_map basic_of_safe |> List.rev)
   | `Null -> `Null
   | `Bool flag -> `Bool flag
   | `Int number -> `Int number

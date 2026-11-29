@@ -494,7 +494,38 @@ let () =
     fake.inject {|{"id":1,"result":{}}|};
     let%lwt () = after_explosions in
     pass "a raising event handler is contained; the loop and other subscribers live on";
+
+    (* a broken error fails only its own call, at once; ~timeout:1. makes a regression fail fast, not hang *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let broken = Cdp_lwt.Connection.call connection ~timeout:1. get_version in
+    let fine = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    fake.inject {|{"id":1,"error":{"code":-32000}}|};
+    fake.inject {|{"id":2,"result":{}}|};
+    let%lwt () =
+      match%lwt broken with
+      | exception Cdp_lwt.Connection.Malformed_reply { id = 1; session = None; reason = _; raw_error = _ } ->
+        Lwt.return_unit
+      | _version -> failwith "a broken error must fail its call with Malformed_reply"
+    in
+    let%lwt () = fine in
+    pass "a broken error fails only its own call, at once; the other call still succeeds";
     Lwt.return_unit
     end
+
+let () =
+  let malformed =
+    {
+      Cdp.Envelope.id = 1;
+      session = None;
+      reason = "the error needs a whole-number code and a string message";
+      raw_error = `Assoc [ "message", `String "boom"; "data", `Float infinity ];
+    }
+  in
+  assert (
+    String.equal
+      (Printexc.to_string (Cdp_lwt.Connection.Malformed_reply malformed))
+      {|Cdp_lwt.Connection.Malformed_reply: call 1: the error needs a whole-number code and a string message: {"message":"boom","data":"inf"}|});
+  pass "a Malformed_reply with an infinite number still prints the error message"
 
 let () = print_endline "all connection tests passed"
