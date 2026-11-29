@@ -101,7 +101,8 @@ the recursion ends and the type is still checked.
   let () = check ~name:"Demo.Tree" ~of_json:Cdp.Demo.tree_of_json ~to_json:Cdp.Demo.tree_to_json ~equal:Cdp.Demo.equal_tree ~raw:"{\"children\":[]}"
 
 A type whose required non-array field cycles back to itself has no finite
-sample; it is skipped loudly instead of looping forever, and no check is emitted.
+sample; it is skipped instead of looping forever, no check is emitted, and roundtrip
+exits 1 so a type without a test cannot pass CI quietly.
 
   $ cat > browser.json << 'EOF3'
   > {"domains":[{"domain":"Demo","types":[
@@ -113,6 +114,8 @@ sample; it is skipped loudly instead of looping forever, and no check is emitted
   $ cdp-gen roundtrip browser.json js.json chain_out.ml Demo
   generated chain_out.ml: 0 roundtrip checks, 0 enum checks, 1 skipped
   skipped Demo.Chain: cdp-gen: required-field cycle through Demo.Chain
+  cdp-gen: the skipped types above have no roundtrip check
+  [1]
   $ grep "let () = check" chain_out.ml
   [1]
 

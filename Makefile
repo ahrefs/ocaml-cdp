@@ -88,7 +88,7 @@ check: ## Fail if lib/ or the roundtrip test does not match the generator output
 	@$(DUNE) exec gen/gen.exe -- generate \
 	  protocol/browser_protocol.json protocol/js_protocol.json _check $(DOMAINS) > /dev/null
 	@$(DUNE) exec gen/gen.exe -- roundtrip \
-	  protocol/browser_protocol.json protocol/js_protocol.json _check/test_roundtrip.ml $(DOMAINS) > /dev/null 2>&1
+	  protocol/browser_protocol.json protocol/js_protocol.json _check/test_roundtrip.ml $(DOMAINS) > /dev/null
 	@$(FMT_BIN) --inplace _check/*.ml
 	@for f in _check/*; do \
 	  base=$$(basename $$f); \
@@ -114,7 +114,7 @@ check-full: ## Generate ALL protocol domains into a throwaway project, compile t
 	$(DUNE) exec gen/gen.exe -- generate \
 	  $(FULL_CHECK_DIR)/browser_protocol.json $(FULL_CHECK_DIR)/js_protocol.json $(FULL_CHECK_DIR)/lib all
 	$(DUNE) exec gen/gen.exe -- roundtrip \
-	  $(FULL_CHECK_DIR)/browser_protocol.json $(FULL_CHECK_DIR)/js_protocol.json $(FULL_CHECK_DIR)/test/test_roundtrip.ml all 2> /dev/null
+	  $(FULL_CHECK_DIR)/browser_protocol.json $(FULL_CHECK_DIR)/js_protocol.json $(FULL_CHECK_DIR)/test/test_roundtrip.ml all
 	$(DUNE) build --root $(FULL_CHECK_DIR)
 	$(DUNE) test --root $(FULL_CHECK_DIR)
 	@rm -rf $(FULL_CHECK_DIR)

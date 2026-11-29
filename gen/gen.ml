@@ -206,9 +206,9 @@ let print_roundtrip_report ~outfile
   let print_skipped_check ({ label; reason } : Roundtrip.skipped_check) =
     Printf.eprintf "skipped %s: %s\n" label reason
   in
-  List.iter print_skipped_check skipped;
-  Printf.printf "generated %s: %d roundtrip checks, %d enum checks, %d skipped\n" outfile roundtrip_check_count
-    enum_check_count (List.length skipped)
+  Printf.printf "generated %s: %d roundtrip checks, %d enum checks, %d skipped\n%!" outfile roundtrip_check_count
+    enum_check_count (List.length skipped);
+  List.iter print_skipped_check skipped
 
 (* tests the same Library that generate writes to lib/ *)
 let roundtrip ~protocol_files ~outfile ~domains_arg =
@@ -218,7 +218,11 @@ let roundtrip ~protocol_files ~outfile ~domains_arg =
     Roundtrip.emit ~revision:protocol.revision ~type_index:protocol.type_index ~codecs:library.codecs
   in
   Output_dir.write_file outfile roundtrip_test.contents;
-  print_roundtrip_report ~outfile roundtrip_test
+  print_roundtrip_report ~outfile roundtrip_test;
+  (* a skipped type has no test at all, so it must not pass quietly *)
+  match roundtrip_test.skipped with
+  | [] -> ()
+  | _skipped -> failwith "cdp-gen: the skipped types above have no roundtrip check"
 
 let run action =
   try action () with
