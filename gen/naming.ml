@@ -88,7 +88,7 @@ let camel_to_snake name =
 
 let sanitize_lower name =
   let snake = camel_to_snake name in
-  match List.mem snake keywords with
+  match List.exists (String.equal snake) keywords with
   | false -> snake
   | true -> snake ^ "_"
 

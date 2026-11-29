@@ -51,7 +51,7 @@ let remove_stale ~outdir ~(fresh : Model.Output_file.t list) =
   let is_stale name =
     String.starts_with ~prefix:"cdp_" name
     && Filename.check_suffix name ".ml"
-    && (not (List.mem name fresh_names))
+    && (not (List.exists (String.equal name) fresh_names))
     && is_generated_file (Filename.concat outdir name)
   in
   let stale_names = Sys.readdir outdir |> Array.to_list |> List.filter is_stale |> List.sort String.compare in

@@ -539,7 +539,7 @@ module Domain_selection = struct
   let contains selection domain_name =
     match selection with
     | All -> true
-    | Named names -> List.mem domain_name names
+    | Named names -> List.exists (String.equal domain_name) names
 
   (* the names the user typed that no loaded protocol file defines *)
   let find_unknown selection ~all_domains =

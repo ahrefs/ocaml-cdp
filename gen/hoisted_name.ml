@@ -21,6 +21,6 @@ let collect_domain_type_names (domain : Model.Domain.t) =
 
 let get_name_for_item_field ~domain_type_names ~item_name field =
   let name = Naming.sanitize_lower field in
-  match List.mem name domain_type_names with
+  match List.exists (String.equal name) domain_type_names with
   | false -> name
   | true -> Printf.sprintf "%s_%s" (Naming.sanitize_lower item_name) name
