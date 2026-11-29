@@ -83,4 +83,36 @@ let () =
   assert (is_error {|{"id":1,"method":"Page.enable"}|});
   pass "garbage and malformed messages are rejected, not raised"
 
+let () =
+  (match Cdp.Envelope.parse_string {|{"method":"Demo.ping","params":{"title":"\ud83d cut"}}|} with
+  | Ok (Event { name = "Demo.ping"; params = `Assoc [ ("title", `String title) ]; session = None }) ->
+    assert (String.equal title "\u{FFFD} cut")
+  | _other -> failwith "a cut emoji must arrive as the replacement character");
+  pass "parse_string repairs a cut emoji before parsing"
+
+let () =
+  (match Cdp.Envelope.parse_string {|{"id":1,"result":{"size":9223372036854775808}}|} with
+  | Ok (Response { id = 1; outcome = Ok (`Assoc [ ("size", `Float size) ]); session = None }) ->
+    assert (Float.equal size 9223372036854775808.)
+  | _other -> failwith "an integer past 63 bits must arrive as a float");
+  pass "parse_string turns an integer past 63 bits into a float"
+
+let () =
+  (match Cdp.Envelope.parse_string "not json" with
+  | Error _not_json -> ()
+  | Ok _message -> failwith "text that is not JSON must be an Error");
+  (match Cdp.Envelope.parse_string "{}" with
+  | Error _not_a_message -> ()
+  | Ok _message -> failwith "{} is JSON but not a CDP message");
+  pass "parse_string refuses text that is not JSON, and JSON that is not a message"
+
+let () =
+  (match Cdp.Envelope.parse_string "1e400" with
+  | Error _not_a_message -> ()
+  | Ok _message -> failwith "a bare infinite number is not a message");
+  (match Cdp.Envelope.parse_string {|{"id":1e400}|} with
+  | Error _not_a_message -> ()
+  | Ok _message -> failwith "an infinite id is not a message");
+  pass "parse_string returns an Error, never raises, when the message holds infinity"
+
 let () = print_endline "all envelope tests passed"

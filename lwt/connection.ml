@@ -142,23 +142,9 @@ let rec read_loop connection =
   | exception transport_failure -> stop connection ~failure:transport_failure
   | None -> stop connection ~failure:Connection_closed
   | Some raw ->
-    (* unpaired surrogates must be repaired BEFORE parsing *)
-    let repaired = Cdp.Json.repair_lone_surrogates raw in
-    let parsed =
-      match Yojson.Basic.from_string repaired with
-      | json -> Some json
-      | exception Yojson.Json_error _strict_parser_rejected ->
-      (* integers past OCaml's 63 bits: the tolerant reparse carries them as floats *)
-      match Yojson.Safe.from_string repaired with
-      | json -> Some (Cdp.Json.basic_of_safe json)
-      | exception Yojson.Json_error _still_malformed -> None
-    in
     (try
-       match parsed with
-       | None -> () (* not JSON: ignore, keep the connection alive *)
-       | Some json ->
-       match Cdp.Envelope.parse json with
-       | Error _classification_error -> () (* unknown shape: ignore *)
+       match Cdp.Envelope.parse_string raw with
+       | Error _not_a_cdp_message -> () (* not JSON or an unknown shape: ignore, keep the connection alive *)
        | Ok (Response { id; outcome = Ok result_json; session = _ignored }) ->
          handle_response connection ~id ~outcome:(Result result_json)
        | Ok (Response { id; outcome = Error protocol_error; session = _ignored }) ->

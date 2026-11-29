@@ -46,9 +46,15 @@ let request ~id ?session ~name ~params () : Cdp_json.t =
 let build_request ~id ?session (command : _ Cdp_command.t) : Cdp_json.t =
   request ~id ?session ~name:command.name ~params:command.params ()
 
+(* the message quoted in an error; Yojson refuses to print infinity, which it reads from 1e400 *)
+let quote_message (json : Cdp_json.t) =
+  match Yojson.Basic.to_string json with
+  | text -> text
+  | exception Yojson.Json_error _not_printable -> "<JSON with a non-finite number>"
+
 let parse (json : Cdp_json.t) : (incoming, string) result =
   let member = Yojson.Basic.Util.member in
-  let malformed_error () = Error ("cdp: malformed error object: " ^ Yojson.Basic.to_string json) in
+  let malformed_error () = Error ("cdp: malformed error object: " ^ quote_message json) in
   let session_of json =
     match member "sessionId" json with
     | `String session_id -> Some session_id
@@ -63,7 +69,7 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
   in
   match member "id" json, member "method" json with
   | exception Yojson.Basic.Util.Type_error (_reason, _value) ->
-    Error ("cdp: message is not a JSON object: " ^ Yojson.Basic.to_string json)
+    Error ("cdp: message is not a JSON object: " ^ quote_message json)
   | `Int id, `Null ->
     let session = session_of json in
     (match member "error" json with
@@ -80,4 +86,20 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
       in
       Ok (Response { id; outcome = Error { code; message; data }; session }))
   | `Null, `String name -> Ok (Event { name; params = member "params" json; session = session_of json })
-  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ Yojson.Basic.to_string json)
+  | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ quote_message json)
+
+(* raw websocket text to a message, Chrome's JSON quirks repaired first; a transport needs only this *)
+let parse_string raw : (incoming, string) result =
+  let repaired = Cdp_json.repair_lone_surrogates raw in
+  let parsed =
+    match Yojson.Basic.from_string repaired with
+    | json -> Ok json
+    | exception Yojson.Json_error _strict_parser_rejected ->
+    (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
+    match Yojson.Safe.from_string repaired with
+    | json -> Ok (Cdp_json.basic_of_safe json)
+    | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
+  in
+  match parsed with
+  | Error reason -> Error reason
+  | Ok json -> parse json
