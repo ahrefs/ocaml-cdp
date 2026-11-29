@@ -240,6 +240,7 @@ let () =
     let cancelled = Cdp_lwt.Connection.call connection get_version in
     let%lwt () = settle () in
     Lwt.cancel cancelled;
+    assert (Hashtbl.length connection.pending = 0);
     fake.inject
       {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
     let survivor = Cdp_lwt.Connection.call connection enable_security in
@@ -448,7 +449,8 @@ let () =
       | exception _other -> assert false
       | () -> assert false
     in
-    pass "a refused send surfaces as Connection_closed through call";
+    assert (Hashtbl.length connection.pending = 0);
+    pass "a refused send surfaces as Connection_closed through call, and leaves nothing pending";
 
     (* 25. on_event on a closed connection is a silent no-op: no exception,
        a callable no-op unsubscribe, and a handler that can never run *)
@@ -510,6 +512,31 @@ let () =
     in
     let%lwt () = fine in
     pass "a broken error fails only its own call, at once; the other call still succeeds";
+
+    (* a command with infinity or NaN in it fails at once, is never sent, and leaves nothing pending *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let expect_refused number =
+      let scale =
+        { Cdp.Command.name = "Demo.setScale"; params = Some (`Assoc [ "scale", `Float number ]); parse = ignore }
+      in
+      match%lwt Cdp_lwt.Connection.call connection ~timeout:1. scale with
+      | () -> failwith "a command with infinity or NaN in it must fail with Invalid_argument"
+      | exception Invalid_argument message ->
+        assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Demo.setScale: " message);
+        Lwt.return_unit
+    in
+    let%lwt () = expect_refused Float.infinity in
+    let%lwt () = expect_refused Float.neg_infinity in
+    let%lwt () = expect_refused Float.nan in
+    assert (!(fake.sent) = []);
+    assert (Hashtbl.length connection.pending = 0);
+    (* the 3 refused calls used ids 1 to 3 *)
+    let survivor = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    fake.inject {|{"id":4,"result":{}}|};
+    let%lwt () = survivor in
+    pass "a command with infinity or NaN in it fails at once, unsent, and the connection keeps working";
+
     Lwt.return_unit
     end
 

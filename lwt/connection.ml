@@ -205,42 +205,45 @@ let is_closed connection =
     - [session]: target one attached session.
     - [timeout]: seconds to wait, 180 by default; pass [Float.infinity] to wait forever. On expiry raises
       {!Call_timeout} and drops the late response. Failures: {!Protocol_error} — Chrome answered with an error;
-      {!Malformed_reply} — Chrome answered with an error that could not be read;
+      {!Malformed_reply} — Chrome answered with an error that could not be read; [Invalid_argument] — the command
+      holds a number JSON cannot write (infinity or NaN), so it was not sent;
       {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
       transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
       forgets the command. *)
 let call connection ?session ?(timeout = default_call_timeout) (command : 'result Cdp.Command.t) : 'result Lwt.t =
-  if is_closed connection then Lwt.fail Connection_closed
-  else begin
+  match is_closed connection with
+  | true -> Lwt.fail Connection_closed
+  | false ->
     incr connection.next_id;
     let id = !(connection.next_id) in
-    (* Lwt.task, not Lwt.wait: callers may Lwt.cancel the returned promise *)
-    let result_promise, resolve_result = Lwt.task () in
-    Lwt.on_cancel result_promise (fun () -> Hashtbl.remove connection.pending id);
-    Hashtbl.replace connection.pending id
-      ( session_to_string session,
-        fun outcome ->
-          match outcome with
-          | Died failure -> Lwt.wakeup_later_exn resolve_result failure
-          | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
-          | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
-          | Result result_json ->
-          match command.Cdp.Command.parse result_json with
-          | parsed -> Lwt.wakeup_later resolve_result parsed
-          | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure );
-    let request = Cdp.Envelope.build_request ~id ?session:(session_to_string session) command in
-    let%lwt () =
-      try%lwt connection.transport.Transport.send (Yojson.Basic.to_string request)
-      with Transport.Closed -> Lwt.fail Connection_closed
-    in
-    (* on timeout (or any failure), forget the pending entry so a very late
-     response is dropped instead of waking a dead promise *)
-    Lwt.catch
-      (fun () -> with_timeout ~timeout ~command_name:command.Cdp.Command.name result_promise)
-      (fun failure ->
-        Hashtbl.remove connection.pending id;
-        Lwt.fail failure)
-  end
+    let session_name = session_to_string session in
+    let request = Cdp.Envelope.build_request ~id ?session:session_name command in
+    (* a command holding infinity or NaN fails here, before it is registered or sent *)
+    (match Yojson.Basic.to_string request with
+    | exception Yojson.Json_error reason ->
+      Lwt.fail (Invalid_argument (Printf.sprintf "Cdp_lwt.Connection.call %s: %s" command.Cdp.Command.name reason))
+    | request_text ->
+      (* Lwt.task, not Lwt.wait: callers may Lwt.cancel the returned promise *)
+      let result_promise, resolve_result = Lwt.task () in
+      Hashtbl.replace connection.pending id
+        ( session_name,
+          fun outcome ->
+            match outcome with
+            | Died failure -> Lwt.wakeup_later_exn resolve_result failure
+            | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
+            | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
+            | Result result_json ->
+            match command.Cdp.Command.parse result_json with
+            | parsed -> Lwt.wakeup_later resolve_result parsed
+            | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure );
+      (* any failure, including a failed send, a timeout or a cancel, removes the pending entry *)
+      (try%lwt
+         match%lwt connection.transport.Transport.send request_text with
+         | exception Transport.Closed -> Lwt.fail Connection_closed
+         | () -> with_timeout ~timeout ~command_name:command.Cdp.Command.name result_promise
+       with failure ->
+         Hashtbl.remove connection.pending id;
+         Lwt.fail failure))
 
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
     then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. *)

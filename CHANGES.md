@@ -1,5 +1,12 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.call` with a command whose raw JSON holds infinity or
+  NaN (like a `Runtime.CallArgument` value; typed number fields already send
+  `null`) fails at once with `Invalid_argument "Cdp_lwt.Connection.call <command>: ..."` and
+  sends nothing. It used to fail with a raw `Yojson.Json_error` and keep the
+  call in the pending table for the life of the connection. A failed send now
+  removes the call from the pending table too.
+
 - `cdp`: `Cdp_json.show`, and so every derived `show` and `pp`, prints an
   infinite or NaN number as `"inf"`, `"-inf"` or `"nan"` instead of raising.
   Yojson 3 refuses to print them, and Chrome messages can hold them (`1e400`).
