@@ -1,5 +1,14 @@
 # Unreleased
 
+- `cdp`: an optional field of a generated protocol type that Chrome sends as
+  `null` is no longer read as missing. `{"value":null}` (for example `Runtime.evaluate "null"`) now gives
+  `` Some `Null `` and writes back as `"value":null`; an optional number sent
+  as `null` gives `Some nan`, like a required one. A field whose type cannot
+  be `null` (a string, a record, an enum) still reads a `null` as `None`.
+  Breaking: code that matched `None` for these results now gets `Some`.
+  The hand-written `Envelope.error.data` is unchanged: a `null` there is still
+  `None`.
+
 - `cdp-lwt`: `Connection.call ~timeout` now covers sending the command too,
   not only waiting for the reply. A call queued behind a big or slow send
   used to wait far past its timeout. Like a cancel, a timeout drops a command

@@ -10,6 +10,7 @@
  corresponding document elements as their child nodes."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Node_id = Cdp_base.Dom.Node_id [@@ocaml.doc "Unique DOM node identifier."]
 

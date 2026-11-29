@@ -6,6 +6,7 @@
 
 include Cdp_network_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Can_clear_browser_cache = struct
   let name = "Network.canClearBrowserCache"

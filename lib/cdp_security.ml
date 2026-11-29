@@ -2,6 +2,7 @@
 
 include Cdp_security_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Disable = struct
   let name = "Security.disable"

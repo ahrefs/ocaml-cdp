@@ -3,6 +3,7 @@
 [@@@ocaml.doc "Input/Output operations for streams produced by DevTools."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Stream_handle = Cdp_base.Io.Stream_handle
 [@@ocaml.doc

@@ -11,6 +11,7 @@
 
 include Cdp_dom_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Collect_class_names_from_subtree = struct
   let name = "DOM.collectClassNamesFromSubtree"

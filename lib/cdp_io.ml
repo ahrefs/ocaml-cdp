@@ -4,6 +4,7 @@
 
 include Cdp_io_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Close = struct
   let name = "IO.close"

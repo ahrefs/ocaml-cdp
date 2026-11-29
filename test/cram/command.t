@@ -28,6 +28,7 @@ gets params and its wire name.
   
   include Cdp_demo_types
   open Jsonkit.Primitives
+  open Cdp_json.Optional_fields
   
   module Get_item = struct
   let name = "Demo.getItem"

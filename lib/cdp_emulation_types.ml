@@ -3,6 +3,7 @@
 [@@@ocaml.doc "This domain emulates different environments for the page."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Screen_id = Cdp_base.Emulation.Screen_id [@@alert experimental "experimental in CDP, may change with Chrome"]
 

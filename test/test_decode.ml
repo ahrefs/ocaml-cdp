@@ -178,4 +178,41 @@ let () =
       {|{"size":["-inf",1]}|});
   pass "show prints infinite and NaN numbers as text instead of raising"
 
+let () =
+  let decode_remote_object raw = raw |> Yojson.Basic.from_string |> Cdp.Runtime.remote_object_of_json in
+  let encode_remote_object remote = remote |> Cdp.Runtime.remote_object_to_json |> Yojson.Basic.to_string in
+  let null_result = decode_remote_object {|{"type":"object","subtype":"null","value":null}|} in
+  assert (null_result.value = Some `Null);
+  assert (encode_remote_object null_result = {|{"type":"object","subtype":"null","value":null}|});
+  let undefined_result = decode_remote_object {|{"type":"undefined"}|} in
+  assert (undefined_result.value = None);
+  assert (encode_remote_object undefined_result = {|{"type":"undefined"}|});
+  pass "an optional JSON value keeps a present null apart from a missing key, both ways"
+
+let () =
+  let resource =
+    Yojson.Basic.from_string
+      {|{"url":"https://example.com/a.css","type":"Stylesheet","mimeType":"text/css",
+         "lastModified":null,"contentSize":null,"failed":null}|}
+    |> Cdp.Page.frame_resource_of_json
+  in
+  assert (resource.content_size |> Option.fold ~none:false ~some:Float.is_nan);
+  assert (
+    resource.last_modified
+    |> Option.fold ~none:false ~some:(fun time -> time |> Cdp.Network.Time_since_epoch.to_float |> Float.is_nan));
+  assert (resource.failed = None);
+  (match
+     Yojson.Basic.from_string {|{"url":"u","type":"Stylesheet","mimeType":"text/css","failed":"yes"}|}
+     |> Cdp.Page.frame_resource_of_json
+   with
+  | _resource -> failwith "a wrong non-null value must still fail the message"
+  | exception Jsonkit.Of_json_error _wrong_type -> ());
+  pass "a present null on an optional number is nan; on a type that refuses null it is still None"
+
+let () =
+  let argument = Yojson.Basic.from_string {|{"value":null}|} |> Cdp.Runtime.call_argument_of_json in
+  assert (argument.value = Some `Null);
+  assert (argument |> Cdp.Runtime.call_argument_to_json |> Yojson.Basic.to_string = {|{"value":null}|});
+  pass "a CallArgument with a null value writes the null back"
+
 let () = print_endline "all tests passed"

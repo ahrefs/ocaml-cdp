@@ -8,6 +8,7 @@
  other objects in their object group."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Script_id = Cdp_base.Runtime.Script_id [@@ocaml.doc "Unique script identifier."]
 

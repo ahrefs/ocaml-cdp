@@ -3,6 +3,7 @@
 [@@@ocaml.doc "The Browser domain defines methods and events for browser managing."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Browser_context_id = Cdp_base.Browser.Browser_context_id
 [@@alert experimental "experimental in CDP, may change with Chrome"]

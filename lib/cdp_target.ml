@@ -4,6 +4,7 @@
 
 include Cdp_target_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Activate_target = struct
   let name = "Target.activateTarget"
