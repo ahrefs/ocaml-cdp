@@ -9,7 +9,10 @@ let read_file path =
     ~finally:(fun () -> close_in input)
     (fun () -> String.trim (really_input_string input (in_channel_length input)))
 
-let remove_if_exists path = if Sys.file_exists path then Sys.remove path
+let remove_if_exists path =
+  match Sys.file_exists path with
+  | false -> ()
+  | true -> Sys.remove path
 
 (* Write next to the target, then rename.
    - a failed write never leaves a half-written target
