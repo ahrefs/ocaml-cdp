@@ -600,31 +600,37 @@ module Item = struct
     let sealed_module_name (type_def : Type_def.t) =
       Option.map (fun _primitive -> Naming.submodule_of_name type_def.id) (Type_def.sealed_primitive_of type_def)
     in
-    let used = ref (List.filter_map sealed_module_name domain.types) in
-    let claim ~fallback_suffix proposed =
-      let name =
-        match List.mem proposed !used with
+    let sealed_names = List.filter_map sealed_module_name domain.types in
+    let claim_module taken kind =
+      let short_name =
+        match kind with
+        | Command (command : Command.t) -> command.name
+        | Event (event : Event.t) -> event.name
+      in
+      let fallback_suffix =
+        match kind with
+        | Command _command -> "_command"
+        | Event _event -> "_event"
+      in
+      let is_taken name = List.exists (String.equal name) taken in
+      let proposed = Naming.submodule_of_name short_name in
+      let module_name =
+        match is_taken proposed with
         | false -> proposed
         | true -> proposed ^ fallback_suffix
       in
-      (match List.mem name !used with
-      | false -> ()
-      | true -> failwith (Printf.sprintf "cdp-gen: module name collision in %s: %s" domain.name name));
-      used := name :: !used;
-      name
+      match is_taken module_name with
+      | true -> failwith (Printf.sprintf "cdp-gen: module name collision in %s: %s" domain.name module_name)
+      | false ->
+        let item = { module_name; wire_name = Printf.sprintf "%s.%s" domain.name short_name; kind } in
+        module_name :: taken, item
     in
-    let wire_name name = Printf.sprintf "%s.%s" domain.name name in
-    let of_command (command : Command.t) =
-      let module_name = claim ~fallback_suffix:"_command" (Naming.submodule_of_name command.name) in
-      { module_name; wire_name = wire_name command.name; kind = Command command }
+    (* commands claim their names before events *)
+    let kinds =
+      List.map (fun command -> Command command) domain.commands @ List.map (fun event -> Event event) domain.events
     in
-    let of_event (event : Event.t) =
-      let module_name = claim ~fallback_suffix:"_event" (Naming.submodule_of_name event.name) in
-      { module_name; wire_name = wire_name event.name; kind = Event event }
-    in
-    let commands = List.map of_command domain.commands in
-    let events = List.map of_event domain.events in
-    commands @ events
+    let _taken, items = List.fold_left_map claim_module sealed_names kinds in
+    items
 end
 
 (* One line of Emit's receipt: a type it printed and where the type's codecs live.
