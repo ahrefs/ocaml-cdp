@@ -1,5 +1,29 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.call ~timeout` now covers sending the command too,
+  not only waiting for the reply. A call queued behind a big or slow send
+  used to wait far past its timeout. Like a cancel, a timeout drops a command
+  still waiting for its turn and lets one already being sent finish. A
+  session detach or a dead connection now fails a call at once, even while
+  its send still waits. Custom transports: a timeout now cancels `send`, so
+  `send` must deliver a message whole or not at all when cancelled.
+
+- `cdp-lwt`: cancelling a call while its frame is half sent (a big command,
+  a full socket) returns `Canceled` at once and the frame still finishes. It
+  used to stop mid-frame and let the next command's bytes land inside it, so
+  Chrome read garbage and dropped the connection. A call cancelled while it
+  waits for its turn to send is never sent; one cancelled later still reaches
+  Chrome, and only its reply is dropped. A send that gives up after its
+  retries now closes the connection even when 0 bytes were reported, since
+  libcurl already holds the start of the frame.
+
+- `cdp-lwt`: `Connection.call` with a command whose raw JSON holds infinity or
+  NaN (like a `Runtime.CallArgument` value; typed number fields already send
+  `null`) fails at once with `Invalid_argument "Cdp_lwt.Connection.call <command>: ..."` and
+  sends nothing. It used to fail with a raw `Yojson.Json_error` and keep the
+  call in the pending table for the life of the connection. A failed send now
+  removes the call from the pending table too.
+
 - `cdp`: `Cdp_json.show`, and so every derived `show` and `pp`, prints an
   infinite or NaN number as `"inf"`, `"-inf"` or `"nan"` instead of raising.
   Yojson 3 refuses to print them, and Chrome messages can hold them (`1e400`).

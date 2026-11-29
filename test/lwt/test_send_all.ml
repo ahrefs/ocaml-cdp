@@ -8,6 +8,10 @@ let always_alive = ref true
 let no_death () = assert false
 let no_abort (_failure : exn) = assert false
 
+let send_frame ~send_lock ~ws_send payload =
+  Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
+    Cdp_lwt.Curl_transport.send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send payload)
+
 let () =
   Lwt_main.run
     begin
@@ -49,8 +53,7 @@ let () =
     assert (Buffer.contents accepted = "twelve bytes");
     pass "stalls are retried and the budget resets on progress";
 
-    (* 3. nothing ever accepted: fails after the budget, and abort must NOT
-         run — no frame was started, the transport is still usable *)
+    (* 3. nothing ever accepted: fails after the budget and aborts, since libcurl already holds the frame's start *)
     let aborted = ref false in
     let%lwt () =
       try%lwt
@@ -63,8 +66,8 @@ let () =
         assert false
       with Socket_full -> Lwt.return_unit
     in
-    assert (not !aborted);
-    pass "exhaustion before the first byte fails without killing the transport";
+    assert !aborted;
+    pass "exhaustion before the first byte still aborts the transport";
 
     (* 4. failure after partial progress: the frame is half on the wire, so
          the whole transport must be aborted with that failure *)
@@ -109,6 +112,70 @@ let () =
       with Cdp_lwt.Transport.Closed -> Lwt.return_unit
     in
     pass "transport death during a stall fails the send typed";
+
+    (* 6. cancel mid-frame: Canceled at once, the frame finishes, then the next one *)
+    let send_lock = Lwt_mutex.create () in
+    let wire = Buffer.create 64 in
+    let socket_full = ref true in
+    let accept piece taken =
+      Buffer.add_string wire (String.sub piece 0 taken);
+      taken
+    in
+    let send_four_then_stall piece =
+      match !socket_full, Buffer.length wire with
+      | false, _any_length -> accept piece (String.length piece)
+      | true, 0 -> accept piece (min 4 (String.length piece))
+      | true, _already_started -> raise Socket_full
+    in
+    let first = send_frame ~send_lock ~ws_send:send_four_then_stall "AAAAAAAAAA" in
+    assert (Buffer.contents wire = "AAAA");
+    Lwt.cancel first;
+    assert (Lwt.state first = Lwt.Fail Lwt.Canceled);
+    let second = send_frame ~send_lock ~ws_send:send_four_then_stall "BBBB" in
+    socket_full := false;
+    let%lwt () = second in
+    assert (Buffer.contents wire = "AAAAAAAAAABBBB");
+    pass "a cancel mid-frame returns at once, and the frame finishes before the next one starts";
+
+    (* 7. cancel while queued for the lock: that frame is never sent *)
+    let send_lock = Lwt_mutex.create () in
+    let wire = Buffer.create 64 in
+    let socket_full = ref true in
+    let send_when_drained piece =
+      match !socket_full with
+      | true -> raise Socket_full
+      | false ->
+        Buffer.add_string wire piece;
+        String.length piece
+    in
+    let first = send_frame ~send_lock ~ws_send:send_when_drained "AAAA" in
+    let queued = send_frame ~send_lock ~ws_send:send_when_drained "BBBB" in
+    Lwt.cancel queued;
+    assert (Lwt.state queued = Lwt.Fail Lwt.Canceled);
+    socket_full := false;
+    let%lwt () = first in
+    let%lwt () = send_frame ~send_lock ~ws_send:send_when_drained "CCCC" in
+    assert (Buffer.contents wire = "AAAACCCC");
+    pass "a cancel while queued for the lock sends nothing";
+
+    (* 8. cancel after the first try but before the first byte: the frame still finishes, then the next one *)
+    let send_lock = Lwt_mutex.create () in
+    let wire = Buffer.create 64 in
+    let socket_full = ref true in
+    let send_when_drained piece =
+      match !socket_full with
+      | true -> raise Socket_full
+      | false ->
+        Buffer.add_string wire piece;
+        String.length piece
+    in
+    let stalled = send_frame ~send_lock ~ws_send:send_when_drained "AAAA" in
+    Lwt.cancel stalled;
+    assert (Lwt.state stalled = Lwt.Fail Lwt.Canceled);
+    socket_full := false;
+    let%lwt () = send_frame ~send_lock ~ws_send:send_when_drained "CCCC" in
+    assert (Buffer.contents wire = "AAAACCCC");
+    pass "a cancel after the first try finishes the frame, even with 0 bytes reported";
     Lwt.return_unit
     end
 

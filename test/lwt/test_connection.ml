@@ -240,6 +240,7 @@ let () =
     let cancelled = Cdp_lwt.Connection.call connection get_version in
     let%lwt () = settle () in
     Lwt.cancel cancelled;
+    assert (Hashtbl.length connection.pending = 0);
     fake.inject
       {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
     let survivor = Cdp_lwt.Connection.call connection enable_security in
@@ -448,7 +449,8 @@ let () =
       | exception _other -> assert false
       | () -> assert false
     in
-    pass "a refused send surfaces as Connection_closed through call";
+    assert (Hashtbl.length connection.pending = 0);
+    pass "a refused send surfaces as Connection_closed through call, and leaves nothing pending";
 
     (* 25. on_event on a closed connection is a silent no-op: no exception,
        a callable no-op unsubscribe, and a handler that can never run *)
@@ -510,6 +512,148 @@ let () =
     in
     let%lwt () = fine in
     pass "a broken error fails only its own call, at once; the other call still succeeds";
+
+    (* a command with infinity or NaN in it fails at once, is never sent, and leaves nothing pending *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let expect_refused number =
+      let scale =
+        { Cdp.Command.name = "Demo.setScale"; params = Some (`Assoc [ "scale", `Float number ]); parse = ignore }
+      in
+      match%lwt Cdp_lwt.Connection.call connection ~timeout:1. scale with
+      | () -> failwith "a command with infinity or NaN in it must fail with Invalid_argument"
+      | exception Invalid_argument message ->
+        assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Demo.setScale: " message);
+        Lwt.return_unit
+    in
+    let%lwt () = expect_refused Float.infinity in
+    let%lwt () = expect_refused Float.neg_infinity in
+    let%lwt () = expect_refused Float.nan in
+    assert (!(fake.sent) = []);
+    assert (Hashtbl.length connection.pending = 0);
+    (* the 3 refused calls used ids 1 to 3 *)
+    let survivor = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    fake.inject {|{"id":4,"result":{}}|};
+    let%lwt () = survivor in
+    pass "a command with infinity or NaN in it fails at once, unsent, and the connection keeps working";
+
+    (* the timeout covers a send that never finishes, not only the wait for the reply *)
+    let fake = make_fake () in
+    let stuck_send, _never_finished = Lwt.task () in
+    let connection =
+      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
+    in
+    let timed_call =
+      match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 enable_security with
+      | () -> failwith "a call whose send never finishes must time out"
+      | exception Cdp_lwt.Connection.Call_timeout "Security.enable" -> Lwt.return_unit
+    in
+    let%lwt () =
+      Lwt.pick
+        [
+          timed_call;
+          (let%lwt () = Lwt_unix.sleep 2. in
+           failwith "the timeout did not cover the send");
+        ]
+    in
+    assert (Hashtbl.length connection.pending = 0);
+    assert (Lwt.state stuck_send = Lwt.Fail Lwt.Canceled);
+    pass "the timeout covers the send too, and cancels it";
+
+    (* a detach while the send still waits fails the call at once with Session_detached, not Call_timeout *)
+    let fake = make_fake () in
+    let stuck_send, _never_finished = Lwt.task () in
+    let connection =
+      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
+    in
+    let doomed =
+      Cdp_lwt.Connection.call connection ~session:(Cdp.Target.Session_id.of_string "doomed") ~timeout:1. enable_security
+    in
+    fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"doomed"}}|};
+    let%lwt () = settle () in
+    assert (
+      Lwt.state (Lwt.map ignore doomed)
+      = Lwt.Fail (Cdp_lwt.Connection.Session_detached (Cdp.Target.Session_id.of_string "doomed")));
+    assert (Hashtbl.length connection.pending = 0);
+    pass "a detach while the send still waits fails the call at once";
+
+    (* a send that fails at once disarms the timer instead of leaving it to fire later *)
+    let fake = make_fake () in
+    let connection =
+      Cdp_lwt.Connection.create
+        { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> raise Fake_transport_failure) }
+    in
+    let sleepers_before = Lwt_engine.timer_count () in
+    let%lwt () =
+      match%lwt Cdp_lwt.Connection.call connection ~timeout:30. enable_security with
+      | () -> failwith "a send that raises must fail the call"
+      | exception Fake_transport_failure -> Lwt.return_unit
+    in
+    assert (Lwt_engine.timer_count () = sleepers_before);
+    pass "a send that fails at once leaves no timer behind";
+
+    (* a reply that arrives while sends are still flushing does not cancel them *)
+    let fake = make_fake () in
+    let flushed, finish_flush = Lwt.task () in
+    let connection =
+      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> flushed) }
+    in
+    let first = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    let second = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    fake.inject {|{"id":1,"result":{}}|};
+    let%lwt () = first in
+    assert (Lwt.state flushed = Lwt.Sleep);
+    Lwt.wakeup_later finish_flush ();
+    fake.inject {|{"id":2,"result":{}}|};
+    let%lwt () = second in
+    pass "a reply does not cancel a send still flushing";
+
+    (* with no timeout, cancelling a call whose send cannot be cancelled still ends the call *)
+    let fake = make_fake () in
+    let unstoppable_send, _never_finished = Lwt.wait () in
+    let connection =
+      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> unstoppable_send) }
+    in
+    let endless = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+    Lwt.cancel endless;
+    assert (Lwt.state endless = Lwt.Fail Lwt.Canceled);
+    assert (Hashtbl.length connection.pending = 0);
+    pass "cancelling a call ends it even when its send cannot be cancelled";
+
+    (* a call that times out while queued behind a slow send is never sent, and the next call still goes out *)
+    let fake = make_fake () in
+    let send_lock = Lwt_mutex.create () in
+    let wire = ref [] in
+    let slow_send_done, finish_slow_send = Lwt.wait () in
+    let locking_send payload =
+      Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
+        let%lwt () =
+          match !wire with
+          | [] -> slow_send_done
+          | _already_sent -> Lwt.return_unit
+        in
+        wire := payload :: !wire;
+        Lwt.return_unit)
+    in
+    let connection = Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = locking_send } in
+    let slow = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+    let%lwt () =
+      match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 get_version with
+      | _version -> failwith "a call queued behind a slow send must time out"
+      | exception Cdp_lwt.Connection.Call_timeout "Browser.getVersion" -> Lwt.return_unit
+    in
+    Lwt.wakeup_later finish_slow_send ();
+    fake.inject {|{"id":1,"result":{}}|};
+    let%lwt () = slow in
+    let next = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+    fake.inject {|{"id":3,"result":{}}|};
+    let%lwt () = next in
+    let sent_ids =
+      !wire |> List.rev |> List.map (fun payload -> Yojson.Basic.from_string payload |> Yojson.Basic.Util.member "id")
+    in
+    assert (sent_ids = [ `Int 1; `Int 3 ]);
+    pass "a call that times out while queued is never sent, and the next call still goes out";
+
     Lwt.return_unit
     end
 
