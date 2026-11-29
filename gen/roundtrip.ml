@@ -51,7 +51,7 @@ let render_sample_check ~type_index (codec : Model.Codec.t) =
   | None -> None
   | Some source ->
   match Sample.of_source ~type_index source with
-  | exception Failure reason -> Some (Skipped { label = codec.label; reason })
+  | exception Sample.Required_field_cycle reason -> Some (Skipped { label = codec.label; reason })
   | sample -> Some (Check (render_check codec sample))
 
 let split_sample_check sample_check =

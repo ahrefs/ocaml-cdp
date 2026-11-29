@@ -31,3 +31,14 @@
  (deps ../../protocol/browser_protocol.json ../../protocol/js_protocol.json)
  (action
   (run ./test_model.exe)))
+
+(executable
+ (name test_sample)
+ (modules test_sample)
+ (libraries cdp_gen yojson))
+
+(rule
+ (alias runtest)
+ (package cdp-gen)
+ (action
+  (run ./test_sample.exe)))

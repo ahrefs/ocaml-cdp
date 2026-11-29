@@ -115,3 +115,18 @@ sample; it is skipped loudly instead of looping forever, and no check is emitted
   skipped Demo.Chain: cdp-gen: required-field cycle through Demo.Chain
   $ grep "let () = check" chain_out.ml
   [1]
+
+A type whose optional field cycles back to itself leaves that field out of its
+sample, so the type is still checked.
+
+  $ cat > browser.json << 'EOF4'
+  > {"domains":[{"domain":"Demo","types":[
+  >   {"id":"Node","type":"object","properties":[
+  >     {"name":"parent","$ref":"Node","optional":true}
+  >   ]}
+  > ]}]}
+  > EOF4
+  $ cdp-gen roundtrip browser.json js.json node_out.ml Demo
+  generated node_out.ml: 1 roundtrip checks, 0 enum checks, 0 skipped
+  $ grep "let () = check" node_out.ml
+  let () = check ~name:"Demo.Node" ~of_json:Cdp.Demo.node_of_json ~to_json:Cdp.Demo.node_to_json ~equal:Cdp.Demo.equal_node ~raw:"{}"
