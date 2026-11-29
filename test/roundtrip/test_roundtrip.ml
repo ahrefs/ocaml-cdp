@@ -4,11 +4,23 @@
    from the protocol schema, encode it back, decode again, and compare.
    The encoded JSON must also equal the input, keys sorted. *)
 
-let failures = ref 0
+(* the only code that sees the failure count: checks call record, the last line calls report *)
+module Check_failures : sig
+  val record : string -> string -> unit
+  val report : unit -> unit
+end = struct
+  let failures = ref 0
 
-let fail name what =
-  incr failures;
-  Printf.printf "FAIL %s: %s\n" name what
+  let record name what =
+    incr failures;
+    Printf.printf "FAIL %s: %s\n" name what
+
+  (* once every check ran: fails the test run when any check failed *)
+  let report () =
+    match !failures with
+    | 0 -> print_endline "all roundtrip tests passed"
+    | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+end
 
 let rec sort_keys (json : Yojson.Basic.t) : Yojson.Basic.t =
   match json with
@@ -26,11 +38,11 @@ let check name of_json to_json equal raw =
   let encoded = to_json decoded in
   (match Yojson.Basic.equal (sort_keys encoded) (sort_keys json) with
   | true -> ()
-  | false -> fail name ("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
+  | false -> Check_failures.record name ("encoded JSON differs from the input: " ^ Yojson.Basic.to_string encoded));
   let redecoded = of_json encoded in
   match equal decoded redecoded with
   | true -> ()
-  | false -> fail name "value changed after an encode/decode roundtrip"
+  | false -> Check_failures.record name "value changed after an encode/decode roundtrip"
 
 (* every wire value of an enum decodes to its own constructor, never to
    the Other fallback, and encodes back to the same string *)
@@ -40,10 +52,10 @@ let check_enum name of_json to_json is_other values =
       let decoded = of_json (`String value) in
       (match is_other decoded with
       | false -> ()
-      | true -> fail name ("value " ^ value ^ " decodes to Other"));
+      | true -> Check_failures.record name ("value " ^ value ^ " decodes to Other"));
       match to_json decoded with
       | `String encoded when String.equal encoded value -> ()
-      | encoded -> fail name ("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
+      | encoded -> Check_failures.record name ("value " ^ value ^ " encodes back as " ^ Yojson.Basic.to_string encoded))
     values
 
 let () =
@@ -4530,7 +4542,4 @@ let () =
     Cdp.Runtime.Inspect_requested.params_to_json Cdp.Runtime.Inspect_requested.equal_params
     "{\"object\":{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}},\"hints\":{},\"executionContextId\":7}"
 
-let () =
-  match !failures with
-  | 0 -> print_endline "all roundtrip tests passed"
-  | count -> failwith (Printf.sprintf "%d roundtrip failures" count)
+let () = Check_failures.report ()

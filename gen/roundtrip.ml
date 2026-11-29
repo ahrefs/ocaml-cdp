@@ -21,57 +21,6 @@ type sample_check =
   | Check of string (* "let () = check \"Page.Frame\" ..." *)
   | Skipped of skipped_check
 
-(* the helpers every check below calls: fail, sort_keys, check, check_enum *)
-let prelude =
-  "(* Roundtrip tests over every generated type: decode a sample synthesized\n\
-  \   from the protocol schema, encode it back, decode again, and compare.\n\
-  \   The encoded JSON must also equal the input, keys sorted. *)\n\n\
-   let failures = ref 0\n\n\
-   let fail name what =\n\
-  \  incr failures;\n\
-  \  Printf.printf \"FAIL %s: %s\\n\" name what\n\n\
-   let rec sort_keys (json : Yojson.Basic.t) : Yojson.Basic.t =\n\
-  \  match json with\n\
-  \  | `Assoc fields ->\n\
-  \    `Assoc\n\
-  \      (fields\n\
-  \      |> List.sort (fun (left, _) (right, _) -> String.compare left right)\n\
-  \      |> List.map (fun (key, value) -> key, sort_keys value))\n\
-  \  | `List items -> `List (List.map sort_keys items)\n\
-  \  | scalar -> scalar\n\n\
-   let check name of_json to_json equal raw =\n\
-  \  let json = Yojson.Basic.from_string raw in\n\
-  \  let decoded = of_json json in\n\
-  \  let encoded = to_json decoded in\n\
-  \  (match Yojson.Basic.equal (sort_keys encoded) (sort_keys json) with\n\
-  \  | true -> ()\n\
-  \  | false -> fail name (\"encoded JSON differs from the input: \" ^ Yojson.Basic.to_string encoded));\n\
-  \  let redecoded = of_json encoded in\n\
-  \  match equal decoded redecoded with\n\
-  \  | true -> ()\n\
-  \  | false -> fail name \"value changed after an encode/decode roundtrip\"\n\n\
-   (* every wire value of an enum decodes to its own constructor, never to\n\
-  \   the Other fallback, and encodes back to the same string *)\n\
-   let check_enum name of_json to_json is_other values =\n\
-  \  List.iter\n\
-  \    (fun value ->\n\
-  \      let decoded = of_json (`String value) in\n\
-  \      (match is_other decoded with\n\
-  \      | false -> ()\n\
-  \      | true -> fail name (\"value \" ^ value ^ \" decodes to Other\"));\n\
-  \      match to_json decoded with\n\
-  \      | `String encoded when String.equal encoded value -> ()\n\
-  \      | encoded -> fail name (\"value \" ^ value ^ \" encodes back as \" ^ Yojson.Basic.to_string encoded))\n\
-  \    values\n\n"
-
-(* fails the test run when any check failed *)
-let footer =
-  "\n\
-   let () =\n\
-  \  match !failures with\n\
-  \  | 0 -> print_endline \"all roundtrip tests passed\"\n\
-  \  | count -> failwith (Printf.sprintf \"%d roundtrip failures\" count)\n"
-
 let render_enum_check (codec : Model.Codec.t) =
   match codec.enum_values with
   | [] -> None
@@ -112,7 +61,9 @@ let emit ~revision ~type_index ~(codecs : Model.Codec.t list) =
   let sample_checks = List.filter_map (render_sample_check ~type_index) codecs in
   let check_texts, skipped = List.partition_map split_sample_check sample_checks in
   (* all enum checks first, then all roundtrip checks *)
-  let parts = [ Emit.render_header ~revision; prelude ] @ enum_check_texts @ check_texts @ [ footer ] in
+  let parts =
+    [ Emit.render_header ~revision; Roundtrip_helpers.contents ] @ enum_check_texts @ check_texts @ [ footer ]
+  in
   {
     contents = String.concat "" parts;
     emitted = List.length check_texts;
