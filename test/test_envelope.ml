@@ -79,16 +79,15 @@ let () =
   in
   assert (is_error {|"just a string"|});
   assert (is_error {|{"neither":"nor"}|});
-  assert (is_error {|{"id":1,"error":"not an object"}|});
   assert (is_error {|{"id":1,"method":"Page.enable"}|});
   pass "garbage and malformed messages are rejected, not raised"
 
 let () =
-  (match Cdp.Envelope.parse_string {|{"method":"Demo.ping","params":{"title":"\ud83d cut"}}|} with
+  (match Cdp.Envelope.parse_string {|{"method":"Demo.ping","params":{"title":"\ud83d half"}}|} with
   | Ok (Event { name = "Demo.ping"; params = `Assoc [ ("title", `String title) ]; session = None }) ->
-    assert (String.equal title "\u{FFFD} cut")
-  | _other -> failwith "a cut emoji must arrive as the replacement character");
-  pass "parse_string repairs a cut emoji before parsing"
+    assert (String.equal title "\u{FFFD} half")
+  | _other -> failwith "half an emoji must arrive as the replacement character");
+  pass "parse_string repairs half an emoji before parsing"
 
 let () =
   (match Cdp.Envelope.parse_string {|{"id":1,"result":{"size":9223372036854775808}}|} with
@@ -114,5 +113,18 @@ let () =
   | Error _not_a_message -> ()
   | Ok _message -> failwith "an infinite id is not a message");
   pass "parse_string returns an Error, never raises, when the message holds infinity"
+
+let () =
+  let expect_malformed ~raw ~raw_error =
+    match Cdp.Envelope.parse_string raw with
+    | Ok (Malformed_response { id = 1; session = None; reason = _; raw_error = actual_raw_error }) ->
+      assert (Cdp.Json.equal actual_raw_error raw_error)
+    | _other -> failwith ("a reply to call 1 with a broken error must be a Malformed_response: " ^ raw)
+  in
+  expect_malformed ~raw:{|{"id":1,"error":"not an object"}|} ~raw_error:(`String "not an object");
+  expect_malformed ~raw:{|{"id":1,"error":{"code":-32000}}|} ~raw_error:(`Assoc [ "code", `Int (-32000) ]);
+  expect_malformed ~raw:{|{"id":1,"error":{"code":-32000.5,"message":"x"}}|}
+    ~raw_error:(`Assoc [ "code", `Float (-32000.5); "message", `String "x" ]);
+  pass "a reply with a broken error is a Malformed_response for its call, not dropped"
 
 let () = print_endline "all envelope tests passed"

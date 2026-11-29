@@ -1,5 +1,20 @@
 # Unreleased
 
+- `cdp`, `cdp-gen`, `cdp-lwt`: need yojson 3.0 or later. Older versions have
+  JSON shapes the glue does not handle.
+
+- `cdp`, `cdp-lwt`: a reply whose `error` cannot be read (not an object, or
+  no whole-number `code` and string `message`) used to be dropped, so its call
+  waited for the timeout. It is now `Cdp.Envelope.Malformed_response`, and the
+  call fails at once with `Cdp_lwt.Connection.Malformed_reply`, which carries
+  the raw error. A float `code` that is not a whole number, which used to give
+  `Protocol_error` with the code truncated, now gives `Malformed_reply` too.
+  Breaking: code that matches every `Envelope.incoming` case needs one more.
+
+- `cdp`: `Cdp.Envelope.parse_string` turns raw websocket text into a message:
+  it repairs lone surrogates, keeps integers past 63 bits as floats, and
+  returns an `Error` for text that is not a CDP message. A transport needs only this call.
+
 - `cdp-lwt`: depends on the released ocurl 0.10.1 (`curl`, `curl_lwt`)
   instead of a git pin, so it can be published to opam.
 
