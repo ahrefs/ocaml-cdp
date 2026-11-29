@@ -1,5 +1,13 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.call ~timeout` now covers sending the command too,
+  not only waiting for the reply. A call queued behind a big or slow send
+  used to wait far past its timeout. Like a cancel, a timeout drops a command
+  still waiting for its turn and lets one already being sent finish. A
+  session detach or a dead connection now fails a call at once, even while
+  its send still waits. Custom transports: a timeout now cancels `send`, so
+  `send` must deliver a message whole or not at all when cancelled.
+
 - `cdp-lwt`: cancelling a call while its frame is half sent (a big command,
   a full socket) returns `Canceled` at once and the frame still finishes. It
   used to stop mid-frame and let the next command's bytes land inside it, so

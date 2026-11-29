@@ -185,14 +185,16 @@ let close connection =
 
 let default_call_timeout = 180.
 
-let with_timeout ~timeout ~command_name waiting =
+(* the timer starts before [start] runs, so time [start] spends before its first pause counts too *)
+let with_timeout ~timeout ~command_name start =
   match Float.is_finite timeout with
-  | false -> waiting (* explicit opt-out: ~timeout:Float.infinity — no timer armed *)
+  | false -> start () (* explicit opt-out: ~timeout:Float.infinity — no timer armed *)
   | true ->
     let expired =
       let%lwt () = Lwt_unix.sleep timeout in
       Lwt.fail (Call_timeout command_name)
     in
+    let waiting = Lwt.apply start () in
     Lwt.pick [ waiting; expired ]
 
 let is_closed connection =
@@ -203,10 +205,11 @@ let is_closed connection =
 
 (** [call connection command] sends [command] and waits for its typed result.
     - [session]: target one attached session.
-    - [timeout]: seconds to wait, 180 by default; pass [Float.infinity] to wait forever. On expiry raises
-      {!Call_timeout} and drops the late response. Failures: {!Protocol_error} — Chrome answered with an error;
-      {!Malformed_reply} — Chrome answered with an error that could not be read; [Invalid_argument] — the command
-      holds a number JSON cannot write (infinity or NaN), so it was not sent;
+    - [timeout]: seconds to wait for the send and the reply together, 180 by default; pass [Float.infinity] to wait
+      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting
+      for its turn to send is dropped, one already being sent still reaches Chrome. Failures: {!Protocol_error} — Chrome
+      answered with an error; {!Malformed_reply} — Chrome answered with an error that could not be read;
+      [Invalid_argument] — the command holds a number JSON cannot write (infinity or NaN), so it was not sent;
       {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
       transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
       stops the wait: a command still waiting for its turn to send is dropped, one already being sent still reaches
@@ -239,9 +242,15 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
             | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure );
       (* any failure, including a failed send, a timeout or a cancel, removes the pending entry *)
       (try%lwt
-         match%lwt connection.transport.Transport.send request_text with
-         | exception Transport.Closed -> Lwt.fail Connection_closed
-         | () -> with_timeout ~timeout ~command_name:command.Cdp.Command.name result_promise
+         with_timeout ~timeout ~command_name:command.Cdp.Command.name (fun () ->
+           let sent_then_answered =
+             match%lwt connection.transport.Transport.send request_text with
+             | exception Transport.Closed -> Lwt.fail Connection_closed
+             | () -> result_promise
+           in
+           (* a detach or a dead connection fails the call at once, even while its send still waits; choose, not pick,
+              so a reply never cancels a send *)
+           Lwt.choose [ sent_then_answered; result_promise ])
        with failure ->
          Hashtbl.remove connection.pending id;
          Lwt.fail failure))
