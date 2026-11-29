@@ -21,6 +21,8 @@ type sample_check =
   | Check of string (* "let () = check \"Page.Frame\" ..." *)
   | Skipped of skipped_check
 
+let footer = "\nlet () = Check_failures.report ()\n"
+
 let render_enum_check (codec : Model.Codec.t) =
   match codec.enum_values with
   | [] -> None
@@ -33,15 +35,16 @@ let render_enum_check (codec : Model.Codec.t) =
         codec.type_name codec.module_path
     in
     Some
-      (Printf.sprintf "let () =\n  check_enum %S %s %s\n    %s\n    [ %s ]\n" codec.label of_json to_json is_other
-         quoted_values)
+      (Printf.sprintf "let () =\n  check_enum ~name:%S ~of_json:%s ~to_json:%s\n    ~is_other:%s\n    ~values:[ %s ]\n"
+         codec.label of_json to_json is_other quoted_values)
 
 let render_check (codec : Model.Codec.t) sample =
   let raw = Yojson.Safe.to_string sample in
   let of_json = Model.Codec.of_json_path codec in
   let to_json = Model.Codec.to_json_path codec in
   let equal = Model.Codec.equal_path codec in
-  Printf.sprintf "let () = check %S %s %s %s %S\n" codec.label of_json to_json equal raw
+  Printf.sprintf "let () = check ~name:%S ~of_json:%s ~to_json:%s ~equal:%s ~raw:%S\n" codec.label of_json to_json equal
+    raw
 
 let render_sample_check ~type_index (codec : Model.Codec.t) =
   match codec.sample with
