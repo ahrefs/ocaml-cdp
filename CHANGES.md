@@ -1,5 +1,14 @@
 # Unreleased
 
+- `cdp-lwt`: cancelling a call while its frame is half sent (a big command,
+  a full socket) returns `Canceled` at once and the frame still finishes. It
+  used to stop mid-frame and let the next command's bytes land inside it, so
+  Chrome read garbage and dropped the connection. A call cancelled while it
+  waits for its turn to send is never sent; one cancelled later still reaches
+  Chrome, and only its reply is dropped. A send that gives up after its
+  retries now closes the connection even when 0 bytes were reported, since
+  libcurl already holds the start of the frame.
+
 - `cdp-lwt`: `Connection.call` with a command whose raw JSON holds infinity or
   NaN (like a `Runtime.CallArgument` value; typed number fields already send
   `null`) fails at once with `Invalid_argument "Cdp_lwt.Connection.call <command>: ..."` and

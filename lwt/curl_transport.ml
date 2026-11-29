@@ -44,8 +44,8 @@ let default_stall_budget = 50
    [alive] is re-checked on every attempt — the transfer can end
    during a sleep, and touching the handle after Curl.cleanup segfaults.
    
-   send that gives up mid-frame has corrupted the stream, so it kills the
-   whole transport via [abort].
+   a send that gives up leaves its frame half-started inside libcurl, even
+   with 0 bytes reported, so it kills the whole transport via [abort].
    [ws_send] is injected so tests can drive short sends and stalls deterministically. *)
 let send_all ?(stall_budget = default_stall_budget) ~alive ~death_error ~abort ~ws_send payload =
   let total = String.length payload in
@@ -61,13 +61,21 @@ let send_all ?(stall_budget = default_stall_budget) ~alive ~death_error ~abort ~
   and stalled ~offset ~stalls_left failure =
     match stalls_left with
     | 0 ->
-      if offset > 0 then abort failure;
+      abort failure;
       Lwt.fail failure
     | _tries_remaining ->
       let%lwt () = Lwt_unix.sleep 0.1 in
       from_offset ~offset ~stalls_left:(stalls_left - 1)
   in
   from_offset ~offset:0 ~stalls_left:stall_budget
+
+(* one frame at a time, even when the caller cancels mid-frame *)
+let send_whole_frame ~send_lock send =
+  let%lwt () = Lwt_mutex.lock send_lock in
+  Lwt.protected
+    (Lwt.finalize send (fun () ->
+       Lwt_mutex.unlock send_lock;
+       Lwt.return_unit))
 
 type accumulation =
   | Ignored (* not a payload chunk, e.g. a control frame *)
@@ -201,14 +209,12 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
     Curl.cleanup handle;
     resolve_connect (Error (death_error ()));
     Lwt.return_unit);
-  (* one frame at a time: a send that stalls mid-frame yields, and a second
-     send interleaving into the half-sent frame would corrupt the stream *)
   let send_lock = Lwt_mutex.create () in
   let transport =
     {
       Transport.send =
         (fun payload ->
-          Lwt_mutex.with_lock send_lock (fun () ->
+          send_whole_frame ~send_lock (fun () ->
             match !closing with
             | true ->
               (* fail fast on send-after-close instead of racing the teardown *)

@@ -209,7 +209,8 @@ let is_closed connection =
       holds a number JSON cannot write (infinity or NaN), so it was not sent;
       {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
       transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
-      forgets the command. *)
+      stops the wait: a command still waiting for its turn to send is dropped, one already being sent still reaches
+      Chrome. *)
 let call connection ?session ?(timeout = default_call_timeout) (command : 'result Cdp.Command.t) : 'result Lwt.t =
   match is_closed connection with
   | true -> Lwt.fail Connection_closed
