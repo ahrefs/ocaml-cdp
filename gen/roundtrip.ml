@@ -1,8 +1,4 @@
-(* Prints the roundtrip test: every generated type must survive decode, encode, decode.
-   - one check per receipt line with a sample: types, params and result records
-   - one check per receipt line with enum values, over every wire value
-   - a type whose sample cannot be built (required-field cycle) is skipped and reported
-   The names come from Emit's receipt, so this file never works a name out itself. *)
+(* builds the roundtrip test: a decode, encode, decode check per generated type, and every value of every enum *)
 
 (* Demo.Chain: "cdp-gen: required-field cycle through Demo.Chain" *)
 type skipped_check = {
