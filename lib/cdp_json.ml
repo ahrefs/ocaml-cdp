@@ -1,5 +1,8 @@
 (* edit gen/glue/, not lib/: generate overwrites the lib/ copy *)
 
+(* the generated files next to this one build with warnings off; this hand-written file keeps them on *)
+[@@@ocaml.warning "+a-4-40-41-42-44-45-70"]
+
 (* Hand-written JSON glue for the generated code.
    - raw JSON type
    - payload of the Other enum constructor

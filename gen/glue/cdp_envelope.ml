@@ -1,5 +1,8 @@
 (* edit gen/glue/, not lib/: generate overwrites the lib/ copy *)
 
+(* the generated files next to this one build with warnings off; this hand-written file keeps them on *)
+[@@@ocaml.warning "+a-4-40-41-42-44-45-70"]
+
 (* The CDP wire envelope. Outgoing requests are JSON objects
    {id, method, params?, sessionId?}; incoming messages are either responses
    {id, result | error, sessionId?} or events {method, params?, sessionId?}.
