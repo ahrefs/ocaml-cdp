@@ -70,3 +70,37 @@ A failing run removes nothing: validation happens before any file is touched.
   cdp_event.ml
   cdp_json.ml
   cdp_my_helper.ml
+
+A failed rename keeps the stale files and leaves no temporary file.
+
+  $ cdp-gen generate browser.json js.json out Alpha,Beta > /dev/null
+  $ rm out/cdp_beta.ml && mkdir out/cdp_beta.ml
+  $ cdp-gen generate browser.json js.json out Beta
+  cdp-gen: out/cdp_beta.ml: Is a directory
+  [1]
+  $ ls out | grep -c tmp
+  0
+  [1]
+  $ ls out/cdp_alpha.ml out/cdp_alpha_types.ml
+  out/cdp_alpha.ml
+  out/cdp_alpha_types.ml
+  $ rmdir out/cdp_beta.ml
+
+A directory named like a generated file is kept and does not stop the run.
+
+  $ mkdir out/cdp_cache.ml
+  $ cdp-gen generate browser.json js.json out Beta
+  removed stale cdp_alpha.ml
+  removed stale cdp_alpha_types.ml
+  wrote glue: cdp_json.ml, cdp_command.ml, cdp_event.ml, cdp_envelope.ml
+  generated cdp_base.ml: 1 sealed alias modules
+  generated cdp_beta(_types).ml: 1 types, 0 commands, 0 events
+  generated cdp.ml index (1 domains, protocol unknown)
+  $ ls -d out/cdp_cache.ml
+  out/cdp_cache.ml
+
+Generated files get the usual permissions, not owner-only ones.
+
+  $ umask 022 && cdp-gen generate browser.json js.json out Beta > /dev/null
+  $ ls -l out/cdp_beta.ml | cut -c1-10
+  -rw-r--r--
