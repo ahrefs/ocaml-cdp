@@ -49,25 +49,29 @@ let default_stall_budget = 50
    [ws_send] is injected so tests can drive short sends and stalls deterministically. *)
 let send_all ?(stall_budget = default_stall_budget) ~alive ~death_error ~abort ~ws_send payload =
   let total = String.length payload in
-  let rec from_offset ~offset ~stalls_left =
+  (* unsent is the rest of the payload, made again only after bytes went out *)
+  let rec send_from_offset ~offset ~unsent ~stalls_left =
     match !alive with
     | false -> Lwt.fail (death_error ())
     | true ->
-    match ws_send (String.sub payload offset (total - offset)) with
+    match ws_send unsent with
     | sent when offset + sent >= total -> Lwt.return_unit
-    | sent when sent > 0 -> from_offset ~offset:(offset + sent) ~stalls_left:stall_budget
-    | _no_progress -> stalled ~offset ~stalls_left (Failure "cdp-lwt: websocket send made no progress")
-    | exception failure -> stalled ~offset ~stalls_left failure
-  and stalled ~offset ~stalls_left failure =
+    | sent when sent > 0 ->
+      let offset = offset + sent in
+      send_from_offset ~offset ~unsent:(String.sub payload offset (total - offset)) ~stalls_left:stall_budget
+    | _no_progress ->
+      retry_after_stall ~offset ~unsent ~stalls_left (Failure "cdp-lwt: websocket send made no progress")
+    | exception failure -> retry_after_stall ~offset ~unsent ~stalls_left failure
+  and retry_after_stall ~offset ~unsent ~stalls_left failure =
     match stalls_left with
     | 0 ->
       abort failure;
       Lwt.fail failure
     | _tries_remaining ->
       let%lwt () = Lwt_unix.sleep 0.1 in
-      from_offset ~offset ~stalls_left:(stalls_left - 1)
+      send_from_offset ~offset ~unsent ~stalls_left:(stalls_left - 1)
   in
-  from_offset ~offset:0 ~stalls_left:stall_budget
+  send_from_offset ~offset:0 ~unsent:payload ~stalls_left:stall_budget
 
 (* one frame at a time, even when the caller cancels mid-frame *)
 let send_whole_frame ~send_lock send =
