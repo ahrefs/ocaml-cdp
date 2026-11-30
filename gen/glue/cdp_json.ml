@@ -112,74 +112,72 @@ let equal_unknown (left : unknown) (right : unknown) : bool =
 let show_unknown (case : unknown) : string = Printf.sprintf "Unknown %S" case.tag
 let pp_unknown fmt (case : unknown) = Format.pp_print_string fmt (show_unknown case)
 
-let hex_value ch =
-  match ch with
-  | '0' .. '9' -> Some (Char.code ch - Char.code '0')
-  | 'a' .. 'f' -> Some (Char.code ch - Char.code 'a' + 10)
-  | 'A' .. 'F' -> Some (Char.code ch - Char.code 'A' + 10)
+let parse_hex_digit character =
+  match character with
+  | '0' .. '9' -> Some (Char.code character - Char.code '0')
+  | 'a' .. 'f' -> Some (Char.code character - Char.code 'a' + 10)
+  | 'A' .. 'F' -> Some (Char.code character - Char.code 'A' + 10)
   | _not_hex -> None
 
 (* the UTF-16 code unit of a [\uXXXX] escape starting at [position], if one is there *)
-let unicode_escape_at raw position =
-  match String.length raw >= position + 6 && raw.[position] = '\\' && raw.[position + 1] = 'u' with
+let read_unicode_escape_at raw position =
+  match String.length raw >= position + 6 && Char.equal raw.[position] '\\' && Char.equal raw.[position + 1] 'u' with
   | false -> None
   | true ->
-    let digit offset = hex_value raw.[position + 2 + offset] in
-    (match digit 0, digit 1, digit 2, digit 3 with
-    | Some d0, Some d1, Some d2, Some d3 -> Some ((((((d0 * 16) + d1) * 16) + d2) * 16) + d3)
+    let read_hex_digit_at offset = parse_hex_digit raw.[position + 2 + offset] in
+    (match read_hex_digit_at 0, read_hex_digit_at 1, read_hex_digit_at 2, read_hex_digit_at 3 with
+    | Some first, Some second, Some third, Some fourth -> Some ((((((first * 16) + second) * 16) + third) * 16) + fourth)
     | _some_digit_not_hex -> None)
 
 let is_high_surrogate code = code >= 0xD800 && code <= 0xDBFF
 let is_low_surrogate code = code >= 0xDC00 && code <= 0xDFFF
 
-(* every surrogate escape's first hex digit is d/D (U+D800..U+DFFF), so a
-   backslash-u-d scan gates the repair; memchr makes it cheap on the huge
-   backslash-free payloads (base64 screenshots) *)
+(* true when a \uD... escape appears anywhere, U+D800..U+DFFF all start with d or D *)
 let rec contains_surrogate_escape raw position =
   match String.index_from_opt raw position '\\' with
   | None -> false
   | Some backslash ->
     backslash + 2 < String.length raw
-    && raw.[backslash + 1] = 'u'
-    && (raw.[backslash + 2] = 'd' || raw.[backslash + 2] = 'D')
+    && Char.equal raw.[backslash + 1] 'u'
+    && (Char.equal raw.[backslash + 2] 'd' || Char.equal raw.[backslash + 2] 'D')
     || contains_surrogate_escape raw (backslash + 1)
 
 let repair_all_surrogates raw =
   let length = String.length raw in
-  let buf = Buffer.create length in
+  let buffer = Buffer.create length in
   let rec copy_from position =
     match position >= length with
     | true -> ()
     | false ->
     match raw.[position] with
-    | '\\' when position + 1 < length && raw.[position + 1] = '\\' ->
+    | '\\' when position + 1 < length && Char.equal raw.[position + 1] '\\' ->
       (* escaped backslash: what follows is literal text, not an escape *)
-      Buffer.add_string buf "\\\\";
+      Buffer.add_string buffer "\\\\";
       copy_from (position + 2)
     | '\\' ->
-      (match unicode_escape_at raw position with
+      (match read_unicode_escape_at raw position with
       | Some code when is_high_surrogate code ->
-        (match unicode_escape_at raw (position + 6) with
+        (match read_unicode_escape_at raw (position + 6) with
         | Some next when is_low_surrogate next ->
-          Buffer.add_string buf (String.sub raw position 12);
+          Buffer.add_string buffer (String.sub raw position 12);
           copy_from (position + 12)
         | _unpaired_high ->
-          Buffer.add_string buf "\\ufffd";
+          Buffer.add_string buffer "\\ufffd";
           copy_from (position + 6))
       | Some code when is_low_surrogate code ->
         (* a low surrogate first: any paired one was consumed above *)
-        Buffer.add_string buf "\\ufffd";
+        Buffer.add_string buffer "\\ufffd";
         copy_from (position + 6)
       | _not_a_surrogate_escape ->
         let step = min 2 (length - position) in
-        Buffer.add_string buf (String.sub raw position step);
+        Buffer.add_string buffer (String.sub raw position step);
         copy_from (position + step))
     | plain ->
-      Buffer.add_char buf plain;
+      Buffer.add_char buffer plain;
       copy_from (position + 1)
   in
   copy_from 0;
-  Buffer.contents buf
+  Buffer.contents buffer
 
 type surrogate_half =
   | High_half

@@ -1,5 +1,9 @@
 # Unreleased
 
+- `cdp`: `Cdp.Json.hex_value` and `Cdp.Json.unicode_escape_at` are now
+  `parse_hex_digit` and `read_unicode_escape_at`. They are helpers of the
+  surrogate repair; nothing else changed.
+
 - `cdp`: the derived `show` and `pp` of number fields and of number aliases
   such as `Network.Monotonic_time` print a NaN as `nan` whatever its sign
   bit, the same words `Cdp.Json.show` uses. A NaN from `0. /. 0.` used to
