@@ -29,6 +29,7 @@ name as prefix instead.
 
   $ grep 'target :' out/cdp_demo.ml
     target : frame [@key "target"];
+  let make_params ~frame ~target : params = { frame; target }
 
 Without a clash the hoisted enum keeps the plain field name.
 

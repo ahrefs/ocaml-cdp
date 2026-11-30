@@ -90,7 +90,9 @@ module Delete_cookies = struct
          "If specified, deletes only cookies with the the given name and partitionKey where\n\
           all partition key attributes match the cookie partition key attribute."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name ?url ?domain ?path ?partition_key () : params = { name; url; domain; path; partition_key }
 
   type result = unit [@@deriving show, eq]
 
@@ -146,7 +148,20 @@ module Emulate_network_conditions = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "WebRTC packetReordering feature."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~offline ~latency ~download_throughput ~upload_throughput ?connection_type ?packet_loss
+    ?packet_queue_length ?packet_reordering () : params =
+    {
+      offline;
+      latency;
+      download_throughput;
+      upload_throughput;
+      connection_type;
+      packet_loss;
+      packet_queue_length;
+      packet_reordering;
+    }
 
   type result = unit [@@deriving show, eq]
 
@@ -184,7 +199,10 @@ module Emulate_network_conditions_by_rule = struct
           conditions can be configured by leaving the urlPattern for the conditions empty. These global conditions are\n\
           also applied for throttling of p2p connections."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?offline ?emulate_offline_service_worker ~matched_network_conditions () : params =
+    { offline; emulate_offline_service_worker; matched_network_conditions }
 
   type result = {
     rule_ids : string list;
@@ -221,7 +239,10 @@ module Override_network_state = struct
     connection_type : connection_type option;
        [@key "connectionType"] [@option] [@json.drop_default] [@ocaml.doc "Connection type if known."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~offline ~latency ~download_throughput ~upload_throughput ?connection_type () : params =
+    { offline; latency; download_throughput; upload_throughput; connection_type }
 
   type result = unit [@@deriving show, eq]
 
@@ -275,7 +296,17 @@ module Enable = struct
           configureDurableMessages command, due to the possibility of deadlocks when awaiting\n\
           Network.enable before issuing Runtime.runIfWaitingForDebugger."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?max_total_buffer_size ?max_resource_buffer_size ?max_post_data_size ?report_direct_socket_traffic
+    ?enable_durable_messages () : params =
+    {
+      max_total_buffer_size;
+      max_resource_buffer_size;
+      max_post_data_size;
+      report_direct_socket_traffic;
+      enable_durable_messages;
+    }
 
   type result = unit [@@deriving show, eq]
 
@@ -301,7 +332,10 @@ module Configure_durable_messages = struct
        [@json.drop_default]
        [@ocaml.doc "Per-resource buffer size in bytes to use when preserving network payloads (XHRs, etc)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?max_total_buffer_size ?max_resource_buffer_size () : params =
+    { max_total_buffer_size; max_resource_buffer_size }
 
   type result = unit [@@deriving show, eq]
 
@@ -334,7 +368,9 @@ module Get_certificate = struct
   let name = "Network.getCertificate"
 
   type params = { origin : string [@key "origin"] [@ocaml.doc "Origin to get certificate for."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~origin : params = { origin }
 
   type result = { table_names : string list [@key "tableNames"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -357,7 +393,9 @@ module Get_cookies = struct
           If not specified, it's assumed to be set to the list containing\n\
           the URLs of the page and all of its subframes."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?urls () : params = { urls }
 
   type result = { cookies : cookie list [@key "cookies"] [@ocaml.doc "Array of cookie objects."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -376,7 +414,9 @@ module Get_response_body = struct
     request_id : Cdp_base.Network.Request_id.t;
        [@key "requestId"] [@ocaml.doc "Identifier of the network request to get content for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id : params = { request_id }
 
   type result = {
     body : string; [@key "body"] [@ocaml.doc "Response body."]
@@ -396,7 +436,9 @@ module Get_request_post_data = struct
     request_id : Cdp_base.Network.Request_id.t;
        [@key "requestId"] [@ocaml.doc "Identifier of the network request to get content for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id : params = { request_id }
 
   type result = {
     post_data : string; [@key "postData"] [@ocaml.doc "Request body string, omitting files from multipart requests"]
@@ -415,7 +457,9 @@ module Replay_xhr = struct
   type params = {
     request_id : Cdp_base.Network.Request_id.t; [@key "requestId"] [@ocaml.doc "Identifier of XHR to replay."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id : params = { request_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -442,7 +486,10 @@ module Search_in_response_body = struct
     is_regex : bool option;
        [@key "isRegex"] [@option] [@json.drop_default] [@ocaml.doc "If true, treats string parameter as regex."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~query ?case_sensitive ?is_regex () : params =
+    { request_id; query; case_sensitive; is_regex }
 
   type result = { result : Cdp_debugger_types.search_match list [@key "result"] [@ocaml.doc "List of search matches."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -471,7 +518,9 @@ module Set_blocked_ur_ls = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "URL patterns to block. Wildcards ('*') are allowed."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?url_patterns ?urls () : params = { url_patterns; urls }
 
   type result = unit [@@deriving show, eq]
 
@@ -486,7 +535,9 @@ module Set_bypass_service_worker = struct
   let name = "Network.setBypassServiceWorker"
 
   type params = { bypass : bool [@key "bypass"] [@ocaml.doc "Bypass service worker and load from network."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~bypass : params = { bypass }
 
   type result = unit [@@deriving show, eq]
 
@@ -501,7 +552,9 @@ module Set_cache_disabled = struct
   let name = "Network.setCacheDisabled"
 
   type params = { cache_disabled : bool [@key "cacheDisabled"] [@ocaml.doc "Cache disabled state."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~cache_disabled : params = { cache_disabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -562,7 +615,25 @@ module Set_cookie = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Cookie partition key. If not set, the cookie will be set as not partitioned."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name ~value ?url ?domain ?path ?secure ?http_only ?same_site ?expires ?priority ?source_scheme
+    ?source_port ?partition_key () : params =
+    {
+      name;
+      value;
+      url;
+      domain;
+      path;
+      secure;
+      http_only;
+      same_site;
+      expires;
+      priority;
+      source_scheme;
+      source_port;
+      partition_key;
+    }
 
   type result = {
     success : bool;
@@ -581,7 +652,9 @@ module Set_cookies = struct
   let name = "Network.setCookies"
 
   type params = { cookies : cookie_param list [@key "cookies"] [@ocaml.doc "Cookies to be set."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~cookies () : params = { cookies }
 
   type result = unit [@@deriving show, eq]
 
@@ -596,7 +669,9 @@ module Set_extra_http_headers = struct
   let name = "Network.setExtraHTTPHeaders"
 
   type params = { headers : headers [@key "headers"] [@ocaml.doc "Map with extra HTTP headers."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~headers : params = { headers }
 
   type result = unit [@@deriving show, eq]
 
@@ -613,7 +688,9 @@ module Set_attach_debug_stack = struct
   type params = {
     enabled : bool; [@key "enabled"] [@ocaml.doc "Whether to attach a page script stack for debugging purpose."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -641,7 +718,10 @@ module Set_user_agent_override = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "To be sent in Sec-CH-UA-* headers and returned in navigator.userAgentData"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~user_agent ?accept_language ?platform ?user_agent_metadata () : params =
+    { user_agent; accept_language; platform; user_agent_metadata }
 
   type result = unit [@@deriving show, eq]
 
@@ -659,7 +739,9 @@ module Stream_resource_content = struct
   type params = {
     request_id : Cdp_base.Network.Request_id.t; [@key "requestId"] [@ocaml.doc "Identifier of the request to stream."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id : params = { request_id }
 
   type result = {
     buffered_data : string;
@@ -687,7 +769,9 @@ module Get_security_isolation_status = struct
        [@json.drop_default]
        [@ocaml.doc "If no frameId is provided, the status of the target is provided."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?frame_id () : params = { frame_id }
 
   type result = { status : security_isolation_status [@key "status"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -704,7 +788,9 @@ module Enable_reporting_api = struct
   type params = {
     enable : bool; [@key "enable"] [@ocaml.doc "Whether to enable or disable events for the Reporting API"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enable : params = { enable }
 
   type result = unit [@@deriving show, eq]
 
@@ -722,7 +808,9 @@ module Enable_device_bound_sessions = struct
   let name = "Network.enableDeviceBoundSessions"
 
   type params = { enable : bool [@key "enable"] [@ocaml.doc "Whether to enable or disable events."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enable : params = { enable }
 
   type result = unit [@@deriving show, eq]
 
@@ -737,7 +825,9 @@ end
 module Delete_device_bound_session = struct
   let name = "Network.deleteDeviceBoundSession"
 
-  type params = { key : device_bound_session_key [@key "key"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { key : device_bound_session_key [@key "key"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~key : params = { key }
 
   type result = unit [@@deriving show, eq]
 
@@ -752,7 +842,9 @@ module Fetch_schemeful_site = struct
   let name = "Network.fetchSchemefulSite"
 
   type params = { origin : string [@key "origin"] [@ocaml.doc "The URL origin."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~origin : params = { origin }
 
   type result = { schemeful_site : string [@key "schemefulSite"] [@ocaml.doc "The corresponding schemeful site."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -776,7 +868,9 @@ module Load_network_resource = struct
     url : string; [@key "url"] [@ocaml.doc "URL of the resource to get content for."]
     options : load_network_resource_options; [@key "options"] [@ocaml.doc "Options for the request."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?frame_id ~url ~options () : params = { frame_id; url; options }
 
   type result = { resource : load_network_resource_page_result [@key "resource"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -794,7 +888,9 @@ module Set_cookie_controls = struct
     enable_third_party_cookie_restriction : bool;
        [@key "enableThirdPartyCookieRestriction"] [@ocaml.doc "Whether 3pc restriction is enabled."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enable_third_party_cookie_restriction : params = { enable_third_party_cookie_restriction }
 
   type result = unit [@@deriving show, eq]
 
@@ -824,7 +920,10 @@ module Data_received = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Data that was received. (Encoded as a base64 string when passed over JSON)"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~data_length ~encoded_data_length ?data () : params =
+    { request_id; timestamp; data_length; encoded_data_length; data }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -840,7 +939,10 @@ module Event_source_message_received = struct
     event_id : string; [@key "eventId"] [@ocaml.doc "Message identifier."]
     data : string; [@key "data"] [@ocaml.doc "Message content."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~event_name ~event_id ~data : params =
+    { request_id; timestamp; event_name; event_id; data }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -867,7 +969,10 @@ module Loading_failed = struct
        [@json.drop_default]
        [@ocaml.doc "The reason why loading was blocked by CORS, if any."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~type_ ~error_text ?canceled ?blocked_reason ?cors_error_status () : params =
+    { request_id; timestamp; type_; error_text; canceled; blocked_reason; cors_error_status }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -890,7 +995,10 @@ module Loading_finished = struct
          "Size of the response body before removing content encodings.\n\
           Includes cached bodies, but excludes headers and transfer framing."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~encoded_data_length ?encoded_body_length () : params =
+    { request_id; timestamp; encoded_data_length; encoded_body_length }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -900,7 +1008,9 @@ module Request_served_from_cache = struct
   let name = "Network.requestServedFromCache"
 
   type params = { request_id : Cdp_base.Network.Request_id.t [@key "requestId"] [@ocaml.doc "Request identifier."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id : params = { request_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -942,7 +1052,26 @@ module Request_will_be_sent = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "The render-blocking behavior of the request."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~loader_id ~document_url ~request ~timestamp ~wall_time ~initiator
+    ~redirect_has_extra_info ?redirect_response ?type_ ?frame_id ?has_user_gesture ?render_blocking_behavior () : params
+      =
+    {
+      request_id;
+      loader_id;
+      document_url;
+      request;
+      timestamp;
+      wall_time;
+      initiator;
+      redirect_has_extra_info;
+      redirect_response;
+      type_;
+      frame_id;
+      has_user_gesture;
+      render_blocking_behavior;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -956,7 +1085,9 @@ module Resource_changed_priority = struct
     new_priority : resource_priority; [@key "newPriority"] [@ocaml.doc "New priority"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~new_priority ~timestamp : params = { request_id; new_priority; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -970,7 +1101,9 @@ module Signed_exchange_received = struct
     request_id : Cdp_base.Network.Request_id.t; [@key "requestId"] [@ocaml.doc "Request identifier."]
     info : signed_exchange_info; [@key "info"] [@ocaml.doc "Information about the signed exchange response."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~info : params = { request_id; info }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -996,7 +1129,10 @@ module Response_received = struct
     frame_id : Cdp_base.Page.Frame_id.t option;
        [@key "frameId"] [@option] [@json.drop_default] [@ocaml.doc "Frame identifier."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~loader_id ~timestamp ~type_ ~response ~has_extra_info ?frame_id () : params =
+    { request_id; loader_id; timestamp; type_; response; has_extra_info; frame_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1009,7 +1145,9 @@ module Web_socket_closed = struct
     request_id : Cdp_base.Network.Request_id.t; [@key "requestId"] [@ocaml.doc "Request identifier."]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp : params = { request_id; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1023,7 +1161,9 @@ module Web_socket_created = struct
     url : string; [@key "url"] [@ocaml.doc "WebSocket request URL."]
     initiator : initiator option; [@key "initiator"] [@option] [@json.drop_default] [@ocaml.doc "Request initiator."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~url ?initiator () : params = { request_id; url; initiator }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1037,7 +1177,9 @@ module Web_socket_frame_error = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
     error_message : string; [@key "errorMessage"] [@ocaml.doc "WebSocket error message."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~error_message : params = { request_id; timestamp; error_message }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1051,7 +1193,9 @@ module Web_socket_frame_received = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
     response : web_socket_frame; [@key "response"] [@ocaml.doc "WebSocket response data."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~response : params = { request_id; timestamp; response }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1065,7 +1209,9 @@ module Web_socket_frame_sent = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
     response : web_socket_frame; [@key "response"] [@ocaml.doc "WebSocket response data."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~response : params = { request_id; timestamp; response }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1079,7 +1225,9 @@ module Web_socket_handshake_response_received = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
     response : web_socket_response; [@key "response"] [@ocaml.doc "WebSocket response data."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~response : params = { request_id; timestamp; response }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1094,7 +1242,9 @@ module Web_socket_will_send_handshake_request = struct
     wall_time : Cdp_base.Network.Time_since_epoch.t; [@key "wallTime"] [@ocaml.doc "UTC Timestamp."]
     request : web_socket_request; [@key "request"] [@ocaml.doc "WebSocket request data."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~timestamp ~wall_time ~request : params = { request_id; timestamp; wall_time; request }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1109,7 +1259,9 @@ module Web_transport_created = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
     initiator : initiator option; [@key "initiator"] [@option] [@json.drop_default] [@ocaml.doc "Request initiator."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~transport_id ~url ~timestamp ?initiator () : params = { transport_id; url; timestamp; initiator }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1122,7 +1274,9 @@ module Web_transport_connection_established = struct
     transport_id : Cdp_base.Network.Request_id.t; [@key "transportId"] [@ocaml.doc "WebTransport identifier."]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~transport_id ~timestamp : params = { transport_id; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1135,7 +1289,9 @@ module Web_transport_closed = struct
     transport_id : Cdp_base.Network.Request_id.t; [@key "transportId"] [@ocaml.doc "WebTransport identifier."]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"] [@ocaml.doc "Timestamp."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~transport_id ~timestamp : params = { transport_id; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1152,7 +1308,10 @@ module Direct_tcp_socket_created = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
     initiator : initiator option; [@key "initiator"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~remote_addr ~remote_port ~options ~timestamp ?initiator () : params =
+    { identifier; remote_addr; remote_port; options; timestamp; initiator }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1171,7 +1330,10 @@ module Direct_tcp_socket_opened = struct
     local_port : int option;
        [@key "localPort"] [@option] [@json.drop_default] [@ocaml.doc "Expected to be unsigned integer."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~remote_addr ~remote_port ~timestamp ?local_addr ?local_port () : params =
+    { identifier; remote_addr; remote_port; timestamp; local_addr; local_port }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1186,7 +1348,9 @@ module Direct_tcp_socket_aborted = struct
     error_message : error_reason; [@key "errorMessage"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~error_message ~timestamp : params = { identifier; error_message; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1200,7 +1364,9 @@ module Direct_tcp_socket_closed = struct
     identifier : Cdp_base.Network.Request_id.t; [@key "identifier"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~timestamp : params = { identifier; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1215,7 +1381,9 @@ module Direct_tcp_socket_chunk_sent = struct
     data : string; [@key "data"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~data ~timestamp : params = { identifier; data; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1230,7 +1398,9 @@ module Direct_tcp_socket_chunk_received = struct
     data : string; [@key "data"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~data ~timestamp : params = { identifier; data; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1251,7 +1421,9 @@ module Direct_udp_socket_joined_multicast_group = struct
          "Source address of a source-specific multicast (SSM) membership. Absent\n\
           for any-source multicast (ASM) memberships."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~ip_address ?source_address () : params = { identifier; ip_address; source_address }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1271,7 +1443,9 @@ module Direct_udp_socket_left_multicast_group = struct
          "Source address of a source-specific multicast (SSM) membership. Absent\n\
           for any-source multicast (ASM) memberships."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~ip_address ?source_address () : params = { identifier; ip_address; source_address }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1286,7 +1460,9 @@ module Direct_udp_socket_created = struct
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
     initiator : initiator option; [@key "initiator"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~options ~timestamp ?initiator () : params = { identifier; options; timestamp; initiator }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1305,7 +1481,10 @@ module Direct_udp_socket_opened = struct
     remote_port : int option;
        [@key "remotePort"] [@option] [@json.drop_default] [@ocaml.doc "Expected to be unsigned integer."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~local_addr ~local_port ~timestamp ?remote_addr ?remote_port () : params =
+    { identifier; local_addr; local_port; timestamp; remote_addr; remote_port }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1320,7 +1499,9 @@ module Direct_udp_socket_aborted = struct
     error_message : error_reason; [@key "errorMessage"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~error_message ~timestamp : params = { identifier; error_message; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1334,7 +1515,9 @@ module Direct_udp_socket_closed = struct
     identifier : Cdp_base.Network.Request_id.t; [@key "identifier"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~timestamp : params = { identifier; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1349,7 +1532,9 @@ module Direct_udp_socket_chunk_sent = struct
     message : direct_udp_message; [@key "message"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~message ~timestamp : params = { identifier; message; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1364,7 +1549,9 @@ module Direct_udp_socket_chunk_received = struct
     message : direct_udp_message; [@key "message"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier ~message ~timestamp : params = { identifier; message; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1411,7 +1598,20 @@ module Request_will_be_sent_extra_info = struct
          "The network conditions id if this request was affected by network conditions configured via\n\
           emulateNetworkConditionsByRule."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~associated_cookies ~headers ~connect_timing ?device_bound_session_usages
+    ?client_security_state ?site_has_cookie_in_other_partition ?applied_network_conditions_id () : params =
+    {
+      request_id;
+      associated_cookies;
+      headers;
+      connect_timing;
+      device_bound_session_usages;
+      client_security_state;
+      site_has_cookie_in_other_partition;
+      applied_network_conditions_id;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1481,7 +1681,21 @@ module Response_received_extra_info = struct
          "A list of cookies which should have been blocked by 3PCD but are exempted and stored from\n\
           the response with the corresponding reason."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~blocked_cookies ~headers ~resource_ip_address_space ~status_code ?headers_text
+    ?cookie_partition_key ?cookie_partition_key_opaque ?exempted_cookies () : params =
+    {
+      request_id;
+      blocked_cookies;
+      headers;
+      resource_ip_address_space;
+      status_code;
+      headers_text;
+      cookie_partition_key;
+      cookie_partition_key_opaque;
+      exempted_cookies;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1506,7 +1720,9 @@ module Response_received_early_hints = struct
           concatentated using `\\\\n` as the separator.\n\
           See also `headersText` that contains verbatim text for HTTP/1.*."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~request_id ~headers : params = { request_id; headers }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1562,7 +1778,10 @@ module Trust_token_operation_done = struct
        [@json.drop_default]
        [@ocaml.doc "The number of obtained Trust Tokens on a successful \"Issuance\" operation."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~status ~type_ ~request_id ?top_level_origin ?issuer_origin ?issued_token_count () : params =
+    { status; type_; request_id; top_level_origin; issuer_origin; issued_token_count }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1588,8 +1807,9 @@ end
 module Reporting_api_report_added = struct
   let name = "Network.reportingApiReportAdded"
 
-  type params = { report : reporting_api_report [@key "report"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { report : reporting_api_report [@key "report"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~report : params = { report }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1599,8 +1819,9 @@ end
 module Reporting_api_report_updated = struct
   let name = "Network.reportingApiReportUpdated"
 
-  type params = { report : reporting_api_report [@key "report"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { report : reporting_api_report [@key "report"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~report : params = { report }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1613,7 +1834,9 @@ module Reporting_api_endpoints_changed_for_origin = struct
     origin : string; [@key "origin"] [@ocaml.doc "Origin of the document(s) which configured the endpoints."]
     endpoints : reporting_api_endpoint list; [@key "endpoints"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~origin ~endpoints () : params = { origin; endpoints }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1623,7 +1846,9 @@ module Device_bound_sessions_added = struct
   let name = "Network.deviceBoundSessionsAdded"
 
   type params = { sessions : device_bound_session list [@key "sessions"] [@ocaml.doc "The device bound sessions."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~sessions () : params = { sessions }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1654,7 +1879,20 @@ module Device_bound_session_event_occurred = struct
     challenge_event_details : challenge_event_details option;
        [@key "challengeEventDetails"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~event_id ~site ~succeeded ?session_id ?creation_event_details ?refresh_event_details
+    ?termination_event_details ?challenge_event_details () : params =
+    {
+      event_id;
+      site;
+      succeeded;
+      session_id;
+      creation_event_details;
+      refresh_event_details;
+      termination_event_details;
+      challenge_event_details;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

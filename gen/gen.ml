@@ -1,6 +1,7 @@
 (* cdp-gen: generates OCaml types from Chrome DevTools Protocol JSON
    definitions. JSON codecs come from the jsonkit ppx ([@@deriving json]
-   plus wire attributes); equal/show/make come from ppx_deriving.
+   plus wire attributes); equal/show come from ppx_deriving; make_params is
+   written by emit.ml.
 
    Modules:
      Non_empty_list a list with at least one item

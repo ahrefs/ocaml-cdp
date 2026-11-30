@@ -28,7 +28,10 @@ module Await_promise = struct
        [@json.drop_default]
        [@ocaml.doc "Whether preview should be generated for the result."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~promise_object_id ?return_by_value ?generate_preview () : params =
+    { promise_object_id; return_by_value; generate_preview }
 
   type result = {
     result : remote_object;
@@ -131,7 +134,26 @@ module Call_function_on = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Specifies the result serialization. If provided, overrides\n`generatePreview` and `returnByValue`."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~function_declaration ?object_id ?arguments ?silent ?return_by_value ?generate_preview ?user_gesture
+    ?await_promise ?execution_context_id ?object_group ?throw_on_side_effect ?unique_context_id ?serialization_options
+    () : params =
+    {
+      function_declaration;
+      object_id;
+      arguments;
+      silent;
+      return_by_value;
+      generate_preview;
+      user_gesture;
+      await_promise;
+      execution_context_id;
+      object_group;
+      throw_on_side_effect;
+      unique_context_id;
+      serialization_options;
+    }
 
   type result = {
     result : remote_object; [@key "result"] [@ocaml.doc "Call result."]
@@ -163,7 +185,10 @@ module Compile_script = struct
          "Specifies in which execution context to perform script run. If the parameter is omitted the\n\
           evaluation will be performed in the context of the inspected page."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~expression ~source_url ~persist_script ?execution_context_id () : params =
+    { expression; source_url; persist_script; execution_context_id }
 
   type result = {
     script_id : Cdp_base.Runtime.Script_id.t option;
@@ -325,7 +350,29 @@ module Evaluate = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Specifies the result serialization. If provided, overrides\n`generatePreview` and `returnByValue`."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~expression ?object_group ?include_command_line_api ?silent ?context_id ?return_by_value
+    ?generate_preview ?user_gesture ?await_promise ?throw_on_side_effect ?timeout ?disable_breaks ?repl_mode
+    ?allow_unsafe_eval_blocked_by_csp ?unique_context_id ?serialization_options () : params =
+    {
+      expression;
+      object_group;
+      include_command_line_api;
+      silent;
+      context_id;
+      return_by_value;
+      generate_preview;
+      user_gesture;
+      await_promise;
+      throw_on_side_effect;
+      timeout;
+      disable_breaks;
+      repl_mode;
+      allow_unsafe_eval_blocked_by_csp;
+      unique_context_id;
+      serialization_options;
+    }
 
   type result = {
     result : remote_object; [@key "result"] [@ocaml.doc "Evaluation result."]
@@ -401,7 +448,11 @@ module Get_properties = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "If true, returns non-indexed properties only."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id ?own_properties ?accessor_properties_only ?generate_preview ?non_indexed_properties_only ()
+    : params =
+    { object_id; own_properties; accessor_properties_only; generate_preview; non_indexed_properties_only }
 
   type result = {
     result : property_descriptor list; [@key "result"] [@ocaml.doc "Object properties."]
@@ -436,7 +487,9 @@ module Global_lexical_scope_names = struct
        [@json.drop_default]
        [@ocaml.doc "Specifies in which execution context to lookup global scope variables."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?execution_context_id () : params = { execution_context_id }
 
   type result = { names : string list [@key "names"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -457,7 +510,9 @@ module Query_objects = struct
        [@json.drop_default]
        [@ocaml.doc "Symbolic group name that can be used to release the results."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~prototype_object_id ?object_group () : params = { prototype_object_id; object_group }
 
   type result = { objects : remote_object [@key "objects"] [@ocaml.doc "Array with objects."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -473,7 +528,9 @@ module Release_object = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t;
        [@key "objectId"] [@ocaml.doc "Identifier of the object to release."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id : params = { object_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -488,7 +545,9 @@ module Release_object_group = struct
   let name = "Runtime.releaseObjectGroup"
 
   type params = { object_group : string [@key "objectGroup"] [@ocaml.doc "Symbolic object group name."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_group : params = { object_group }
 
   type result = unit [@@deriving show, eq]
 
@@ -555,7 +614,20 @@ module Run_script = struct
        [@json.drop_default]
        [@ocaml.doc "Whether execution should `await` for resulting value and return once awaited promise is\nresolved."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ?execution_context_id ?object_group ?silent ?include_command_line_api ?return_by_value
+    ?generate_preview ?await_promise () : params =
+    {
+      script_id;
+      execution_context_id;
+      object_group;
+      silent;
+      include_command_line_api;
+      return_by_value;
+      generate_preview;
+      await_promise;
+    }
 
   type result = {
     result : remote_object; [@key "result"] [@ocaml.doc "Run result."]
@@ -579,7 +651,9 @@ module Set_async_call_stack_depth = struct
          "Maximum depth of async call stacks. Setting to `0` will effectively disable collecting async\n\
           call stacks (default)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~max_depth : params = { max_depth }
 
   type result = unit [@@deriving show, eq]
 
@@ -594,7 +668,9 @@ end
 module Set_custom_object_formatter_enabled = struct
   let name = "Runtime.setCustomObjectFormatterEnabled"
 
-  type params = { enabled : bool [@key "enabled"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { enabled : bool [@key "enabled"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -608,7 +684,9 @@ end
 module Set_max_call_stack_size_to_capture = struct
   let name = "Runtime.setMaxCallStackSizeToCapture"
 
-  type params = { size : int [@key "size"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { size : int [@key "size"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~size : params = { size }
 
   type result = unit [@@deriving show, eq]
 
@@ -663,7 +741,10 @@ module Add_binding = struct
           `Page.addScriptToEvaluateOnNewDocument`.\n\
           This parameter is mutually exclusive with `executionContextId`."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name ?execution_context_id ?execution_context_name () : params =
+    { name; execution_context_id; execution_context_name }
 
   type result = unit [@@deriving show, eq]
 
@@ -683,7 +764,9 @@ end
 module Remove_binding = struct
   let name = "Runtime.removeBinding"
 
-  type params = { name : string [@key "name"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { name : string [@key "name"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name : params = { name }
 
   type result = unit [@@deriving show, eq]
 
@@ -703,7 +786,9 @@ module Get_exception_details = struct
     error_object_id : Cdp_base.Runtime.Remote_object_id.t;
        [@key "errorObjectId"] [@ocaml.doc "The error object for which to resolve the exception details."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~error_object_id : params = { error_object_id }
 
   type result = {
     exception_details : exception_details option; [@key "exceptionDetails"] [@option] [@json.drop_default]
@@ -730,7 +815,9 @@ module Binding_called = struct
     execution_context_id : Cdp_base.Runtime.Execution_context_id.t;
        [@key "executionContextId"] [@ocaml.doc "Identifier of the context where the call was made."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name ~payload ~execution_context_id : params = { name; payload; execution_context_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -786,7 +873,10 @@ module Console_api_called = struct
           'anonymous#unique-logger-id' for call on unnamed context, 'name#unique-logger-id' for call\n\
           on named context."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~type_ ~args ~execution_context_id ~timestamp ?stack_trace ?context () : params =
+    { type_; args; execution_context_id; timestamp; stack_trace; context }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -800,7 +890,9 @@ module Exception_revoked = struct
     exception_id : int;
        [@key "exceptionId"] [@ocaml.doc "The id of revoked exception, as reported in `exceptionThrown`."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~reason ~exception_id : params = { reason; exception_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -813,7 +905,9 @@ module Exception_thrown = struct
     timestamp : Cdp_base.Runtime.Timestamp.t; [@key "timestamp"] [@ocaml.doc "Timestamp of the exception."]
     exception_details : exception_details; [@key "exceptionDetails"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~timestamp ~exception_details : params = { timestamp; exception_details }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -825,7 +919,9 @@ module Execution_context_created = struct
   type params = {
     context : execution_context_description; [@key "context"] [@ocaml.doc "A newly created execution context."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~context : params = { context }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -842,7 +938,10 @@ module Execution_context_destroyed = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Unique Id of the destroyed context"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~execution_context_id ~execution_context_unique_id : params =
+    { execution_context_id; execution_context_unique_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -872,7 +971,9 @@ module Inspect_requested = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Identifier of the context where the call was made."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_ ~hints ?execution_context_id () : params = { object_; hints; execution_context_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

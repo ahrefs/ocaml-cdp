@@ -9,8 +9,9 @@ open Cdp_json.Optional_fields
 module Add_script_to_evaluate_on_load = struct
   let name = "Page.addScriptToEvaluateOnLoad"
 
-  type params = { script_source : string [@key "scriptSource"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { script_source : string [@key "scriptSource"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_source : params = { script_source }
 
   type result = {
     identifier : Cdp_base.Page.Script_identifier.t; [@key "identifier"] [@ocaml.doc "Identifier of the added script."]
@@ -51,7 +52,10 @@ module Add_script_to_evaluate_on_new_document = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "If true, runs the script immediately on existing execution contexts or worlds.\nDefault: false."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~source ?world_name ?include_command_line_api ?run_immediately () : params =
+    { source; world_name; include_command_line_api; run_immediately }
 
   type result = {
     identifier : Cdp_base.Page.Script_identifier.t; [@key "identifier"] [@ocaml.doc "Identifier of the added script."]
@@ -113,7 +117,10 @@ module Capture_screenshot = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Optimize image encoding for speed, not for resulting size (defaults to false)"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?format ?quality ?clip ?from_surface ?capture_beyond_viewport ?optimize_for_speed () : params =
+    { format; quality; clip; from_surface; capture_beyond_viewport; optimize_for_speed }
 
   type result = {
     data : string;
@@ -137,7 +144,9 @@ module Capture_snapshot = struct
   type params = {
     format : format option; [@key "format"] [@option] [@json.drop_default] [@ocaml.doc "Format (defaults to mhtml)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?format () : params = { format }
 
   type result = { data : string [@key "data"] [@ocaml.doc "Serialized page data."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -218,7 +227,10 @@ module Create_isolated_world = struct
           ContentSecurityPolicy object. The change takes effect on subsequent\n\
           navigations when a new window context is created."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ?world_name ?grant_univeral_access ?content_security_policy () : params =
+    { frame_id; world_name; grant_univeral_access; content_security_policy }
 
   type result = {
     execution_context_id : Cdp_base.Runtime.Execution_context_id.t;
@@ -238,7 +250,9 @@ module Delete_cookie = struct
     cookie_name : string; [@key "cookieName"] [@ocaml.doc "Name of the cookie to remove."]
     url : string; [@key "url"] [@ocaml.doc "URL to match cooke domain and path."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~cookie_name ~url : params = { cookie_name; url }
 
   type result = unit [@@deriving show, eq]
 
@@ -275,7 +289,9 @@ module Enable = struct
          "If true, the `Page.fileChooserOpened` event will be emitted regardless of the state set by\n\
           `Page.setInterceptFileChooserDialog` command (default: false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?enable_file_chooser_opened_event () : params = { enable_file_chooser_opened_event }
 
   type result = unit [@@deriving show, eq]
 
@@ -290,7 +306,9 @@ module Get_app_manifest = struct
   let name = "Page.getAppManifest"
 
   type params = { manifest_id : string option [@key "manifestId"] [@option] [@json.drop_default] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?manifest_id () : params = { manifest_id }
 
   type result = {
     url : string; [@key "url"] [@ocaml.doc "Manifest location."]
@@ -395,7 +413,9 @@ module Get_ad_script_ancestry = struct
   let name = "Page.getAdScriptAncestry"
 
   type params = { frame_id : Cdp_base.Page.Frame_id.t [@key "frameId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   type result = {
     ad_script_ancestry : Cdp_network_types.ad_ancestry option;
@@ -420,7 +440,9 @@ module Get_spell_check_custom_dictionary = struct
   let name = "Page.getSpellCheckCustomDictionary"
 
   type params = { frame_id : Cdp_base.Page.Frame_id.t [@key "frameId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   type result = { words : string list [@key "words"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -505,7 +527,9 @@ module Get_resource_content = struct
     frame_id : Cdp_base.Page.Frame_id.t; [@key "frameId"] [@ocaml.doc "Frame id to get resource for."]
     url : string; [@key "url"] [@ocaml.doc "URL of the resource to get content for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~url : params = { frame_id; url }
 
   type result = {
     content : string; [@key "content"] [@ocaml.doc "Resource content."]
@@ -543,7 +567,9 @@ module Handle_java_script_dialog = struct
        [@json.drop_default]
        [@ocaml.doc "The text to enter into the dialog prompt before accepting. Used only if this is a prompt\ndialog."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~accept ?prompt_text () : params = { accept; prompt_text }
 
   type result = unit [@@deriving show, eq]
 
@@ -574,7 +600,10 @@ module Navigate = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Referrer-policy used for the navigation."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ?referrer ?transition_type ?frame_id ?referrer_policy () : params =
+    { url; referrer; transition_type; frame_id; referrer_policy }
 
   type result = {
     frame_id : Cdp_base.Page.Frame_id.t;
@@ -609,7 +638,9 @@ module Navigate_to_history_entry = struct
   let name = "Page.navigateToHistoryEntry"
 
   type params = { entry_id : int [@key "entryId"] [@ocaml.doc "Unique id of the entry to navigate to."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~entry_id : params = { entry_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -725,7 +756,30 @@ module Print_to_pdf = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Whether or not to embed the document outline into the PDF."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?landscape ?display_header_footer ?print_background ?scale ?paper_width ?paper_height ?margin_top
+    ?margin_bottom ?margin_left ?margin_right ?page_ranges ?header_template ?footer_template ?prefer_css_page_size
+    ?transfer_mode ?generate_tagged_pdf ?generate_document_outline () : params =
+    {
+      landscape;
+      display_header_footer;
+      print_background;
+      scale;
+      paper_width;
+      paper_height;
+      margin_top;
+      margin_bottom;
+      margin_left;
+      margin_right;
+      page_ranges;
+      header_template;
+      footer_template;
+      prefer_css_page_size;
+      transfer_mode;
+      generate_tagged_pdf;
+      generate_document_outline;
+    }
 
   type result = {
     data : string;
@@ -783,7 +837,10 @@ module Reload = struct
           user responds to the dialog. If the user cancels the dialog, the\n\
           command returns an error. The default value is false."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?ignore_cache ?script_to_evaluate_on_load ?loader_id ?check_for_repost () : params =
+    { ignore_cache; script_to_evaluate_on_load; loader_id; check_for_repost }
 
   type result = unit [@@deriving show, eq]
 
@@ -798,7 +855,9 @@ module Remove_script_to_evaluate_on_load = struct
   let name = "Page.removeScriptToEvaluateOnLoad"
 
   type params = { identifier : Cdp_base.Page.Script_identifier.t [@key "identifier"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier : params = { identifier }
 
   type result = unit [@@deriving show, eq]
 
@@ -815,7 +874,9 @@ module Remove_script_to_evaluate_on_new_document = struct
   let name = "Page.removeScriptToEvaluateOnNewDocument"
 
   type params = { identifier : Cdp_base.Page.Script_identifier.t [@key "identifier"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~identifier : params = { identifier }
 
   type result = unit [@@deriving show, eq]
 
@@ -830,7 +891,9 @@ module Screencast_frame_ack = struct
   let name = "Page.screencastFrameAck"
 
   type params = { session_id : int [@key "sessionId"] [@ocaml.doc "Frame number."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~session_id : params = { session_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -854,7 +917,10 @@ module Search_in_resource = struct
     is_regex : bool option;
        [@key "isRegex"] [@option] [@json.drop_default] [@ocaml.doc "If true, treats string parameter as regex."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~url ~query ?case_sensitive ?is_regex () : params =
+    { frame_id; url; query; case_sensitive; is_regex }
 
   type result = { result : Cdp_debugger_types.search_match list [@key "result"] [@ocaml.doc "List of search matches."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -869,7 +935,9 @@ module Set_ad_blocking_enabled = struct
   let name = "Page.setAdBlockingEnabled"
 
   type params = { enabled : bool [@key "enabled"] [@ocaml.doc "Whether to block ads."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -885,7 +953,9 @@ module Set_bypass_csp = struct
   let name = "Page.setBypassCSP"
 
   type params = { enabled : bool [@key "enabled"] [@ocaml.doc "Whether to bypass page CSP."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -900,7 +970,9 @@ module Get_permissions_policy_state = struct
   let name = "Page.getPermissionsPolicyState"
 
   type params = { frame_id : Cdp_base.Page.Frame_id.t [@key "frameId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   type result = { states : permissions_policy_feature_state list [@key "states"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -915,7 +987,9 @@ module Get_origin_trials = struct
   let name = "Page.getOriginTrials"
 
   type params = { frame_id : Cdp_base.Page.Frame_id.t [@key "frameId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   type result = { origin_trials : origin_trial list [@key "originTrials"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -977,7 +1051,24 @@ module Set_device_metrics_override = struct
        [@json.drop_default]
        [@ocaml.doc "The viewport dimensions and scale. If not set, the override is cleared."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~width ~height ~device_scale_factor ~mobile ?scale ?screen_width ?screen_height ?position_x
+    ?position_y ?dont_set_visible_size ?screen_orientation ?viewport () : params =
+    {
+      width;
+      height;
+      device_scale_factor;
+      mobile;
+      scale;
+      screen_width;
+      screen_height;
+      position_x;
+      position_y;
+      dont_set_visible_size;
+      screen_orientation;
+      viewport;
+    }
 
   type result = unit [@@deriving show, eq]
 
@@ -1001,7 +1092,9 @@ module Set_device_orientation_override = struct
     beta : Cdp_json.number; [@key "beta"] [@ocaml.doc "Mock beta"]
     gamma : Cdp_json.number; [@key "gamma"] [@ocaml.doc "Mock gamma"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~alpha ~beta ~gamma : params = { alpha; beta; gamma }
 
   type result = unit [@@deriving show, eq]
 
@@ -1027,7 +1120,9 @@ module Set_font_families = struct
        [@json.drop_default]
        [@ocaml.doc "Specifies font families to set for individual scripts."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~font_families ?for_scripts () : params = { font_families; for_scripts }
 
   type result = unit [@@deriving show, eq]
 
@@ -1046,7 +1141,9 @@ module Set_font_sizes = struct
        [@key "fontSizes"]
        [@ocaml.doc "Specifies font sizes to set. If a font size is not specified, it won't be changed."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~font_sizes : params = { font_sizes }
 
   type result = unit [@@deriving show, eq]
 
@@ -1064,7 +1161,9 @@ module Set_document_content = struct
     frame_id : Cdp_base.Page.Frame_id.t; [@key "frameId"] [@ocaml.doc "Frame id to set HTML for."]
     html : string; [@key "html"] [@ocaml.doc "HTML content to set."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~html : params = { frame_id; html }
 
   type result = unit [@@deriving show, eq]
 
@@ -1097,7 +1196,9 @@ module Set_download_behavior = struct
        [@json.drop_default]
        [@ocaml.doc "The default path to save downloaded files to. This is required if behavior is set to 'allow'"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~behavior ?download_path () : params = { behavior; download_path }
 
   type result = unit [@@deriving show, eq]
 
@@ -1118,7 +1219,9 @@ module Set_geolocation_override = struct
     longitude : Cdp_json.number option; [@key "longitude"] [@option] [@json.drop_default] [@ocaml.doc "Mock longitude"]
     accuracy : Cdp_json.number option; [@key "accuracy"] [@option] [@json.drop_default] [@ocaml.doc "Mock accuracy"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?latitude ?longitude ?accuracy () : params = { latitude; longitude; accuracy }
 
   type result = unit [@@deriving show, eq]
 
@@ -1135,7 +1238,9 @@ module Set_lifecycle_events_enabled = struct
   let name = "Page.setLifecycleEventsEnabled"
 
   type params = { enabled : bool [@key "enabled"] [@ocaml.doc "If true, starts emitting lifecycle events."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -1163,7 +1268,9 @@ module Set_touch_emulation_enabled = struct
        [@json.drop_default]
        [@ocaml.doc "Touch/gesture events configuration. Default: current platform."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ?configuration () : params = { enabled; configuration }
 
   type result = unit [@@deriving show, eq]
 
@@ -1213,7 +1320,11 @@ module Start_screencast = struct
           immediately sent upon screencastFrameAck. This way, overall performance is\n\
           traded for a better latency."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?format ?quality ?max_width ?max_height ?every_nth_frame ?max_frames_in_flight ?send_last_frame () :
+    params =
+    { format; quality; max_width; max_height; every_nth_frame; max_frames_in_flight; send_last_frame }
 
   type result = unit [@@deriving show, eq]
 
@@ -1249,7 +1360,10 @@ module Start_screen_recording = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "The area to record. Defaults to `target`."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?audio ?max_width ?max_height ?frame_rate ?capture_area () : params =
+    { audio; max_width; max_height; frame_rate; capture_area }
 
   type result = {
     stream : Cdp_base.Io.Stream_handle.t;
@@ -1323,7 +1437,9 @@ module Set_web_lifecycle_state = struct
   [@@compact_variants] [@@deriving json, show, eq]
 
   type params = { state : state [@key "state"] [@ocaml.doc "Target lifecycle state"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~state : params = { state }
 
   type result = unit [@@deriving show, eq]
 
@@ -1354,7 +1470,9 @@ module Produce_compilation_cache = struct
   let name = "Page.produceCompilationCache"
 
   type params = { scripts : compilation_cache_params list [@key "scripts"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~scripts () : params = { scripts }
 
   type result = unit [@@deriving show, eq]
 
@@ -1379,7 +1497,9 @@ module Add_compilation_cache = struct
     url : string; [@key "url"]
     data : string; [@key "data"] [@ocaml.doc "Base64-encoded data (Encoded as a base64 string when passed over JSON)"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ~data : params = { url; data }
 
   type result = unit [@@deriving show, eq]
 
@@ -1414,7 +1534,9 @@ module Set_spc_transaction_mode = struct
     | Other of Cdp_json.unknown [@json.catch_all]
   [@@compact_variants] [@@deriving json, show, eq]
 
-  type params = { mode : mode [@key "mode"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { mode : mode [@key "mode"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~mode : params = { mode }
 
   type result = unit [@@deriving show, eq]
 
@@ -1438,7 +1560,9 @@ module Set_rph_registration_mode = struct
     | Other of Cdp_json.unknown [@json.catch_all]
   [@@compact_variants] [@@deriving json, show, eq]
 
-  type params = { mode : mode [@key "mode"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { mode : mode [@key "mode"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~mode : params = { mode }
 
   type result = unit [@@deriving show, eq]
 
@@ -1462,7 +1586,9 @@ module Generate_test_report = struct
        [@json.drop_default]
        [@ocaml.doc "Specifies the endpoint group to deliver the report to."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~message ?group () : params = { message; group }
 
   type result = unit [@@deriving show, eq]
 
@@ -1500,7 +1626,9 @@ module Set_intercept_file_chooser_dialog = struct
           in addition to not showing it if the interception is enabled\n\
           (default: false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ?cancel () : params = { enabled; cancel }
 
   type result = unit [@@deriving show, eq]
 
@@ -1517,7 +1645,9 @@ end
 module Set_prerendering_allowed = struct
   let name = "Page.setPrerenderingAllowed"
 
-  type params = { is_allowed : bool [@key "isAllowed"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { is_allowed : bool [@key "isAllowed"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~is_allowed : params = { is_allowed }
 
   type result = unit [@@deriving show, eq]
 
@@ -1544,7 +1674,9 @@ module Get_annotated_page_content = struct
        [@json.drop_default]
        [@ocaml.doc "Whether to include actionable information. Defaults to true."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?include_actionable_information () : params = { include_actionable_information }
 
   type result = {
     content : string;
@@ -1571,7 +1703,9 @@ module Set_input_visualization = struct
     clicks : bool option;
        [@key "clicks"] [@option] [@json.drop_default] [@ocaml.doc "Whether to enable click visualization."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?clicks () : params = { clicks }
 
   type result = unit [@@deriving show, eq]
 
@@ -1587,7 +1721,9 @@ module Dom_content_event_fired = struct
   let name = "Page.domContentEventFired"
 
   type params = { timestamp : Cdp_base.Network.Monotonic_time.t [@key "timestamp"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~timestamp : params = { timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1614,7 +1750,9 @@ module File_chooser_opened = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Input node id. Only present for file choosers opened via an `<input type=\"file\">` element."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~mode ?backend_node_id () : params = { frame_id; mode; backend_node_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1632,7 +1770,9 @@ module Frame_attached = struct
        [@json.drop_default]
        [@ocaml.doc "JavaScript stack trace of when frame was attached, only set if frame initiated from script."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~parent_frame_id ?stack () : params = { frame_id; parent_frame_id; stack }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1645,7 +1785,9 @@ module Frame_cleared_scheduled_navigation = struct
     frame_id : Cdp_base.Page.Frame_id.t;
        [@key "frameId"] [@ocaml.doc "Id of the frame that has cleared its scheduled navigation."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1664,7 +1806,9 @@ module Frame_detached = struct
     frame_id : Cdp_base.Page.Frame_id.t; [@key "frameId"] [@ocaml.doc "Id of the frame that has been detached."]
     reason : reason; [@key "reason"] [@alert experimental "experimental in CDP, may change with Chrome"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~reason : params = { frame_id; reason }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1677,7 +1821,9 @@ module Frame_subtree_will_be_detached = struct
     frame_id : Cdp_base.Page.Frame_id.t;
        [@key "frameId"] [@ocaml.doc "Id of the frame that is the root of the subtree that will be detached."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1691,7 +1837,9 @@ module Frame_navigated = struct
     frame : frame; [@key "frame"] [@ocaml.doc "Frame object."]
     type_ : navigation_type; [@key "type"] [@alert experimental "experimental in CDP, may change with Chrome"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame ~type_ : params = { frame; type_ }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1701,7 +1849,9 @@ module Document_opened = struct
   let name = "Page.documentOpened"
 
   type params = { frame : frame [@key "frame"] [@ocaml.doc "Frame object."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame : params = { frame }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1746,7 +1896,9 @@ module Frame_started_navigating = struct
           navigation."]
     navigation_type : frame_started_navigating_navigation_type; [@key "navigationType"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~url ~loader_id ~navigation_type : params = { frame_id; url; loader_id; navigation_type }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1769,7 +1921,9 @@ module Frame_requested_navigation = struct
     url : string; [@key "url"] [@ocaml.doc "The destination URL for the requested navigation."]
     disposition : client_navigation_disposition; [@key "disposition"] [@ocaml.doc "The disposition for the navigation."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~reason ~url ~disposition : params = { frame_id; reason; url; disposition }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1791,7 +1945,9 @@ module Frame_scheduled_navigation = struct
     reason : client_navigation_reason; [@key "reason"] [@ocaml.doc "The reason for the navigation."]
     url : string; [@key "url"] [@ocaml.doc "The destination URL for the scheduled navigation."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~delay ~reason ~url : params = { frame_id; delay; reason; url }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1803,7 +1959,9 @@ module Frame_started_loading = struct
   type params = {
     frame_id : Cdp_base.Page.Frame_id.t; [@key "frameId"] [@ocaml.doc "Id of the frame that has started loading."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1816,7 +1974,9 @@ module Frame_stopped_loading = struct
   type params = {
     frame_id : Cdp_base.Page.Frame_id.t; [@key "frameId"] [@ocaml.doc "Id of the frame that has stopped loading."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1834,7 +1994,9 @@ module Download_will_begin = struct
        [@key "suggestedFilename"]
        [@ocaml.doc "Suggested file name of the resource (the actual name of the file saved on disk may differ)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~guid ~url ~suggested_filename : params = { frame_id; guid; url; suggested_filename }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1858,7 +2020,9 @@ module Download_progress = struct
     received_bytes : Cdp_json.number; [@key "receivedBytes"] [@ocaml.doc "Total bytes received."]
     state : state; [@key "state"] [@ocaml.doc "Download status."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~guid ~total_bytes ~received_bytes ~state : params = { guid; total_bytes; received_bytes; state }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1898,7 +2062,9 @@ module Javascript_dialog_closed = struct
     result : bool; [@key "result"] [@ocaml.doc "Whether dialog was confirmed."]
     user_input : string; [@key "userInput"] [@ocaml.doc "User input in case of prompt."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~result ~user_input : params = { frame_id; result; user_input }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1922,7 +2088,10 @@ module Javascript_dialog_opening = struct
     default_prompt : string option;
        [@key "defaultPrompt"] [@option] [@json.drop_default] [@ocaml.doc "Default dialog prompt."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ~frame_id ~message ~type_ ~has_browser_handler ?default_prompt () : params =
+    { url; frame_id; message; type_; has_browser_handler; default_prompt }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1938,7 +2107,9 @@ module Lifecycle_event = struct
     name : string; [@key "name"]
     timestamp : Cdp_base.Network.Monotonic_time.t; [@key "timestamp"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~loader_id ~name ~timestamp : params = { frame_id; loader_id; name; timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1961,7 +2132,10 @@ module Back_forward_cache_not_used = struct
        [@json.drop_default]
        [@ocaml.doc "Tree structure of reasons why the page could not be cached for each frame."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~loader_id ~frame_id ~not_restored_explanations ?not_restored_explanations_tree () : params =
+    { loader_id; frame_id; not_restored_explanations; not_restored_explanations_tree }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1976,7 +2150,9 @@ module Load_event_fired = struct
   let name = "Page.loadEventFired"
 
   type params = { timestamp : Cdp_base.Network.Monotonic_time.t [@key "timestamp"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~timestamp : params = { timestamp }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1996,7 +2172,9 @@ module Navigated_within_document = struct
     url : string; [@key "url"] [@ocaml.doc "Frame's new url."]
     navigation_type : navigated_within_document_navigation_type; [@key "navigationType"] [@ocaml.doc "Navigation type"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~url ~navigation_type : params = { frame_id; url; navigation_type }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -2012,7 +2190,9 @@ module Screencast_frame = struct
     metadata : screencast_frame_metadata; [@key "metadata"] [@ocaml.doc "Screencast frame metadata."]
     session_id : int; [@key "sessionId"] [@ocaml.doc "Frame number."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~data ~metadata ~session_id : params = { data; metadata; session_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -2023,7 +2203,9 @@ module Screencast_visibility_changed = struct
   let name = "Page.screencastVisibilityChanged"
 
   type params = { visible : bool [@key "visible"] [@ocaml.doc "True if the page is visible."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~visible : params = { visible }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -2039,7 +2221,10 @@ module Window_open = struct
     window_features : string list; [@key "windowFeatures"] [@ocaml.doc "An array of enabled window features."]
     user_gesture : bool; [@key "userGesture"] [@ocaml.doc "Whether or not it was triggered by user gesture."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ~window_name ~window_features ~user_gesture () : params =
+    { url; window_name; window_features; user_gesture }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -2052,7 +2237,9 @@ module Compilation_cache_produced = struct
     url : string; [@key "url"]
     data : string; [@key "data"] [@ocaml.doc "Base64-encoded data (Encoded as a base64 string when passed over JSON)"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ~data : params = { url; data }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

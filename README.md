@@ -166,7 +166,7 @@ one `make check-full` uses), under whatever library name you like:
  (wrapped false)
  (libraries jsonkit yojson)
  (preprocess
-  (pps jsonkit.ppx ppx_deriving.show ppx_deriving.eq ppx_deriving.make))
+  (pps jsonkit.ppx ppx_deriving.show ppx_deriving.eq))
  (flags
   (:standard -w -a -alert -all)))
 ```

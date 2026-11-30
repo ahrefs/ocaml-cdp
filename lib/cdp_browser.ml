@@ -31,7 +31,10 @@ module Set_permission = struct
        [@json.drop_default]
        [@ocaml.doc "Context to override. When omitted, default browser context is used."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~permission ~setting ?origin ?embedded_origin ?browser_context_id () : params =
+    { permission; setting; origin; embedded_origin; browser_context_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -59,7 +62,9 @@ module Grant_permissions = struct
        [@json.drop_default]
        [@ocaml.doc "BrowserContext to override permissions. When omitted, default browser context is used."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~permissions ?origin ?browser_context_id () : params = { permissions; origin; browser_context_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -83,7 +88,9 @@ module Reset_permissions = struct
        [@json.drop_default]
        [@ocaml.doc "BrowserContext to reset permissions. When omitted, default browser context is used."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?browser_context_id () : params = { browser_context_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -130,7 +137,10 @@ module Set_download_behavior = struct
        [@json.drop_default]
        [@ocaml.doc "Whether to emit download events (defaults to false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~behavior ?browser_context_id ?download_path ?events_enabled () : params =
+    { behavior; browser_context_id; download_path; events_enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -153,7 +163,9 @@ module Cancel_download = struct
        [@json.drop_default]
        [@ocaml.doc "BrowserContext to perform the action in. When omitted, default browser context is used."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~guid ?browser_context_id () : params = { guid; browser_context_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -241,7 +253,9 @@ module Add_mock_camera = struct
           session is rejected. The existing camera or registration attempt is\n\
           left unchanged, including any active streams."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~device_id : params = { device_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -274,7 +288,9 @@ module Get_histograms = struct
     delta : bool option;
        [@key "delta"] [@option] [@json.drop_default] [@ocaml.doc "If true, retrieve delta since last delta call."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?query ?delta () : params = { query; delta }
 
   type result = { histograms : histogram list [@key "histograms"] [@ocaml.doc "Histograms."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -292,7 +308,9 @@ module Get_histogram = struct
     delta : bool option;
        [@key "delta"] [@option] [@json.drop_default] [@ocaml.doc "If true, retrieve delta since last delta call."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~name ?delta () : params = { name; delta }
 
   type result = { histogram : histogram [@key "histogram"] [@ocaml.doc "Histogram."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -306,7 +324,9 @@ module Get_window_bounds = struct
   let name = "Browser.getWindowBounds"
 
   type params = { window_id : Cdp_base.Browser.Window_id.t [@key "windowId"] [@ocaml.doc "Browser window id."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~window_id : params = { window_id }
 
   type result = {
     bounds : bounds;
@@ -333,7 +353,9 @@ module Get_window_for_target = struct
        [@json.drop_default]
        [@ocaml.doc "Devtools agent host id. If called as a part of the session, associated targetId is used."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?target_id () : params = { target_id }
 
   type result = {
     window_id : Cdp_base.Browser.Window_id.t; [@key "windowId"] [@ocaml.doc "Browser window id."]
@@ -362,7 +384,9 @@ module Set_window_bounds = struct
          "New window bounds. The 'minimized', 'maximized' and 'fullscreen' states cannot be combined\n\
           with 'left', 'top', 'width' or 'height'. Leaves unspecified fields unchanged."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~window_id ~bounds : params = { window_id; bounds }
 
   type result = unit [@@deriving show, eq]
 
@@ -394,7 +418,9 @@ module Set_contents_size = struct
          "The window contents height in DIP. Assumes current height if omitted.\n\
           Must be specified if 'width' is omitted."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~window_id ?width ?height () : params = { window_id; width; height }
 
   type result = unit [@@deriving show, eq]
 
@@ -417,7 +443,9 @@ module Set_dock_tile = struct
        [@json.drop_default]
        [@ocaml.doc "Png encoded image. (Encoded as a base64 string when passed over JSON)"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?badge_label ?image () : params = { badge_label; image }
 
   type result = unit [@@deriving show, eq]
 
@@ -433,7 +461,9 @@ module Execute_browser_command = struct
   let name = "Browser.executeBrowserCommand"
 
   type params = { command_id : browser_command_id [@key "commandId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~command_id : params = { command_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -459,7 +489,9 @@ end
 module Set_global_privacy_control = struct
   let name = "Browser.setGlobalPrivacyControl"
 
-  type params = { gpc : bool [@key "gpc"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { gpc : bool [@key "gpc"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~gpc : params = { gpc }
 
   type result = { gpc : bool [@key "gpc"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -483,7 +515,9 @@ module Download_will_begin = struct
        [@key "suggestedFilename"]
        [@ocaml.doc "Suggested file name of the resource (the actual name of the file saved on disk may differ)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id ~guid ~url ~suggested_filename : params = { frame_id; guid; url; suggested_filename }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -515,7 +549,10 @@ module Download_progress = struct
           Depending on the platform, it is not guaranteed to be set, nor the file\n\
           is guaranteed to exist."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~guid ~total_bytes ~received_bytes ~state ?file_path () : params =
+    { guid; total_bytes; received_bytes; state; file_path }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

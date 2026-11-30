@@ -30,7 +30,9 @@ module Set_ignore_certificate_errors = struct
   let name = "Security.setIgnoreCertificateErrors"
 
   type params = { ignore : bool [@key "ignore"] [@ocaml.doc "If true, all certificate errors will be ignored."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~ignore : params = { ignore }
 
   type result = unit [@@deriving show, eq]
 
@@ -48,7 +50,9 @@ module Handle_certificate_error = struct
     event_id : int; [@key "eventId"] [@ocaml.doc "The ID of the event."]
     action : certificate_error_action; [@key "action"] [@ocaml.doc "The action to take on the certificate error."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~event_id ~action : params = { event_id; action }
 
   type result = unit [@@deriving show, eq]
 
@@ -64,7 +68,9 @@ module Set_override_certificate_errors = struct
   let name = "Security.setOverrideCertificateErrors"
 
   type params = { override : bool [@key "override"] [@ocaml.doc "If true, certificate errors will be overridden."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~override : params = { override }
 
   type result = unit [@@deriving show, eq]
 
@@ -86,7 +92,9 @@ module Certificate_error = struct
     error_type : string; [@key "errorType"] [@ocaml.doc "The type of the error."]
     request_url : string; [@key "requestURL"] [@ocaml.doc "The url that was requested."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~event_id ~error_type ~request_url : params = { event_id; error_type; request_url }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -104,7 +112,9 @@ module Visible_security_state_changed = struct
     visible_security_state : visible_security_state;
        [@key "visibleSecurityState"] [@ocaml.doc "Security state information about the page."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~visible_security_state : params = { visible_security_state }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -135,7 +145,10 @@ module Security_state_changed = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "Overrides user-visible description of the state. Always omitted."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~security_state ~scheme_is_cryptographic ~explanations ~insecure_content_status ?summary () : params =
+    { security_state; scheme_is_cryptographic; explanations; insecure_content_status; summary }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
