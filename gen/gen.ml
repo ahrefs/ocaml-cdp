@@ -198,8 +198,9 @@ let generate ~protocol_files ~outdir ~domains_arg =
   let protocol = Protocol.of_files ~protocol_files ~domains_arg in
   let library = Library.of_protocol protocol in
   let stale_files = Library.find_stale_files ~outdir library in
-  Library.write_files ~outdir library;
-  Output_dir.remove_stale ~outdir stale_files;
+  Output_dir.run_deferring_interrupts (fun () ->
+    Library.write_files ~outdir library;
+    Output_dir.remove_stale ~outdir stale_files);
   Library.print_report ~removed_files:stale_files library
 
 let print_roundtrip_report ~outfile
@@ -239,6 +240,9 @@ let run action =
   | Sys_error message ->
     prerr_endline ("cdp-gen: " ^ message);
     exit 1
+  | Sys.Break ->
+    prerr_endline "cdp-gen: interrupted";
+    exit 130
 
 let protocol_files_argument =
   let doc = "A protocol definition, usually browser_protocol.json and js_protocol.json. All of them are loaded." in
