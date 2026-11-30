@@ -1,4 +1,10 @@
-# Unreleased
+# 0.2.0 (2026-11-30)
+
+First opam release of `cdp-lwt`. `cdp` is generated from protocol r1756183 (0.1.0: r1687809).
+
+## Breaking
+
+Changes that can stop existing code from compiling or change what it gets back.
 
 - `cdp`: `make_params` asks for a required list as a labelled argument,
   `~cookies`, like every other required field. It used to make every list
@@ -10,9 +16,88 @@
   builders are now written by cdp-gen instead of `[@@deriving make]`, so a
   library built from generated code no longer needs `ppx_deriving.make`.
 
+- `cdp`, `cdp-lwt`: a reply whose `error` cannot be read (not an object, or
+  no whole-number `code` and string `message`) used to be dropped, so its call
+  waited for the timeout. It is now `Cdp.Envelope.Malformed_response`, and the
+  call fails at once with `Cdp_lwt.Connection.Malformed_reply`, which carries
+  the raw error. A float `code` that is not a whole number, which used to give
+  `Protocol_error` with the code truncated, now gives `Malformed_reply` too.
+  Breaking: code that matches every `Envelope.incoming` case needs one more.
+
+- `cdp`: an optional field of a generated protocol type that Chrome sends as
+  `null` is no longer read as missing. `{"value":null}` (for example `Runtime.evaluate "null"`) now gives
+  `` Some `Null `` and writes back as `"value":null`; an optional number sent
+  as `null` gives `Some nan`, like a required one. A field whose type cannot
+  be `null` (a string, a record, an enum) still reads a `null` as `None`.
+  Breaking: code that matched `None` for these results now gets `Some`.
+  The hand-written `Envelope.error.data` is unchanged: a `null` there is still
+  `None`.
+
+- `cdp-lwt`: `Connection.call ~timeout` accepts seconds above 0 or
+  `Float.infinity`. A NaN, 0 or negative timeout now fails at once with
+  `Invalid_argument` and sends nothing; NaN and `Float.neg_infinity` used to
+  wait forever, and 0 or a negative number gave up with `Call_timeout`, maybe
+  after the command had already gone out.
+  Breaking: code that computes `deadline -. now` and catches `Call_timeout`
+  gets `Invalid_argument` once the deadline has passed.
+
+- `cdp`, `cdp-gen`, `cdp-lwt`: need yojson 3.0 or later. Older versions have
+  JSON shapes the glue does not handle.
+
+- `cdp`: two enum types are renamed because they shared a name with
+  `Page.navigation_type`: `Page.Frame_started_navigating.navigation_type` is
+  now `frame_started_navigating_navigation_type`, and
+  `Page.Navigated_within_document.navigation_type` is now
+  `navigated_within_document_navigation_type`. Field names are unchanged.
+
+- `cdp-lwt`: `Connection.t`'s `pending` table holds a named record,
+  `{ session; deliver_outcome }`, instead of a pair. Only code that reads
+  that table directly is affected.
+
 - `cdp`: `Cdp.Json.hex_value` and `Cdp.Json.unicode_escape_at` are now
   `parse_hex_digit` and `read_unicode_escape_at`. They are helpers of the
   surrogate repair; nothing else changed.
+
+## Fixed
+
+- `cdp-lwt`: cancelling a call while its frame is half sent (a big command,
+  a full socket) returns `Canceled` at once and the frame still finishes. It
+  used to stop mid-frame and let the next command's bytes land inside it, so
+  Chrome read garbage and dropped the connection. A call cancelled while it
+  waits for its turn to send is never sent; one cancelled later still reaches
+  Chrome, and only its reply is dropped. A send that gives up after its
+  retries now closes the connection even when 0 bytes were reported, since
+  libcurl already holds the start of the frame.
+
+- `cdp-lwt`: `Connection.call ~timeout` now covers sending the command too,
+  not only waiting for the reply. A call queued behind a big or slow send
+  used to wait far past its timeout. Like a cancel, a timeout drops a command
+  still waiting for its turn and lets one already being sent finish. A
+  session detach or a dead connection now fails a call at once, even while
+  its send still waits. Custom transports: a timeout now cancels `send`, so
+  `send` must deliver a message whole or not at all when cancelled.
+
+- `cdp-lwt`: `Connection.call` with a command whose raw JSON holds infinity or
+  NaN (like a `Runtime.CallArgument` value; typed number fields already send
+  `null`) fails at once with `Invalid_argument "Cdp_lwt.Connection.call <command>: ..."` and
+  sends nothing. It used to fail with a raw `Yojson.Json_error` and keep the
+  call in the pending table for the life of the connection. A failed send now
+  removes the call from the pending table too.
+
+- `cdp`: `Envelope.parse_string` returns `Error "cdp: message is nested too
+  deeply"` for text whose arrays and objects nest more than
+  `Envelope.max_nesting_depth` (10,000) levels, checked before parsing, and
+  when the stack overflows anyway. `Stack_overflow` used to escape, on OCaml
+  4.14 from about 100,000 levels.
+
+- `cdp`: a protocol `number` field is now `Cdp_json.number`, an alias of
+  `float`. Chrome writes NaN and Infinity as `null`; such a value decodes as
+  `nan` instead of failing the whole message, and encodes back as `null`.
+  Sealed number ids such as `Network.Monotonic_time` do the same.
+
+- `cdp`: `Cdp_json.show`, and so every derived `show` and `pp`, prints an
+  infinite or NaN number as `"inf"`, `"-inf"` or `"nan"` instead of raising.
+  Yojson 3 refuses to print them, and Chrome messages can hold them (`1e400`).
 
 - `cdp`: the derived `show` and `pp` of number fields and of number aliases
   such as `Network.Monotonic_time` print a NaN as `nan` whatever its sign
@@ -25,23 +110,13 @@
   fields already did. Object keys still compare in any order; a key that
   appears twice keeps its order, as in yojson.
 
-- `cdp`: `Envelope.parse_string` returns `Error "cdp: message is nested too
-  deeply"` for text whose arrays and objects nest more than
-  `Envelope.max_nesting_depth` (10,000) levels, checked before parsing, and
-  when the stack overflows anyway. `Stack_overflow` used to escape, on OCaml
-  4.14 from about 100,000 levels.
-
-- `cdp-lwt`: `Connection.t`'s `pending` table holds a named record,
-  `{ session; deliver_outcome }`, instead of a pair. Only code that reads
-  that table directly is affected.
-
-- `cdp-lwt`: `Connection.call ~timeout` accepts seconds above 0 or
-  `Float.infinity`. A NaN, 0 or negative timeout now fails at once with
-  `Invalid_argument` and sends nothing; NaN and `Float.neg_infinity` used to
-  wait forever, and 0 or a negative number gave up with `Call_timeout`, maybe
-  after the command had already gone out.
-  Breaking: code that computes `deadline -. now` and catches `Call_timeout`
-  gets `Invalid_argument` once the deadline has passed.
+- `cdp-gen`: `generate` writes every file to a temporary file with a unique
+  name, renames them into place only when all were written, and removes the
+  files of dropped domains last. A failed write now leaves the output
+  directory as it was; it used to delete the stale files first and leave a
+  mix of new and old files that did not compile. A rename that fails midway
+  (rare) can still leave a mix, without temporary files; a rerun fixes it.
+  A directory named like a generated file no longer stops the run.
 
 - `cdp-gen`: `fetch` extracts each file into its own uniquely named temporary
   file and only ever removes those. It used fixed names like
@@ -53,80 +128,28 @@
   as failed. A signal the caller set to ignored stays ignored. Two fetches
   into the same directory at once are still not supported.
 
-- `cdp-gen`: `generate` writes every file to a temporary file with a unique
-  name, renames them into place only when all were written, and removes the
-  files of dropped domains last. A failed write now leaves the output
-  directory as it was; it used to delete the stale files first and leave a
-  mix of new and old files that did not compile. A rename that fails midway
-  (rare) can still leave a mix, without temporary files; a rerun fixes it.
-  A directory named like a generated file no longer stops the run.
+- `cdp-gen`: `generate` removes generated `cdp_*.ml` files that the current
+  run does not produce, so a domain dropped from the selection no longer
+  leaves stale files that break the next build. Files without the generator
+  header are left alone.
 
-- `cdp`: an optional field of a generated protocol type that Chrome sends as
-  `null` is no longer read as missing. `{"value":null}` (for example `Runtime.evaluate "null"`) now gives
-  `` Some `Null `` and writes back as `"value":null`; an optional number sent
-  as `null` gives `Some nan`, like a required one. A field whose type cannot
-  be `null` (a string, a record, an enum) still reads a `null` as `None`.
-  Breaking: code that matched `None` for these results now gets `Some`.
-  The hand-written `Envelope.error.data` is unchanged: a `null` there is still
-  `None`.
-
-- `cdp-lwt`: `Connection.call ~timeout` now covers sending the command too,
-  not only waiting for the reply. A call queued behind a big or slow send
-  used to wait far past its timeout. Like a cancel, a timeout drops a command
-  still waiting for its turn and lets one already being sent finish. A
-  session detach or a dead connection now fails a call at once, even while
-  its send still waits. Custom transports: a timeout now cancels `send`, so
-  `send` must deliver a message whole or not at all when cancelled.
-
-- `cdp-lwt`: cancelling a call while its frame is half sent (a big command,
-  a full socket) returns `Canceled` at once and the frame still finishes. It
-  used to stop mid-frame and let the next command's bytes land inside it, so
-  Chrome read garbage and dropped the connection. A call cancelled while it
-  waits for its turn to send is never sent; one cancelled later still reaches
-  Chrome, and only its reply is dropped. A send that gives up after its
-  retries now closes the connection even when 0 bytes were reported, since
-  libcurl already holds the start of the frame.
-
-- `cdp-lwt`: `Connection.call` with a command whose raw JSON holds infinity or
-  NaN (like a `Runtime.CallArgument` value; typed number fields already send
-  `null`) fails at once with `Invalid_argument "Cdp_lwt.Connection.call <command>: ..."` and
-  sends nothing. It used to fail with a raw `Yojson.Json_error` and keep the
-  call in the pending table for the life of the connection. A failed send now
-  removes the call from the pending table too.
-
-- `cdp`: `Cdp_json.show`, and so every derived `show` and `pp`, prints an
-  infinite or NaN number as `"inf"`, `"-inf"` or `"nan"` instead of raising.
-  Yojson 3 refuses to print them, and Chrome messages can hold them (`1e400`).
-
-- `cdp`, `cdp-gen`, `cdp-lwt`: need yojson 3.0 or later. Older versions have
-  JSON shapes the glue does not handle.
-
-- `cdp`, `cdp-lwt`: a reply whose `error` cannot be read (not an object, or
-  no whole-number `code` and string `message`) used to be dropped, so its call
-  waited for the timeout. It is now `Cdp.Envelope.Malformed_response`, and the
-  call fails at once with `Cdp_lwt.Connection.Malformed_reply`, which carries
-  the raw error. A float `code` that is not a whole number, which used to give
-  `Protocol_error` with the code truncated, now gives `Malformed_reply` too.
-  Breaking: code that matches every `Envelope.incoming` case needs one more.
+## Added
 
 - `cdp`: `Cdp.Envelope.parse_string` turns raw websocket text into a message:
   it repairs lone surrogates, keeps integers past 63 bits as floats, and
   returns an `Error` for text that is not a CDP message. A transport needs only this call.
 
-- `cdp-lwt`: depends on the released ocurl 0.10.1 (`curl`, `curl_lwt`)
-  instead of a git pin, so it can be published to opam.
+- `cdp`: `Cdp.Envelope.build_request ~id ?session command` builds the wire
+  request straight from a typed command, for transports other than `cdp-lwt`.
 
 - `cdp-gen`: `--version`.
-
-- `cdp-gen`: `generate` also writes the four glue modules the generated files
-  need (`cdp_json.ml`, `cdp_command.ml`, `cdp_event.ml`, `cdp_envelope.ml`),
-  so the output directory compiles on its own. Nothing to copy from `lib/`.
 
 - `cdp-gen`: `--help` on every command, paths checked up front, and any
   number of protocol files instead of exactly two.
 
-- `cdp`: `Cdp.Envelope.build_request ~id ?session command` builds the wire
-  request straight from a typed command, for transports other than `cdp-lwt`.
+- `cdp-gen`: `generate` also writes the four glue modules the generated files
+  need (`cdp_json.ml`, `cdp_command.ml`, `cdp_event.ml`, `cdp_envelope.ml`),
+  so the output directory compiles on its own. Nothing to copy from `lib/`.
 
 - `cdp-gen`: when the selected domains point at domains outside the
   selection, one message now lists all of them, for example
@@ -137,16 +160,16 @@
   domain, type, record field, command and event, so Merlin hover and odoc
   show the Chrome text.
 
-- `cdp`: a protocol `number` field is now `Cdp_json.number`, an alias of
-  `float`. Chrome writes NaN and Infinity as `null`; such a value decodes as
-  `nan` instead of failing the whole message, and encodes back as `null`.
-  Sealed number ids such as `Network.Monotonic_time` do the same.
+## Changed
 
-- `cdp`: two enum types are renamed because they shared a name with
-  `Page.navigation_type`: `Page.Frame_started_navigating.navigation_type` is
-  now `frame_started_navigating_navigation_type`, and
-  `Page.Navigated_within_document.navigation_type` is now
-  `navigated_within_document_navigation_type`. Field names are unchanged.
+- `cdp`: protocol updated from r1687809 to r1756183.
+
+- `cdp`: large messages parse faster: one scan before parsing checks nesting
+  depth and finds lone surrogates, and a message with a valid emoji is no
+  longer copied. A 50 MB reply takes about 305 ms instead of 431 ms.
+
+The next two add warnings and alerts; builds that turn alerts into errors may
+need `-alert` flags.
 
 - `cdp`, `cdp-gen`: deprecated and experimental flags now also reach record
   fields (`[@ocaml.deprecated]`, `[@alert experimental]` on the field) and
@@ -161,10 +184,12 @@
   `DOM.hideHighlight`) get `[@@alert redirected "..."]`. Silence it with
   `-alert -redirected` if you rely on them.
 
-- `cdp-gen`: `generate` removes generated `cdp_*.ml` files that the current
-  run does not produce, so a domain dropped from the selection no longer
-  leaves stale files that break the next build. Files without the generator
-  header are left alone.
+## Packaging
+
+- `cdp-lwt`: first release on opam.
+
+- `cdp-lwt`: depends on the released ocurl 0.10.1 (`curl`, `curl_lwt`)
+  instead of a git pin, so it can be published to opam.
 
 # 0.1.0 (2026-08-29)
 
