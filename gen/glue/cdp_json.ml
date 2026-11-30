@@ -155,6 +155,46 @@ let repair_all_surrogates raw =
   copy_from 0;
   Buffer.contents buf
 
+(* true when [ and { nest more than limit deep in raw JSON text; brackets in strings and comments do not count *)
+let is_nested_deeper_than ~limit raw =
+  let length = String.length raw in
+  let is_at position character = position < length && Char.equal raw.[position] character in
+  let rec scan_outside ~position ~depth =
+    match position >= length with
+    | true -> false
+    | false ->
+    match raw.[position] with
+    | '"' -> scan_string ~position:(position + 1) ~depth
+    | '/' when is_at (position + 1) '/' -> scan_line_comment ~position:(position + 2) ~depth
+    | '/' when is_at (position + 1) '*' -> scan_block_comment ~position:(position + 2) ~depth
+    | '[' | '{' ->
+      (match depth >= limit with
+      | true -> true
+      | false -> scan_outside ~position:(position + 1) ~depth:(depth + 1))
+    | ']' | '}' -> scan_outside ~position:(position + 1) ~depth:(depth - 1)
+    | _other -> scan_outside ~position:(position + 1) ~depth
+  and scan_string ~position ~depth =
+    match position >= length with
+    | true -> false
+    | false ->
+    match raw.[position] with
+    | '\\' -> scan_string ~position:(position + 2) ~depth
+    | '"' -> scan_outside ~position:(position + 1) ~depth
+    | _inside_string -> scan_string ~position:(position + 1) ~depth
+  and scan_line_comment ~position ~depth =
+    match String.index_from_opt raw position '\n' with
+    | None -> false
+    | Some line_end -> scan_outside ~position:(line_end + 1) ~depth
+  and scan_block_comment ~position ~depth =
+    match position + 1 >= length with
+    | true -> false
+    | false ->
+    match is_at position '*' && is_at (position + 1) '/' with
+    | true -> scan_outside ~position:(position + 2) ~depth
+    | false -> scan_block_comment ~position:(position + 1) ~depth
+  in
+  scan_outside ~position:0 ~depth:0
+
 (** Chrome escapes every non-ASCII UTF-16 code unit as [\uXXXX] without checking surrogate pairing, and JavaScript
     strings may hold unpaired surrogates (an emoji cut in half by [substring], a truncated title). A lone HIGH surrogate
     makes a strict parser reject the whole message; a lone LOW surrogate is worse — Yojson accepts it and produces

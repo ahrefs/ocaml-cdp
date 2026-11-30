@@ -10,6 +10,20 @@
  (modules test_envelope)
  (libraries cdp yojson))
 
+; bytecode: native OCaml 4.14 ignores Gc.stack_limit
+
+(executable
+ (name test_stack_overflow)
+ (modules test_stack_overflow)
+ (modes byte)
+ (libraries cdp))
+
+(rule
+ (alias runtest)
+ (package cdp)
+ (action
+  (run ./test_stack_overflow.bc)))
+
 (executable
  (name test_repair)
  (modules test_repair)

@@ -127,4 +127,27 @@ let () =
     ~raw_error:(`Assoc [ "code", `Float (-32000.5); "message", `String "x" ]);
   pass "a reply with a broken error is a Malformed_response for its call, not dropped"
 
+let () =
+  let is_deeper_than_2 raw = Cdp_json.is_nested_deeper_than ~limit:2 raw in
+  assert (not (is_deeper_than_2 {|[[1]]|}));
+  assert (is_deeper_than_2 {|[[[1]]]|});
+  assert (is_deeper_than_2 {|{"a":{"b":[1]}}|});
+  assert (not (is_deeper_than_2 {|["[[[["]|}));
+  assert (not (is_deeper_than_2 {|["\"[[[["]|}));
+  assert (not (is_deeper_than_2 "/* [[[ */ []"));
+  assert (is_deeper_than_2 {|/* " */ [[[1]]]|});
+  assert (is_deeper_than_2 "// \"\n[[[1]]]");
+  assert (is_deeper_than_2 "/* ]]] */ [[[1]]]");
+  pass "the nesting scan counts brackets only outside strings and comments"
+
+let () =
+  let make_nested_arrays depth = String.make depth '[' ^ String.make depth ']' in
+  let nested_too_deeply = Error "cdp: message is nested too deeply" in
+  let is_nested_too_deeply raw = Cdp.Envelope.parse_string raw = nested_too_deeply in
+  assert (is_nested_too_deeply (make_nested_arrays (Cdp.Envelope.max_nesting_depth + 1)));
+  assert (is_nested_too_deeply ("[9223372036854775808," ^ make_nested_arrays 1_000_000 ^ "]"));
+  assert (is_nested_too_deeply (String.make 20_000 '{' ^ String.make 20_000 '}'));
+  assert (is_nested_too_deeply ({|/* " */|} ^ make_nested_arrays 1_000_000));
+  pass "parse_string refuses text nested deeper than the limit before parsing it"
+
 let () = print_endline "all envelope tests passed"

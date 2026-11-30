@@ -1,5 +1,11 @@
 # Unreleased
 
+- `cdp`: `Envelope.parse_string` returns `Error "cdp: message is nested too
+  deeply"` for text whose arrays and objects nest more than
+  `Envelope.max_nesting_depth` (10,000) levels, checked before parsing, and
+  when the stack overflows anyway. `Stack_overflow` used to escape, on OCaml
+  4.14 from about 100,000 levels.
+
 - `cdp-lwt`: `Connection.t`'s `pending` table holds a named record,
   `{ session; deliver_outcome }`, instead of a pair. Only code that reads
   that table directly is affected.
