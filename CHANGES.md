@@ -1,5 +1,13 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.call ~timeout` accepts seconds above 0 or
+  `Float.infinity`. A NaN, 0 or negative timeout now fails at once with
+  `Invalid_argument` and sends nothing; NaN and `Float.neg_infinity` used to
+  wait forever, and 0 or a negative number sent the command and then gave up
+  with `Call_timeout`.
+  Breaking: code that computes `deadline -. now` and catches `Call_timeout`
+  gets `Invalid_argument` once the deadline has passed.
+
 - `cdp-gen`: `fetch` extracts each file into its own uniquely named temporary
   file and only ever removes those. It used fixed names like
   `browser_protocol.json.tmp`, so a failed download deleted such a file even

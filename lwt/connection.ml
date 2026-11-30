@@ -205,16 +205,23 @@ let is_closed connection =
 
 (** [call connection command] sends [command] and waits for its typed result.
     - [session]: target one attached session.
-    - [timeout]: seconds to wait for the send and the reply together, 180 by default; pass [Float.infinity] to wait
-      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting
-      for its turn to send is dropped, one already being sent still reaches Chrome. Failures: {!Protocol_error} — Chrome
-      answered with an error; {!Malformed_reply} — Chrome answered with an error that could not be read;
-      [Invalid_argument] — the command holds a number JSON cannot write (infinity or NaN), so it was not sent;
-      {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
-      transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
-      stops the wait: a command still waiting for its turn to send is dropped, one already being sent still reaches
-      Chrome. *)
+    - [timeout]: seconds above 0 to wait for the send and the reply together, 180 by default; [Float.infinity] waits
+      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting for
+      its turn to send is dropped, one already being sent still reaches Chrome.
+
+    Failures: {!Protocol_error} — Chrome answered with an error; {!Malformed_reply} — Chrome answered with an error that
+    could not be read; [Invalid_argument] — [timeout] is not above 0, or the command holds a number JSON cannot write
+    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Connection_closed} —
+    the connection closed cleanly; the transport's own error (like [Curl_transport.Transport_failure]) — it died of
+    one. Cancelling the returned promise stops the wait: a command still waiting for its turn to send is dropped, one
+    already being sent still reaches Chrome. *)
 let call connection ?session ?(timeout = default_call_timeout) (command : 'result Cdp.Command.t) : 'result Lwt.t =
+  (* seconds above 0, or Float.infinity; NaN fails the comparison *)
+  match timeout > 0. with
+  | false ->
+    let reason = Printf.sprintf "timeout must be seconds above 0 or Float.infinity, got %g" timeout in
+    Lwt.fail (Invalid_argument (Printf.sprintf "Cdp_lwt.Connection.call %s: %s" command.Cdp.Command.name reason))
+  | true ->
   match is_closed connection with
   | true -> Lwt.fail Connection_closed
   | false ->

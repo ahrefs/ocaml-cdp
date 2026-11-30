@@ -537,6 +537,39 @@ let () =
     let%lwt () = survivor in
     pass "a command with infinity or NaN in it fails at once, unsent, and the connection keeps working";
 
+    (* a timeout that is NaN, 0 or negative fails at once and sends nothing; Float.infinity still waits *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let expect_rejected timeout =
+      let rejected =
+        match%lwt Cdp_lwt.Connection.call connection ~timeout enable_security with
+        | () -> failwith (Printf.sprintf "timeout %g must fail with Invalid_argument" timeout)
+        | exception Invalid_argument message ->
+          assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Security.enable: timeout" message);
+          Lwt.return_unit
+      in
+      let hung =
+        let%lwt () = Lwt_unix.sleep 2. in
+        failwith (Printf.sprintf "timeout %g must fail at once" timeout)
+      in
+      Lwt.pick [ rejected; hung ]
+    in
+    let%lwt () = expect_rejected Float.nan in
+    let%lwt () = expect_rejected 0. in
+    let%lwt () = expect_rejected (-1.) in
+    let%lwt () = expect_rejected Float.neg_infinity in
+    assert (!(fake.sent) = []);
+    assert (Hashtbl.length connection.pending = 0);
+    let waiting_forever = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+    (* the rejected calls took no id *)
+    assert (
+      !(fake.sent)
+      |> List.map (fun payload -> payload |> Yojson.Basic.from_string |> Yojson.Basic.Util.member "id")
+      = [ `Int 1 ]);
+    fake.inject {|{"id":1,"result":{}}|};
+    let%lwt () = waiting_forever in
+    pass "a NaN, 0 or negative timeout fails at once and sends nothing; Float.infinity still works";
+
     (* the timeout covers a send that never finishes, not only the wait for the reply *)
     let fake = make_fake () in
     let stuck_send, _never_finished = Lwt.task () in
