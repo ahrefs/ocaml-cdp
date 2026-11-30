@@ -176,6 +176,29 @@ let () =
     let%lwt () = send_frame ~send_lock ~ws_send:send_when_drained "CCCC" in
     assert (Buffer.contents wire = "AAAACCCC");
     pass "a cancel after the first try finishes the frame, even with 0 bytes reported";
+
+    (* 9. the first try gets the payload itself, and a retry after a stall or a 0-byte send reuses the piece *)
+    let payload = "twelve bytes" in
+    let offered = ref [] in
+    let accept_five_then_stall_then_nothing piece =
+      offered := piece :: !offered;
+      match List.length !offered with
+      | 1 -> 5
+      | 2 -> raise Socket_full
+      | 3 -> 0
+      | _final_try -> String.length piece
+    in
+    let%lwt () =
+      Cdp_lwt.Curl_transport.send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort
+        ~ws_send:accept_five_then_stall_then_nothing payload
+    in
+    let tries = !offered |> List.rev |> Array.of_list in
+    assert (Array.length tries = 4);
+    assert (tries.(0) == payload);
+    assert (String.equal tries.(1) "e bytes");
+    assert (tries.(2) == tries.(1));
+    assert (tries.(3) == tries.(1));
+    pass "the payload is copied only after bytes went out, never on a retry";
     Lwt.return_unit
     end
 

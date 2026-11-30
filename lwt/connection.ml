@@ -45,11 +45,17 @@ type event_waiter = {
   persistent : bool;
 }
 
+(* a command waiting for its reply, already sent or still queued to send *)
+type pending_call = {
+  session : string option;
+  deliver_outcome : outcome -> unit;
+}
+
 type t = {
   transport : Transport.t;
   next_id : int ref;
-  (* id -> the command's session and what to do with its outcome *)
-  pending : (int, string option * (outcome -> unit)) Hashtbl.t;
+  (* id -> the call waiting for that reply *)
+  pending : (int, pending_call) Hashtbl.t;
   (* event name -> everyone waiting for its next occurrence *)
   event_waiters : (string, event_waiter) Hashtbl.t;
   closed : unit Lwt.t;
@@ -59,19 +65,19 @@ type t = {
 let session_to_string session = Option.map Cdp.Target.Session_id.to_string session
 
 let fail_everything connection ~failure =
-  let calls = Hashtbl.fold (fun _id (_session, resolve) accumulated -> resolve :: accumulated) connection.pending [] in
+  let calls = Hashtbl.fold (fun _id pending_call accumulated -> pending_call :: accumulated) connection.pending [] in
   let waiters = Hashtbl.fold (fun _name waiter accumulated -> waiter :: accumulated) connection.event_waiters [] in
   Hashtbl.reset connection.pending;
   Hashtbl.reset connection.event_waiters;
-  List.iter (fun resolve -> resolve (Died failure)) calls;
+  List.iter (fun { session = _; deliver_outcome } -> deliver_outcome (Died failure)) calls;
   List.iter (fun waiter -> waiter.abandon failure) waiters
 
 let handle_response connection ~id ~outcome =
   match Hashtbl.find_opt connection.pending id with
-  | None -> () (* a response nobody waits for anymore, e.g. after a timeout *)
-  | Some (_session, resolve) ->
+  | None -> () (* nobody waits for this id anymore, e.g. after a timeout or a detach *)
+  | Some { session = _; deliver_outcome } ->
     Hashtbl.remove connection.pending id;
-    resolve outcome
+    deliver_outcome outcome
 
 let remove_waiter connection ~name waiter =
   let remaining =
@@ -86,7 +92,7 @@ let handle_event connection ~name ~params ~session =
   let matches waiter =
     match waiter.wanted_session with
     | None -> true
-    | Some wanted -> Some wanted = session
+    | Some wanted -> Option.equal String.equal (Some wanted) session
   in
   let all_waiters = Hashtbl.find_all connection.event_waiters name in
   match List.exists matches all_waiters with
@@ -103,6 +109,12 @@ let handle_event connection ~name ~params ~session =
     List.iter (fun waiter -> Hashtbl.add connection.event_waiters name waiter) (List.rev remaining);
     List.iter (fun waiter -> waiter.deliver params) delivered
 
+(* an event waiter together with the event name it is filed under *)
+type named_waiter = {
+  name : string;
+  waiter : event_waiter;
+}
+
 (* a detached session never answers again: fail its in-flight calls and
    event waits now instead of letting them hang *)
 let handle_detach connection ~params =
@@ -110,29 +122,30 @@ let handle_detach connection ~params =
   | exception _params_not_an_object -> ()
   | `String detached ->
     let failure = Session_detached (Cdp.Target.Session_id.of_string detached) in
-    let session_calls =
+    let is_detached_session session =
+      match session with
+      | None -> false
+      | Some owner -> String.equal owner detached
+    in
+    let session_call_ids =
       Hashtbl.fold
-        (fun id (call_session, resolve) accumulated ->
-          match call_session with
-          | Some owner when owner = detached -> (id, resolve) :: accumulated
-          | _other_session -> accumulated)
+        (fun id { session; deliver_outcome = _ } accumulated ->
+          match is_detached_session session with
+          | false -> accumulated
+          | true -> id :: accumulated)
         connection.pending []
     in
-    List.iter
-      (fun (id, resolve) ->
-        Hashtbl.remove connection.pending id;
-        resolve (Died failure))
-      session_calls;
+    List.iter (fun id -> handle_response connection ~id ~outcome:(Died failure)) session_call_ids;
     let session_waiters =
       Hashtbl.fold
         (fun name waiter accumulated ->
-          match waiter.wanted_session with
-          | Some owner when owner = detached -> (name, waiter) :: accumulated
-          | _other_session -> accumulated)
+          match is_detached_session waiter.wanted_session with
+          | false -> accumulated
+          | true -> { name; waiter } :: accumulated)
         connection.event_waiters []
     in
     List.iter
-      (fun (name, waiter) ->
+      (fun { name; waiter } ->
         remove_waiter connection ~name waiter;
         waiter.abandon failure)
       session_waiters
@@ -203,18 +216,36 @@ let is_closed connection =
   | Lwt.Sleep -> false
   | Lwt.Fail _never_fails -> false
 
+(* turns what happened to a sent command into the caller's typed result or error *)
+let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
+  match outcome with
+  | Died failure -> Lwt.wakeup_later_exn resolve_result failure
+  | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
+  | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
+  | Result result_json ->
+  match command.Cdp.Command.parse result_json with
+  | parsed -> Lwt.wakeup_later resolve_result parsed
+  | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure
+
 (** [call connection command] sends [command] and waits for its typed result.
     - [session]: target one attached session.
-    - [timeout]: seconds to wait for the send and the reply together, 180 by default; pass [Float.infinity] to wait
-      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting
-      for its turn to send is dropped, one already being sent still reaches Chrome. Failures: {!Protocol_error} — Chrome
-      answered with an error; {!Malformed_reply} — Chrome answered with an error that could not be read;
-      [Invalid_argument] — the command holds a number JSON cannot write (infinity or NaN), so it was not sent;
-      {!Session_detached} — the call's session detached; {!Connection_closed} — the connection closed cleanly; the
-      transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
-      stops the wait: a command still waiting for its turn to send is dropped, one already being sent still reaches
-      Chrome. *)
+    - [timeout]: seconds above 0 to wait for the send and the reply together, 180 by default; [Float.infinity] waits
+      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting for
+      its turn to send is dropped, one already being sent still reaches Chrome.
+
+    Failures: {!Protocol_error} — Chrome answered with an error; {!Malformed_reply} — Chrome answered with an error that
+    could not be read; [Invalid_argument] — [timeout] is not above 0, or the command holds a number JSON cannot write
+    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Connection_closed} —
+    the connection closed cleanly; the transport's own error (like [Curl_transport.Transport_failure]) — it died of
+    one. Cancelling the returned promise stops the wait: a command still waiting for its turn to send is dropped, one
+    already being sent still reaches Chrome. *)
 let call connection ?session ?(timeout = default_call_timeout) (command : 'result Cdp.Command.t) : 'result Lwt.t =
+  (* seconds above 0, or Float.infinity; NaN fails the comparison *)
+  match timeout > 0. with
+  | false ->
+    let reason = Printf.sprintf "timeout must be seconds above 0 or Float.infinity, got %g" timeout in
+    Lwt.fail (Invalid_argument (Printf.sprintf "Cdp_lwt.Connection.call %s: %s" command.Cdp.Command.name reason))
+  | true ->
   match is_closed connection with
   | true -> Lwt.fail Connection_closed
   | false ->
@@ -230,16 +261,7 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
       (* Lwt.task, not Lwt.wait: callers may Lwt.cancel the returned promise *)
       let result_promise, resolve_result = Lwt.task () in
       Hashtbl.replace connection.pending id
-        ( session_name,
-          fun outcome ->
-            match outcome with
-            | Died failure -> Lwt.wakeup_later_exn resolve_result failure
-            | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
-            | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
-            | Result result_json ->
-            match command.Cdp.Command.parse result_json with
-            | parsed -> Lwt.wakeup_later resolve_result parsed
-            | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure );
+        { session = session_name; deliver_outcome = resolve_call command resolve_result };
       (* any failure, including a failed send, a timeout or a cancel, removes the pending entry *)
       (try%lwt
          with_timeout ~timeout ~command_name:command.Cdp.Command.name (fun () ->
@@ -258,8 +280,9 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
     then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. *)
 let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t =
-  if is_closed connection then Lwt.fail Connection_closed
-  else begin
+  match is_closed connection with
+  | true -> Lwt.fail Connection_closed
+  | false ->
     let params_promise, resolve_params = Lwt.task () in
     let waiter =
       {
@@ -276,7 +299,6 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     Hashtbl.add connection.event_waiters event.Cdp.Event.name waiter;
     Lwt.on_cancel params_promise (fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter);
     params_promise
-  end
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called
     or the connection closes. Payloads that fail to parse are skipped. On a closed connection this is a no-op — the

@@ -120,8 +120,16 @@ let launch ?(executable = default_executable) ?(no_sandbox = false) ?(headless =
   | false -> Lwt.fail (Launch_failed (Executable_not_found executable))
   | true ->
     let profile_dir = create_profile_dir ~attempts_left:10 in
-    let sandbox_arguments = if no_sandbox then [ "--no-sandbox" ] else [] in
-    let headless_arguments = if headless then [ "--headless" ] else [] in
+    let sandbox_arguments =
+      match no_sandbox with
+      | false -> []
+      | true -> [ "--no-sandbox" ]
+    in
+    let headless_arguments =
+      match headless with
+      | false -> []
+      | true -> [ "--headless" ]
+    in
     let arguments =
       [ executable ]
       @ headless_arguments

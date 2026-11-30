@@ -1,5 +1,17 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.t`'s `pending` table holds a named record,
+  `{ session; deliver_outcome }`, instead of a pair. Only code that reads
+  that table directly is affected.
+
+- `cdp-lwt`: `Connection.call ~timeout` accepts seconds above 0 or
+  `Float.infinity`. A NaN, 0 or negative timeout now fails at once with
+  `Invalid_argument` and sends nothing; NaN and `Float.neg_infinity` used to
+  wait forever, and 0 or a negative number gave up with `Call_timeout`, maybe
+  after the command had already gone out.
+  Breaking: code that computes `deadline -. now` and catches `Call_timeout`
+  gets `Invalid_argument` once the deadline has passed.
+
 - `cdp-gen`: `fetch` extracts each file into its own uniquely named temporary
   file and only ever removes those. It used fixed names like
   `browser_protocol.json.tmp`, so a failed download deleted such a file even
