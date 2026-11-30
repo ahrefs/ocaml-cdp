@@ -1,7 +1,7 @@
-(executable
- (name test_connection)
- (modules test_connection)
- (libraries cdp cdp_lwt lwt lwt.unix yojson)
+(executables
+ (names test_connection test_send_all test_reassembly)
+ (modules lwt_test_helpers test_connection test_send_all test_reassembly)
+ (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
 
@@ -10,18 +10,6 @@
  (package cdp-lwt)
  (action
   (run ./test_connection.exe)))
-
-(executable
- (name test_send_all)
- (modules test_send_all)
- (libraries cdp_lwt lwt lwt.unix)
- (preprocess
-  (pps lwt_ppx)))
-
-(executable
- (name test_reassembly)
- (modules test_reassembly)
- (libraries cdp_lwt))
 
 (rule
  (alias runtest)
