@@ -94,7 +94,7 @@ let () =
   | _unexpected -> assert false);
   pass "Network.Response decode with cross-domain enum (int for float ok)"
 
-(* 6. command submodule: derived make builder + params encode + wire name *)
+(* 6. command submodule: generated make_params + params encode + wire name *)
 let () =
   assert (Cdp.Network.Get_response_body.name = "Network.getResponseBody");
   let params = Cdp.Network.Get_response_body.make_params ~request_id:(Cdp.Network.Request_id.of_string "R1") in
@@ -259,5 +259,17 @@ let () =
   assert (contains_text shown "nan");
   assert (not (contains_text shown "-nan"));
   pass "number fields and number aliases print nan, inf and -inf, whatever the sign bit"
+
+(* 14. a required list still takes []; an optional list defaults to None *)
+let () =
+  let encoded_cookies =
+    Cdp.Network.Set_cookies.make_params ~cookies:[] ()
+    |> Cdp.Network.Set_cookies.params_to_json
+    |> Yojson.Basic.to_string
+  in
+  assert (String.equal encoded_cookies {|{"cookies":[]}|});
+  let get_cookies_params = Cdp.Network.Get_cookies.make_params () in
+  assert (get_cookies_params.urls = None);
+  pass "make_params ~cookies:[] encodes {\"cookies\":[]}; an omitted optional list is None"
 
 let () = print_endline "all tests passed"

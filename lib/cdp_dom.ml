@@ -19,7 +19,9 @@ module Collect_class_names_from_subtree = struct
   type params = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to collect class names."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = { class_names : string list [@key "classNames"] [@ocaml.doc "Class name list."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -43,7 +45,10 @@ module Copy_to = struct
        [@json.drop_default]
        [@ocaml.doc "Drop the copy before this node (if absent, the copy becomes the last child of\n`targetNodeId`)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~target_node_id ?insert_before_node_id () : params =
+    { node_id; target_node_id; insert_before_node_id }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Id of the node clone."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -79,7 +84,10 @@ module Describe_node = struct
        [@ocaml.doc
          "Whether or not iframes and shadow roots should be traversed when returning the subtree\n(default is false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id ?depth ?pierce () : params =
+    { node_id; backend_node_id; object_id; depth; pierce }
 
   type result = { node : node [@key "node"] [@ocaml.doc "Node description."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -109,7 +117,9 @@ module Scroll_into_view_if_needed = struct
          "The rect to be scrolled into view, relative to the node's border box, in CSS pixels.\n\
           When omitted, center of the node will be used, similar to Element.scrollIntoView."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id ?rect () : params = { node_id; backend_node_id; object_id; rect }
 
   type result = unit [@@deriving show, eq]
 
@@ -138,7 +148,9 @@ module Discard_search_results = struct
   let name = "DOM.discardSearchResults"
 
   type params = { search_id : string [@key "searchId"] [@ocaml.doc "Unique search session identifier."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~search_id : params = { search_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -169,7 +181,9 @@ module Enable = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Whether to include whitespaces in the children array of returned Nodes."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?include_whitespace () : params = { include_whitespace }
 
   type result = unit [@@deriving show, eq]
 
@@ -191,7 +205,9 @@ module Focus = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t option;
        [@key "objectId"] [@option] [@json.drop_default] [@ocaml.doc "JavaScript object id of the node wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id () : params = { node_id; backend_node_id; object_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -208,7 +224,9 @@ module Get_attributes = struct
   type params = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to retrieve attributes for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = {
     attributes : string list; [@key "attributes"] [@ocaml.doc "An interleaved array of node attribute names and values."]
@@ -231,7 +249,9 @@ module Get_box_model = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t option;
        [@key "objectId"] [@option] [@json.drop_default] [@ocaml.doc "JavaScript object id of the node wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id () : params = { node_id; backend_node_id; object_id }
 
   type result = { model : box_model [@key "model"] [@ocaml.doc "Box model for the node."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -252,7 +272,9 @@ module Get_content_quads = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t option;
        [@key "objectId"] [@option] [@json.drop_default] [@ocaml.doc "JavaScript object id of the node wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id () : params = { node_id; backend_node_id; object_id }
 
   type result = {
     quads : quad list; [@key "quads"] [@ocaml.doc "Quads that describe node layout relative to viewport."]
@@ -284,7 +306,9 @@ module Get_document = struct
        [@ocaml.doc
          "Whether or not iframes and shadow roots should be traversed when returning the subtree\n(default is false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?depth ?pierce () : params = { depth; pierce }
 
   type result = { root : node [@key "root"] [@ocaml.doc "Resulting node."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -314,7 +338,9 @@ module Get_flattened_document = struct
        [@ocaml.doc
          "Whether or not iframes and shadow roots should be traversed when returning the subtree\n(default is false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?depth ?pierce () : params = { depth; pierce }
 
   type result = { nodes : node list [@key "nodes"] [@ocaml.doc "Resulting node."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -344,7 +370,9 @@ module Get_nodes_for_subtree_by_style = struct
          "Whether or not iframes and shadow roots in the same target should be traversed when returning the\n\
           results (default is false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~computed_styles ?pierce () : params = { node_id; computed_styles; pierce }
 
   type result = { node_ids : Cdp_base.Dom.Node_id.t list [@key "nodeIds"] [@ocaml.doc "Resulting nodes."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -372,7 +400,10 @@ module Get_node_for_location = struct
        [@json.drop_default]
        [@ocaml.doc "Whether to ignore pointer-events: none on elements and hit test them."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~x ~y ?include_user_agent_shadow_dom ?ignore_pointer_events_none () : params =
+    { x; y; include_user_agent_shadow_dom; ignore_pointer_events_none }
 
   type result = {
     backend_node_id : Cdp_base.Dom.Backend_node_id.t; [@key "backendNodeId"] [@ocaml.doc "Resulting node."]
@@ -408,7 +439,10 @@ module Get_outer_html = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Include all shadow roots. Equals to false if not specified."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id ?include_shadow_dom () : params =
+    { node_id; backend_node_id; object_id; include_shadow_dom }
 
   type result = { outer_html : string [@key "outerHTML"] [@ocaml.doc "Outer HTML markup."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -422,7 +456,9 @@ module Get_relayout_boundary = struct
   let name = "DOM.getRelayoutBoundary"
 
   type params = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Id of the node."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Relayout boundary node id for the given node."]
@@ -443,7 +479,9 @@ module Get_search_results = struct
     from_index : int; [@key "fromIndex"] [@ocaml.doc "Start index of the search result to be returned."]
     to_index : int; [@key "toIndex"] [@ocaml.doc "End index of the search result to be returned."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~search_id ~from_index ~to_index : params = { search_id; from_index; to_index }
 
   type result = {
     node_ids : Cdp_base.Dom.Node_id.t list; [@key "nodeIds"] [@ocaml.doc "Ids of the search result nodes."]
@@ -514,7 +552,10 @@ module Move_to = struct
        [@json.drop_default]
        [@ocaml.doc "Drop node before this one (if absent, the moved node becomes the last child of\n`targetNodeId`)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~target_node_id ?insert_before_node_id () : params =
+    { node_id; target_node_id; insert_before_node_id }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "New id of the moved node."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -535,7 +576,9 @@ module Perform_search = struct
        [@json.drop_default]
        [@ocaml.doc "True to search in user agent shadow DOM."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~query ?include_user_agent_shadow_dom () : params = { query; include_user_agent_shadow_dom }
 
   type result = {
     search_id : string; [@key "searchId"] [@ocaml.doc "Unique search session identifier."]
@@ -555,7 +598,9 @@ module Push_node_by_path_to_frontend = struct
   let name = "DOM.pushNodeByPathToFrontend"
 
   type params = { path : string [@key "path"] [@ocaml.doc "Path to node in the proprietary format."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~path : params = { path }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Id of the node for given path."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -573,7 +618,9 @@ module Push_nodes_by_backend_ids_to_frontend = struct
     backend_node_ids : Cdp_base.Dom.Backend_node_id.t list;
        [@key "backendNodeIds"] [@ocaml.doc "The array of backend node ids."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~backend_node_ids () : params = { backend_node_ids }
 
   type result = {
     node_ids : Cdp_base.Dom.Node_id.t list;
@@ -595,7 +642,9 @@ module Query_selector = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to query upon."]
     selector : string; [@key "selector"] [@ocaml.doc "Selector string."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~selector : params = { node_id; selector }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Query selector result."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -612,7 +661,9 @@ module Query_selector_all = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to query upon."]
     selector : string; [@key "selector"] [@ocaml.doc "Selector string."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~selector : params = { node_id; selector }
 
   type result = { node_ids : Cdp_base.Dom.Node_id.t list [@key "nodeIds"] [@ocaml.doc "Query selector result."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -650,7 +701,9 @@ module Get_element_by_relation = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node from which to query the relation."]
     relation : relation; [@key "relation"] [@ocaml.doc "Type of relation to get."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~relation : params = { node_id; relation }
 
   type result = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "NodeId of the element matching the queried relation."]
@@ -681,7 +734,9 @@ module Remove_attribute = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the element to remove attribute from."]
     name : string; [@key "name"] [@ocaml.doc "Name of the attribute to remove."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~name : params = { node_id; name }
 
   type result = unit [@@deriving show, eq]
 
@@ -696,7 +751,9 @@ module Remove_node = struct
   let name = "DOM.removeNode"
 
   type params = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Id of the node to remove."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -726,7 +783,9 @@ module Request_child_nodes = struct
        [@ocaml.doc
          "Whether or not iframes and shadow roots should be traversed when returning the sub-tree\n(default is false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ?depth ?pierce () : params = { node_id; depth; pierce }
 
   type result = unit [@@deriving show, eq]
 
@@ -747,7 +806,9 @@ module Request_node = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t;
        [@key "objectId"] [@ocaml.doc "JavaScript object id to convert into node."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id : params = { object_id }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Node id for given object."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -779,7 +840,10 @@ module Resolve_node = struct
        [@json.drop_default]
        [@ocaml.doc "Execution context in which to resolve the node."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_group ?execution_context_id () : params =
+    { node_id; backend_node_id; object_group; execution_context_id }
 
   type result = {
     object_ : Cdp_runtime_types.remote_object; [@key "object"] [@ocaml.doc "JavaScript object wrapper for given node."]
@@ -799,7 +863,9 @@ module Set_attribute_value = struct
     name : string; [@key "name"] [@ocaml.doc "Attribute name."]
     value : string; [@key "value"] [@ocaml.doc "Attribute value."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~name ~value : params = { node_id; name; value }
 
   type result = unit [@@deriving show, eq]
 
@@ -823,7 +889,9 @@ module Set_attributes_as_text = struct
        [@json.drop_default]
        [@ocaml.doc "Attribute name to replace with new attributes derived from text in case text parsed\nsuccessfully."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~text ?name () : params = { node_id; text; name }
 
   type result = unit [@@deriving show, eq]
 
@@ -848,7 +916,10 @@ module Set_file_input_files = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t option;
        [@key "objectId"] [@option] [@json.drop_default] [@ocaml.doc "JavaScript object id of the node wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~files ?node_id ?backend_node_id ?object_id () : params =
+    { files; node_id; backend_node_id; object_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -863,7 +934,9 @@ module Set_node_stack_traces_enabled = struct
   let name = "DOM.setNodeStackTracesEnabled"
 
   type params = { enable : bool [@key "enable"] [@ocaml.doc "Enable or disable."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enable : params = { enable }
 
   type result = unit [@@deriving show, eq]
 
@@ -881,7 +954,9 @@ module Get_node_stack_traces = struct
   type params = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to get stack traces for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = {
     creation : Cdp_runtime_types.stack_trace option;
@@ -902,7 +977,9 @@ module Get_file_info = struct
     object_id : Cdp_base.Runtime.Remote_object_id.t;
        [@key "objectId"] [@ocaml.doc "JavaScript object id of the node wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id : params = { object_id }
 
   type result = { path : string [@key "path"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -931,7 +1008,9 @@ module Set_inspected_node = struct
     node_id : Cdp_base.Dom.Node_id.t;
        [@key "nodeId"] [@ocaml.doc "DOM node id to be accessible by means of $x command line API."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -951,7 +1030,9 @@ module Set_node_name = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to set name for."]
     name : string; [@key "name"] [@ocaml.doc "New node's name."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~name : params = { node_id; name }
 
   type result = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "New node's id."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -968,7 +1049,9 @@ module Set_node_value = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to set value for."]
     value : string; [@key "value"] [@ocaml.doc "New node's value."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~value : params = { node_id; value }
 
   type result = unit [@@deriving show, eq]
 
@@ -986,7 +1069,9 @@ module Set_outer_html = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node to set markup for."]
     outer_html : string; [@key "outerHTML"] [@ocaml.doc "Outer HTML markup to set."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~outer_html : params = { node_id; outer_html }
 
   type result = unit [@@deriving show, eq]
 
@@ -1012,7 +1097,9 @@ module Get_frame_owner = struct
   let name = "DOM.getFrameOwner"
 
   type params = { frame_id : Cdp_base.Page.Frame_id.t [@key "frameId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~frame_id : params = { frame_id }
 
   type result = {
     backend_node_id : Cdp_base.Dom.Backend_node_id.t; [@key "backendNodeId"] [@ocaml.doc "Resulting node."]
@@ -1041,7 +1128,11 @@ module Get_container_for_node = struct
     queries_scroll_state : bool option; [@key "queriesScrollState"] [@option] [@json.drop_default]
     queries_anchored : bool option; [@key "queriesAnchored"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ?container_name ?physical_axes ?logical_axes ?queries_scroll_state ?queries_anchored () :
+    params =
+    { node_id; container_name; physical_axes; logical_axes; queries_scroll_state; queries_anchored }
 
   type result = {
     node_id : Cdp_base.Dom.Node_id.t option;
@@ -1070,7 +1161,9 @@ module Get_querying_descendants_for_container = struct
     node_id : Cdp_base.Dom.Node_id.t;
        [@key "nodeId"] [@ocaml.doc "Id of the container node to find querying descendants from."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = {
     node_ids : Cdp_base.Dom.Node_id.t list;
@@ -1101,7 +1194,9 @@ module Get_anchor_element = struct
           If not provided, it will return the implicit anchor element for\n\
           the given positioned element."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ?anchor_specifier () : params = { node_id; anchor_specifier }
 
   type result = {
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "The anchor element of the given anchor query."]
@@ -1136,7 +1231,9 @@ module Force_show_popover = struct
           elements with a popovertarget attribute over those with a commandfor attribute. Note that\n\
           if there are multiple invokers, this is just an estimate."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~enable ?invoker_node_id () : params = { node_id; enable; invoker_node_id }
 
   type result = {
     node_ids : Cdp_base.Dom.Node_id.t list;
@@ -1154,7 +1251,9 @@ module Get_implicit_anchor_candidates = struct
   let name = "DOM.getImplicitAnchorCandidates"
 
   type params = { node_id : Cdp_base.Dom.Node_id.t [@key "nodeId"] [@ocaml.doc "Id of the popover HTMLElement."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id : params = { node_id }
 
   type result = {
     backend_node_ids : Cdp_base.Dom.Backend_node_id.t list;
@@ -1175,7 +1274,9 @@ module Force_show_interest = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the interest invoker HTMLElement."]
     enable : bool; [@key "enable"] [@ocaml.doc "If true, opens and holds interest. If false, releases forced interest."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~enable : params = { node_id; enable }
 
   type result = unit [@@deriving show, eq]
 
@@ -1214,7 +1315,10 @@ module Set_text_marker = struct
           To mark text inside a shadow tree, pass the element inside the shadow tree."]
     end_ : int; [@key "end"] [@ocaml.doc "End offset (exclusive) in the same units and space as start."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?node_id ?backend_node_id ?object_id ~type_ ~start ~end_ () : params =
+    { node_id; backend_node_id; object_id; type_; start; end_ }
 
   type result = unit [@@deriving show, eq]
 
@@ -1253,7 +1357,9 @@ module Attribute_modified = struct
     name : string; [@key "name"] [@ocaml.doc "Attribute name."]
     value : string; [@key "value"] [@ocaml.doc "Attribute value."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~name ~value : params = { node_id; name; value }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1269,7 +1375,9 @@ module Adopted_style_sheets_modified = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "New adoptedStyleSheets array."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~adopted_style_sheets () : params = { node_id; adopted_style_sheets }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1283,7 +1391,9 @@ module Attribute_removed = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node that has changed."]
     name : string; [@key "name"] [@ocaml.doc "A ttribute name."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~name : params = { node_id; name }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1296,7 +1406,9 @@ module Character_data_modified = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node that has changed."]
     character_data : string; [@key "characterData"] [@ocaml.doc "New text value."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~character_data : params = { node_id; character_data }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1309,7 +1421,9 @@ module Child_node_count_updated = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node that has changed."]
     child_node_count : int; [@key "childNodeCount"] [@ocaml.doc "New node count."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~child_node_count : params = { node_id; child_node_count }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1323,7 +1437,9 @@ module Child_node_inserted = struct
     previous_node_id : Cdp_base.Dom.Node_id.t; [@key "previousNodeId"] [@ocaml.doc "Id of the previous sibling."]
     node : node; [@key "node"] [@ocaml.doc "Inserted node data."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_node_id ~previous_node_id ~node : params = { parent_node_id; previous_node_id; node }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1336,7 +1452,9 @@ module Child_node_removed = struct
     parent_node_id : Cdp_base.Dom.Node_id.t; [@key "parentNodeId"] [@ocaml.doc "Parent id."]
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "Id of the node that has been removed."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_node_id ~node_id : params = { parent_node_id; node_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1351,7 +1469,9 @@ module Distributed_nodes_updated = struct
     distributed_nodes : backend_node list;
        [@key "distributedNodes"] [@ocaml.doc "Distributed nodes for given insertion point."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~insertion_point_id ~distributed_nodes () : params = { insertion_point_id; distributed_nodes }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1376,7 +1496,9 @@ module Inline_style_invalidated = struct
     node_ids : Cdp_base.Dom.Node_id.t list;
        [@key "nodeIds"] [@ocaml.doc "Ids of the nodes for which the inline styles have been invalidated."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_ids () : params = { node_ids }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1390,7 +1512,9 @@ module Pseudo_element_added = struct
     parent_id : Cdp_base.Dom.Node_id.t; [@key "parentId"] [@ocaml.doc "Pseudo element's parent element id."]
     pseudo_element : node; [@key "pseudoElement"] [@ocaml.doc "The added pseudo element."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_id ~pseudo_element : params = { parent_id; pseudo_element }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1416,7 +1540,9 @@ module Scrollable_flag_updated = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "The id of the node."]
     is_scrollable : bool; [@key "isScrollable"] [@ocaml.doc "If the node is scrollable."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~is_scrollable : params = { node_id; is_scrollable }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1434,7 +1560,9 @@ module Ad_related_state_updated = struct
        [@json.drop_default]
        [@ocaml.doc "The provenance of the ad related node, if it is ad related."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ?ad_provenance () : params = { node_id; ad_provenance }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1448,7 +1576,9 @@ module Affected_by_starting_styles_flag_updated = struct
     node_id : Cdp_base.Dom.Node_id.t; [@key "nodeId"] [@ocaml.doc "The id of the node."]
     affected_by_starting_styles : bool; [@key "affectedByStartingStyles"] [@ocaml.doc "If the node has starting styles."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~node_id ~affected_by_starting_styles : params = { node_id; affected_by_starting_styles }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1462,7 +1592,9 @@ module Pseudo_element_removed = struct
     parent_id : Cdp_base.Dom.Node_id.t; [@key "parentId"] [@ocaml.doc "Pseudo element's parent element id."]
     pseudo_element_id : Cdp_base.Dom.Node_id.t; [@key "pseudoElementId"] [@ocaml.doc "The removed pseudo element id."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_id ~pseudo_element_id : params = { parent_id; pseudo_element_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1476,7 +1608,9 @@ module Set_child_nodes = struct
     parent_id : Cdp_base.Dom.Node_id.t; [@key "parentId"] [@ocaml.doc "Parent node id to populate with children."]
     nodes : node list; [@key "nodes"] [@ocaml.doc "Child nodes array."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_id ~nodes () : params = { parent_id; nodes }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1491,7 +1625,9 @@ module Shadow_root_popped = struct
     host_id : Cdp_base.Dom.Node_id.t; [@key "hostId"] [@ocaml.doc "Host element id."]
     root_id : Cdp_base.Dom.Node_id.t; [@key "rootId"] [@ocaml.doc "Shadow root id."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~host_id ~root_id : params = { host_id; root_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1505,7 +1641,9 @@ module Shadow_root_pushed = struct
     host_id : Cdp_base.Dom.Node_id.t; [@key "hostId"] [@ocaml.doc "Host element id."]
     root : node; [@key "root"] [@ocaml.doc "Shadow root."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~host_id ~root : params = { host_id; root }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

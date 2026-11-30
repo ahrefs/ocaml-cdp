@@ -54,7 +54,9 @@ module Set_focus_emulation_enabled = struct
   let name = "Emulation.setFocusEmulationEnabled"
 
   type params = { enabled : bool [@key "enabled"] [@ocaml.doc "Whether to enable to disable focus emulation."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -77,7 +79,9 @@ module Set_auto_dark_mode_override = struct
        [@ocaml.doc
          "Whether to enable or disable automatic dark mode.\nIf not specified, any existing override will be cleared."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?enabled () : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -96,7 +100,9 @@ module Set_cpu_throttling_rate = struct
     rate : Cdp_json.number;
        [@key "rate"] [@ocaml.doc "Throttling rate as a slowdown factor (1 is no throttle, 2 is 2x slowdown, etc)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~rate : params = { rate }
 
   type result = unit [@@deriving show, eq]
 
@@ -117,7 +123,9 @@ module Set_default_background_color_override = struct
        [@json.drop_default]
        [@ocaml.doc "RGBA of the default background color. If not specified, any existing override will be\ncleared."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?color () : params = { color }
 
   type result = unit [@@deriving show, eq]
 
@@ -133,7 +141,9 @@ end
 module Set_safe_area_insets_override = struct
   let name = "Emulation.setSafeAreaInsetsOverride"
 
-  type params = { insets : safe_area_insets [@key "insets"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { insets : safe_area_insets [@key "insets"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~insets : params = { insets }
 
   type result = unit [@@deriving show, eq]
 
@@ -282,7 +292,31 @@ module Set_device_metrics_override = struct
          "Text layout mode. Default: `default`. Note: if `mobile` is `true`,\n\
           mobile text layout mode (text autosizing) is always enabled."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~width ~height ~device_scale_factor ~mobile ?scale ?screen_width ?screen_height ?position_x
+    ?position_y ?dont_set_visible_size ?screen_orientation ?viewport ?display_feature ?device_posture ?scrollbar_type
+    ?screen_orientation_lock_emulation ?viewport_meta ?text_layout_mode () : params =
+    {
+      width;
+      height;
+      device_scale_factor;
+      mobile;
+      scale;
+      screen_width;
+      screen_height;
+      position_x;
+      position_y;
+      dont_set_visible_size;
+      screen_orientation;
+      viewport;
+      display_feature;
+      device_posture;
+      scrollbar_type;
+      screen_orientation_lock_emulation;
+      viewport_meta;
+      text_layout_mode;
+    }
 
   type result = unit [@@deriving show, eq]
 
@@ -299,7 +333,9 @@ end
 module Set_device_posture_override = struct
   let name = "Emulation.setDevicePostureOverride"
 
-  type params = { posture : device_posture [@key "posture"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { posture : device_posture [@key "posture"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~posture : params = { posture }
 
   type result = unit [@@deriving show, eq]
 
@@ -332,8 +368,9 @@ end
 module Set_display_features_override = struct
   let name = "Emulation.setDisplayFeaturesOverride"
 
-  type params = { features : display_feature list [@key "features"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { features : display_feature list [@key "features"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~features () : params = { features }
 
   type result = unit [@@deriving show, eq]
 
@@ -367,7 +404,9 @@ module Set_scrollbars_hidden = struct
   let name = "Emulation.setScrollbarsHidden"
 
   type params = { hidden : bool [@key "hidden"] [@ocaml.doc "Whether scrollbars should be always hidden."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~hidden : params = { hidden }
 
   type result = unit [@@deriving show, eq]
 
@@ -382,7 +421,9 @@ module Set_document_cookie_disabled = struct
   let name = "Emulation.setDocumentCookieDisabled"
 
   type params = { disabled : bool [@key "disabled"] [@ocaml.doc "Whether document.coookie API should be disabled."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~disabled : params = { disabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -410,7 +451,9 @@ module Set_emit_touch_events_for_mouse = struct
        [@json.drop_default]
        [@ocaml.doc "Touch/gesture events configuration. Default: current platform."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ?configuration () : params = { enabled; configuration }
 
   type result = unit [@@deriving show, eq]
 
@@ -433,7 +476,9 @@ module Set_emulated_media = struct
     features : media_feature list option;
        [@key "features"] [@option] [@json.drop_default] [@ocaml.doc "Media features to emulate."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?media ?features () : params = { media; features }
 
   type result = unit [@@deriving show, eq]
 
@@ -465,7 +510,9 @@ module Set_emulated_vision_deficiency = struct
          "Vision deficiency to emulate. Order: best-effort emulations come first, followed by any\n\
           physiologically accurate emulations for medically recognized color vision deficiencies."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~type_ : params = { type_ }
 
   type result = unit [@@deriving show, eq]
 
@@ -480,7 +527,9 @@ module Set_emulated_os_text_scale = struct
   let name = "Emulation.setEmulatedOSTextScale"
 
   type params = { scale : Cdp_json.number option [@key "scale"] [@option] [@json.drop_default] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?scale () : params = { scale }
 
   type result = unit [@@deriving show, eq]
 
@@ -504,7 +553,10 @@ module Set_geolocation_override = struct
     heading : Cdp_json.number option; [@key "heading"] [@option] [@json.drop_default] [@ocaml.doc "Mock heading"]
     speed : Cdp_json.number option; [@key "speed"] [@option] [@json.drop_default] [@ocaml.doc "Mock speed"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?latitude ?longitude ?accuracy ?altitude ?altitude_accuracy ?heading ?speed () : params =
+    { latitude; longitude; accuracy; altitude; altitude_accuracy; heading; speed }
 
   type result = unit [@@deriving show, eq]
 
@@ -520,7 +572,9 @@ end
 module Get_overridden_sensor_information = struct
   let name = "Emulation.getOverriddenSensorInformation"
 
-  type params = { type_ : sensor_type [@key "type"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { type_ : sensor_type [@key "type"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~type_ : params = { type_ }
 
   type result = { requested_sampling_frequency : Cdp_json.number [@key "requestedSamplingFrequency"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -538,7 +592,9 @@ module Set_sensor_override_enabled = struct
     type_ : sensor_type; [@key "type"]
     metadata : sensor_metadata option; [@key "metadata"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ~type_ ?metadata () : params = { enabled; type_; metadata }
 
   type result = unit [@@deriving show, eq]
 
@@ -562,7 +618,9 @@ module Set_sensor_override_readings = struct
     type_ : sensor_type; [@key "type"]
     reading : sensor_reading; [@key "reading"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~type_ ~reading : params = { type_; reading }
 
   type result = unit [@@deriving show, eq]
 
@@ -583,7 +641,9 @@ module Set_pressure_source_override_enabled = struct
     source : pressure_source; [@key "source"]
     metadata : pressure_metadata option; [@key "metadata"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ~source ?metadata () : params = { enabled; source; metadata }
 
   type result = unit [@@deriving show, eq]
 
@@ -606,7 +666,9 @@ module Set_pressure_state_override = struct
     source : pressure_source; [@key "source"]
     state : pressure_state; [@key "state"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~source ~state : params = { source; state }
 
   type result = unit [@@deriving show, eq]
 
@@ -628,7 +690,9 @@ module Set_idle_override = struct
     is_user_active : bool; [@key "isUserActive"] [@ocaml.doc "Mock isUserActive"]
     is_screen_unlocked : bool; [@key "isScreenUnlocked"] [@ocaml.doc "Mock isScreenUnlocked"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~is_user_active ~is_screen_unlocked : params = { is_user_active; is_screen_unlocked }
 
   type result = unit [@@deriving show, eq]
 
@@ -654,7 +718,9 @@ module Set_navigator_overrides = struct
   let name = "Emulation.setNavigatorOverrides"
 
   type params = { platform : string [@key "platform"] [@ocaml.doc "The platform navigator.platform should return."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~platform : params = { platform }
 
   type result = unit [@@deriving show, eq]
 
@@ -671,7 +737,9 @@ module Set_page_scale_factor = struct
   let name = "Emulation.setPageScaleFactor"
 
   type params = { page_scale_factor : Cdp_json.number [@key "pageScaleFactor"] [@ocaml.doc "Page scale factor."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~page_scale_factor : params = { page_scale_factor }
 
   type result = unit [@@deriving show, eq]
 
@@ -686,7 +754,9 @@ module Set_script_execution_disabled = struct
   let name = "Emulation.setScriptExecutionDisabled"
 
   type params = { value : bool [@key "value"] [@ocaml.doc "Whether script execution should be disabled in the page."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~value : params = { value }
 
   type result = unit [@@deriving show, eq]
 
@@ -708,7 +778,9 @@ module Set_touch_emulation_enabled = struct
        [@json.drop_default]
        [@ocaml.doc "Maximum touch points supported. Defaults to one."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled ?max_touch_points () : params = { enabled; max_touch_points }
 
   type result = unit [@@deriving show, eq]
 
@@ -744,7 +816,10 @@ module Set_virtual_time_policy = struct
        [@json.drop_default]
        [@ocaml.doc "If set, base::Time::Now will be overridden to initially return this value."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~policy ?budget ?max_virtual_time_task_starvation_count ?initial_virtual_time () : params =
+    { policy; budget; max_virtual_time_task_starvation_count; initial_virtual_time }
 
   type result = {
     virtual_time_ticks_base : Cdp_json.number;
@@ -773,7 +848,9 @@ module Set_locale_override = struct
          "ICU style C locale (e.g. \"en_US\"). If not specified or empty, disables the override and\n\
           restores default host system locale."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?locale () : params = { locale }
 
   type result = unit [@@deriving show, eq]
 
@@ -796,7 +873,9 @@ module Set_timezone_override = struct
           https://source.chromium.org/chromium/chromium/deps/icu.git/+/faee8bc70570192d82d2978a71e2a615788597d1:source/data/misc/metaZones.txt\n\
           If empty, disables the override and restores default host system timezone."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~timezone_id : params = { timezone_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -814,7 +893,9 @@ module Set_visible_size = struct
     width : int; [@key "width"] [@ocaml.doc "Frame width (DIP)."]
     height : int; [@key "height"] [@ocaml.doc "Frame height (DIP)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~width ~height : params = { width; height }
 
   type result = unit [@@deriving show, eq]
 
@@ -834,7 +915,9 @@ module Set_disabled_image_types = struct
   let name = "Emulation.setDisabledImageTypes"
 
   type params = { image_types : disabled_image_type list [@key "imageTypes"] [@ocaml.doc "Image types to disable."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~image_types () : params = { image_types }
 
   type result = unit [@@deriving show, eq]
 
@@ -855,7 +938,9 @@ module Set_data_saver_override = struct
        [@json.drop_default]
        [@ocaml.doc "Override value. Omitting the parameter disables the override."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?data_saver_enabled () : params = { data_saver_enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -873,7 +958,9 @@ module Set_hardware_concurrency_override = struct
   type params = {
     hardware_concurrency : int; [@key "hardwareConcurrency"] [@ocaml.doc "Hardware concurrency to report"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~hardware_concurrency : params = { hardware_concurrency }
 
   type result = unit [@@deriving show, eq]
 
@@ -903,7 +990,9 @@ module Set_cpu_performance_override = struct
        [@json.drop_default]
        [@ocaml.doc "Override value. Omitting the parameter disables the override."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?performance_tier () : params = { performance_tier }
 
   type result = unit [@@deriving show, eq]
 
@@ -931,7 +1020,10 @@ module Set_user_agent_override = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "To be sent in Sec-CH-UA-* headers and returned in navigator.userAgentData"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~user_agent ?accept_language ?platform ?user_agent_metadata () : params =
+    { user_agent; accept_language; platform; user_agent_metadata }
 
   type result = unit [@@deriving show, eq]
 
@@ -948,7 +1040,9 @@ module Set_automation_override = struct
   let name = "Emulation.setAutomationOverride"
 
   type params = { enabled : bool [@key "enabled"] [@ocaml.doc "Whether the override should be enabled."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~enabled : params = { enabled }
 
   type result = unit [@@deriving show, eq]
 
@@ -969,7 +1063,9 @@ module Set_small_viewport_height_difference_override = struct
        [@ocaml.doc
          "This will cause an element of size 100svh to be `difference` pixels smaller than an element\nof size 100lvh."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~difference : params = { difference }
 
   type result = unit [@@deriving show, eq]
 
@@ -1036,7 +1132,11 @@ module Add_screen = struct
        [@ocaml.doc
          "Indicates whether the screen is internal to the device or external, attached to the device. Default is false."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~left ~top ~width ~height ?work_area_insets ?device_pixel_ratio ?rotation ?color_depth ?label
+    ?is_internal () : params =
+    { left; top; width; height; work_area_insets; device_pixel_ratio; rotation; color_depth; label; is_internal }
 
   type result = { screen_info : screen_info [@key "screenInfo"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -1081,7 +1181,23 @@ module Update_screen = struct
        [@ocaml.doc
          "Indicates whether the screen is internal to the device or external, attached to the device. Default is false."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~screen_id ?left ?top ?width ?height ?work_area_insets ?device_pixel_ratio ?rotation ?color_depth
+    ?label ?is_internal () : params =
+    {
+      screen_id;
+      left;
+      top;
+      width;
+      height;
+      work_area_insets;
+      device_pixel_ratio;
+      rotation;
+      color_depth;
+      label;
+      is_internal;
+    }
 
   type result = { screen_info : screen_info [@key "screenInfo"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -1095,7 +1211,9 @@ module Remove_screen = struct
   let name = "Emulation.removeScreen"
 
   type params = { screen_id : Cdp_base.Emulation.Screen_id.t [@key "screenId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~screen_id : params = { screen_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -1111,7 +1229,9 @@ module Set_primary_screen = struct
   let name = "Emulation.setPrimaryScreen"
 
   type params = { screen_id : Cdp_base.Emulation.Screen_id.t [@key "screenId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~screen_id : params = { screen_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -1150,7 +1270,9 @@ module Screen_orientation_lock_changed = struct
        [@json.drop_default]
        [@ocaml.doc "The orientation lock type requested by the page. Only set when locked is true."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~locked ?orientation () : params = { locked; orientation }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

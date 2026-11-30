@@ -10,7 +10,9 @@ module Close = struct
   let name = "IO.close"
 
   type params = { handle : Cdp_base.Io.Stream_handle.t [@key "handle"] [@ocaml.doc "Handle of the stream to close."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~handle : params = { handle }
 
   type result = unit [@@deriving show, eq]
 
@@ -39,7 +41,9 @@ module Read = struct
        [@json.drop_default]
        [@ocaml.doc "Maximum number of bytes to read (left upon the agent discretion if not specified)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~handle ?offset ?size () : params = { handle; offset; size }
 
   type result = {
     base64_encoded : bool option;
@@ -60,7 +64,9 @@ module Resolve_blob = struct
   type params = {
     object_id : Cdp_base.Runtime.Remote_object_id.t; [@key "objectId"] [@ocaml.doc "Object id of a Blob object wrapper."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id : params = { object_id }
 
   type result = { uuid : string [@key "uuid"] [@ocaml.doc "UUID of the specified Blob."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]

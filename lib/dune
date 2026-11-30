@@ -9,7 +9,7 @@
  (wrapped false)
  (libraries jsonkit yojson)
  (preprocess
-  (pps jsonkit.ppx ppx_deriving.show ppx_deriving.eq ppx_deriving.make))
+  (pps jsonkit.ppx ppx_deriving.show ppx_deriving.eq))
  ; generated code trips unused warnings by construction, and its own
  ; derived functions reference deprecated/experimental items (alerts)
  (flags

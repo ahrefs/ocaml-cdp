@@ -21,7 +21,9 @@ module Continue_to_location = struct
     location : location; [@key "location"] [@ocaml.doc "Location to continue to."]
     target_call_frames : target_call_frames option; [@key "targetCallFrames"] [@option] [@json.drop_default]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~location ?target_call_frames () : params = { location; target_call_frames }
 
   type result = unit [@@deriving show, eq]
 
@@ -56,7 +58,9 @@ module Enable = struct
          "The maximum size in bytes of collected scripts (not referenced by other heap objects)\n\
           the debugger can hold. Puts no limit if parameter is omitted."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?max_scripts_cache_size () : params = { max_scripts_cache_size }
 
   type result = {
     debugger_id : Cdp_base.Runtime.Unique_debugger_id.t;
@@ -129,7 +133,22 @@ module Evaluate_on_call_frame = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Specifies the scope number to evaluate the expression in (default: 0, innermost scope)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~call_frame_id ~expression ?object_group ?include_command_line_api ?silent ?return_by_value
+    ?generate_preview ?throw_on_side_effect ?timeout ?scope_number () : params =
+    {
+      call_frame_id;
+      expression;
+      object_group;
+      include_command_line_api;
+      silent;
+      return_by_value;
+      generate_preview;
+      throw_on_side_effect;
+      timeout;
+      scope_number;
+    }
 
   type result = {
     result : Cdp_runtime_types.remote_object; [@key "result"] [@ocaml.doc "Object wrapper for the evaluation result."]
@@ -161,7 +180,9 @@ module Get_possible_breakpoints = struct
        [@json.drop_default]
        [@ocaml.doc "Only consider locations which are in the same (non-nested) function as start."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~start ?end_ ?restrict_to_function () : params = { start; end_; restrict_to_function }
 
   type result = {
     locations : break_location list; [@key "locations"] [@ocaml.doc "List of the possible breakpoint locations."]
@@ -181,7 +202,9 @@ module Get_scope_chain = struct
     call_frame_id : Cdp_base.Debugger.Call_frame_id.t;
        [@key "callFrameId"] [@ocaml.doc "Call frame identifier to get the scope chain for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~call_frame_id : params = { call_frame_id }
 
   type result = { scope_chain : scope list [@key "scopeChain"] [@ocaml.doc "Scope chain for the call frame."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -201,7 +224,9 @@ module Get_script_source = struct
   type params = {
     script_id : Cdp_base.Runtime.Script_id.t; [@key "scriptId"] [@ocaml.doc "Id of the script to get source for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id : params = { script_id }
 
   type result = {
     script_source : string; [@key "scriptSource"] [@ocaml.doc "Script source (empty in case of Wasm bytecode)."]
@@ -224,7 +249,9 @@ module Disassemble_wasm_module = struct
   type params = {
     script_id : Cdp_base.Runtime.Script_id.t; [@key "scriptId"] [@ocaml.doc "Id of the script to disassemble"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id : params = { script_id }
 
   type result = {
     stream_id : string option;
@@ -252,7 +279,9 @@ end
 module Next_wasm_disassembly_chunk = struct
   let name = "Debugger.nextWasmDisassemblyChunk"
 
-  type params = { stream_id : string [@key "streamId"] } [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { stream_id : string [@key "streamId"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~stream_id : params = { stream_id }
 
   type result = { chunk : wasm_disassembly_chunk [@key "chunk"] [@ocaml.doc "The next chunk of disassembly."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -273,7 +302,9 @@ module Get_wasm_bytecode = struct
   type params = {
     script_id : Cdp_base.Runtime.Script_id.t; [@key "scriptId"] [@ocaml.doc "Id of the Wasm script to get source for."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id : params = { script_id }
 
   type result = {
     bytecode : string; [@key "bytecode"] [@ocaml.doc "Script source. (Encoded as a base64 string when passed over JSON)"]
@@ -289,7 +320,9 @@ module Get_stack_trace = struct
   let name = "Debugger.getStackTrace"
 
   type params = { stack_trace_id : Cdp_runtime_types.stack_trace_id [@key "stackTraceId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~stack_trace_id : params = { stack_trace_id }
 
   type result = { stack_trace : Cdp_runtime_types.stack_trace [@key "stackTrace"] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -318,7 +351,9 @@ module Pause_on_async_call = struct
     parent_stack_trace_id : Cdp_runtime_types.stack_trace_id;
        [@key "parentStackTraceId"] [@ocaml.doc "Debugger will pause when async call with given stack trace is started."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~parent_stack_trace_id : params = { parent_stack_trace_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -333,7 +368,9 @@ module Remove_breakpoint = struct
   let name = "Debugger.removeBreakpoint"
 
   type params = { breakpoint_id : Cdp_base.Debugger.Breakpoint_id.t [@key "breakpointId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~breakpoint_id : params = { breakpoint_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -363,7 +400,9 @@ module Restart_frame = struct
        [@ocaml.doc
          "The `mode` parameter must be present and set to 'StepInto', otherwise\n`restartFrame` will error out."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~call_frame_id ?mode () : params = { call_frame_id; mode }
 
   type result = {
     call_frames : call_frame list;
@@ -414,7 +453,9 @@ module Resume = struct
           is actually resumed, at which point termination is triggered.\n\
           If execution is currently not paused, this parameter has no effect."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?terminate_on_resume () : params = { terminate_on_resume }
 
   type result = unit [@@deriving show, eq]
 
@@ -436,7 +477,10 @@ module Search_in_content = struct
     is_regex : bool option;
        [@key "isRegex"] [@option] [@json.drop_default] [@ocaml.doc "If true, treats string parameter as regex."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ~query ?case_sensitive ?is_regex () : params =
+    { script_id; query; case_sensitive; is_regex }
 
   type result = { result : search_match list [@key "result"] [@ocaml.doc "List of search matches."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -456,7 +500,9 @@ module Set_async_call_stack_depth = struct
          "Maximum depth of async call stacks. Setting to `0` will effectively disable collecting async\n\
           call stacks (default)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~max_depth : params = { max_depth }
 
   type result = unit [@@deriving show, eq]
 
@@ -474,7 +520,9 @@ module Set_blackbox_execution_contexts = struct
     unique_ids : string list;
        [@key "uniqueIds"] [@ocaml.doc "Array of execution context unique ids for the debugger to ignore."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~unique_ids () : params = { unique_ids }
 
   type result = unit [@@deriving show, eq]
 
@@ -501,7 +549,9 @@ module Set_blackbox_patterns = struct
        [@json.drop_default]
        [@ocaml.doc "If true, also ignore scripts with no source url."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~patterns ?skip_anonymous () : params = { patterns; skip_anonymous }
 
   type result = unit [@@deriving show, eq]
 
@@ -523,7 +573,9 @@ module Set_blackboxed_ranges = struct
     script_id : Cdp_base.Runtime.Script_id.t; [@key "scriptId"] [@ocaml.doc "Id of the script."]
     positions : script_position list; [@key "positions"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ~positions () : params = { script_id; positions }
 
   type result = unit [@@deriving show, eq]
 
@@ -552,7 +604,9 @@ module Set_breakpoint = struct
          "Expression to use as a breakpoint condition. When specified, debugger will only stop on the\n\
           breakpoint if this expression evaluates to true."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~location ?condition () : params = { location; condition }
 
   type result = {
     breakpoint_id : Cdp_base.Debugger.Breakpoint_id.t;
@@ -576,7 +630,9 @@ module Set_instrumentation_breakpoint = struct
   [@@compact_variants] [@@deriving json, show, eq]
 
   type params = { instrumentation : instrumentation [@key "instrumentation"] [@ocaml.doc "Instrumentation name."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~instrumentation : params = { instrumentation }
 
   type result = {
     breakpoint_id : Cdp_base.Debugger.Breakpoint_id.t;
@@ -618,7 +674,10 @@ module Set_breakpoint_by_url = struct
          "Expression to use as a breakpoint condition. When specified, debugger will only stop on the\n\
           breakpoint if this expression evaluates to true."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~line_number ?url ?url_regex ?script_hash ?column_number ?condition () : params =
+    { line_number; url; url_regex; script_hash; column_number; condition }
 
   type result = {
     breakpoint_id : Cdp_base.Debugger.Breakpoint_id.t;
@@ -650,7 +709,9 @@ module Set_breakpoint_on_function_call = struct
          "Expression to use as a breakpoint condition. When specified, debugger will\n\
           stop on the breakpoint if this expression evaluates to true."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~object_id ?condition () : params = { object_id; condition }
 
   type result = {
     breakpoint_id : Cdp_base.Debugger.Breakpoint_id.t;
@@ -671,7 +732,9 @@ module Set_breakpoints_active = struct
   let name = "Debugger.setBreakpointsActive"
 
   type params = { active : bool [@key "active"] [@ocaml.doc "New value for breakpoints active state."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~active : params = { active }
 
   type result = unit [@@deriving show, eq]
 
@@ -694,7 +757,9 @@ module Set_pause_on_exceptions = struct
   [@@compact_variants] [@@deriving json, show, eq]
 
   type params = { state : state [@key "state"] [@ocaml.doc "Pause on exceptions mode."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~state : params = { state }
 
   type result = unit [@@deriving show, eq]
 
@@ -711,7 +776,9 @@ module Set_return_value = struct
   let name = "Debugger.setReturnValue"
 
   type params = { new_value : Cdp_runtime_types.call_argument [@key "newValue"] [@ocaml.doc "New return value."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~new_value : params = { new_value }
 
   type result = unit [@@deriving show, eq]
 
@@ -745,7 +812,10 @@ module Set_script_source = struct
          "If true, then `scriptSource` is allowed to change the function on top of the stack\n\
           as long as the top-most stack frame is the only activation of that function."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ~script_source ?dry_run ?allow_top_frame_editing () : params =
+    { script_id; script_source; dry_run; allow_top_frame_editing }
 
   type status =
     | Ok_ [@json.name "Ok"]
@@ -806,7 +876,9 @@ module Set_skip_all_pauses = struct
   let name = "Debugger.setSkipAllPauses"
 
   type params = { skip : bool [@key "skip"] [@ocaml.doc "New value for skip pauses state."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~skip : params = { skip }
 
   type result = unit [@@deriving show, eq]
 
@@ -831,7 +903,10 @@ module Set_variable_value = struct
     call_frame_id : Cdp_base.Debugger.Call_frame_id.t;
        [@key "callFrameId"] [@ocaml.doc "Id of callframe that holds variable."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~scope_number ~variable_name ~new_value ~call_frame_id : params =
+    { scope_number; variable_name; new_value; call_frame_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -861,7 +936,9 @@ module Step_into = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "The skipList specifies location ranges that should be skipped on step into."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?break_on_async_call ?skip_list () : params = { break_on_async_call; skip_list }
 
   type result = unit [@@deriving show, eq]
 
@@ -903,7 +980,9 @@ module Step_over = struct
           entered as if by stepInto, even when they are called (directly or\n\
           indirectly) from a call that is stepped over."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?skip_list ?enter_ranges () : params = { skip_list; enter_ranges }
 
   type result = unit [@@deriving show, eq]
 
@@ -922,7 +1001,9 @@ module Breakpoint_resolved = struct
        [@key "breakpointId"] [@ocaml.doc "Breakpoint unique identifier."]
     location : location; [@key "location"] [@ocaml.doc "Actual breakpoint location."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~breakpoint_id ~location : params = { breakpoint_id; location }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -977,7 +1058,11 @@ module Paused = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Never present, will be removed."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~call_frames ~reason ?data ?hit_breakpoints ?async_stack_trace ?async_stack_trace_id
+    ?async_call_stack_trace_id () : params =
+    { call_frames; reason; data; hit_breakpoints; async_stack_trace; async_stack_trace_id; async_call_stack_trace_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1055,7 +1140,31 @@ module Script_failed_to_parse = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "The name the embedder supplied for this script."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ~url ~start_line ~start_column ~end_line ~end_column ~execution_context_id ~hash ~build_id
+    ?execution_context_aux_data ?source_map_url ?has_source_url ?is_module ?length ?stack_trace ?code_offset
+    ?script_language ?embedder_name () : params =
+    {
+      script_id;
+      url;
+      start_line;
+      start_column;
+      end_line;
+      end_column;
+      execution_context_id;
+      hash;
+      build_id;
+      execution_context_aux_data;
+      source_map_url;
+      has_source_url;
+      is_module;
+      length;
+      stack_trace;
+      code_offset;
+      script_language;
+      embedder_name;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -1143,7 +1252,34 @@ module Script_parsed = struct
           matches this script's URL or hash. Clients that use this list can ignore the\n\
           `breakpointResolved` event. They are equivalent."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~script_id ~url ~start_line ~start_column ~end_line ~end_column ~execution_context_id ~hash ~build_id
+    ?execution_context_aux_data ?is_live_edit ?source_map_url ?has_source_url ?is_module ?length ?stack_trace
+    ?code_offset ?script_language ?debug_symbols ?embedder_name ?resolved_breakpoints () : params =
+    {
+      script_id;
+      url;
+      start_line;
+      start_column;
+      end_line;
+      end_column;
+      execution_context_id;
+      hash;
+      build_id;
+      execution_context_aux_data;
+      is_live_edit;
+      source_map_url;
+      has_source_url;
+      is_module;
+      length;
+      stack_trace;
+      code_offset;
+      script_language;
+      debug_symbols;
+      embedder_name;
+      resolved_breakpoints;
+    }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

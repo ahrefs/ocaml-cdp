@@ -10,7 +10,9 @@ module Activate_target = struct
   let name = "Target.activateTarget"
 
   type params = { target_id : Cdp_base.Target.Target_id.t [@key "targetId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id : params = { target_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -35,7 +37,9 @@ module Attach_to_target = struct
           We plan to make this the default, deprecate non-flattened mode,\n\
           and eventually retire it. See crbug.com/991325."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id ?flatten () : params = { target_id; flatten }
 
   type result = {
     session_id : Cdp_base.Target.Session_id.t; [@key "sessionId"] [@ocaml.doc "Id assigned to the session."]
@@ -64,7 +68,9 @@ module Close_target = struct
   let name = "Target.closeTarget"
 
   type params = { target_id : Cdp_base.Target.Target_id.t [@key "targetId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id : params = { target_id }
 
   type result = {
     success : bool;
@@ -92,7 +98,10 @@ module Expose_dev_tools_protocol = struct
        [@json.drop_default]
        [@ocaml.doc "If true, inherits the current root session's permissions (default: false)."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id ?binding_name ?inherit_permissions () : params =
+    { target_id; binding_name; inherit_permissions }
 
   type result = unit [@@deriving show, eq]
 
@@ -142,7 +151,11 @@ module Create_browser_context = struct
          "An optional list of origins to grant unlimited cross-origin access to.\n\
           Parts of the URL other than those constituting origin are ignored."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?dispose_on_detach ?proxy_server ?proxy_bypass_list ?origins_with_universal_network_access () : params
+      =
+    { dispose_on_detach; proxy_server; proxy_bypass_list; origins_with_universal_network_access }
 
   type result = {
     browser_context_id : Cdp_base.Browser.Browser_context_id.t;
@@ -262,7 +275,25 @@ module Create_target = struct
           unchanged (e.g., if the window was in the background, it stays there).\n\
           - If `background` is true, setting `focus` to true is not supported and will result in an error."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~url ?left ?top ?width ?height ?window_state ?browser_context_id ?enable_begin_frame_control
+    ?new_window ?background ?for_tab ?hidden ?focus () : params =
+    {
+      url;
+      left;
+      top;
+      width;
+      height;
+      window_state;
+      browser_context_id;
+      enable_begin_frame_control;
+      new_window;
+      background;
+      for_tab;
+      hidden;
+      focus;
+    }
 
   type result = { target_id : Cdp_base.Target.Target_id.t [@key "targetId"] [@ocaml.doc "The id of the page opened."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -285,7 +316,9 @@ module Detach_from_target = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "Deprecated."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?session_id ?target_id () : params = { session_id; target_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -300,7 +333,9 @@ module Dispose_browser_context = struct
   let name = "Target.disposeBrowserContext"
 
   type params = { browser_context_id : Cdp_base.Browser.Browser_context_id.t [@key "browserContextId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~browser_context_id : params = { browser_context_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -316,7 +351,9 @@ module Get_target_info = struct
   let name = "Target.getTargetInfo"
 
   type params = { target_id : Cdp_base.Target.Target_id.t option [@key "targetId"] [@option] [@json.drop_default] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?target_id () : params = { target_id }
 
   type result = { target_info : target_info [@key "targetInfo"] } [@@allow_extra_fields] [@@deriving json, show, eq]
 
@@ -339,7 +376,9 @@ module Get_targets = struct
           and target discovery is currently enabled, a filter used for target discovery\n\
           is used for consistency."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ?filter () : params = { filter }
 
   type result = { target_infos : target_info list [@key "targetInfos"] [@ocaml.doc "The list of targets."] }
   [@@allow_extra_fields] [@@deriving json, show, eq]
@@ -363,7 +402,9 @@ module Send_message_to_target = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "Deprecated."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~message ?session_id ?target_id () : params = { message; session_id; target_id }
 
   type result = unit [@@deriving show, eq]
 
@@ -404,7 +445,10 @@ module Set_auto_attach = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Only targets matching filter will be attached."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~auto_attach ~wait_for_debugger_on_start ?flatten ?filter () : params =
+    { auto_attach; wait_for_debugger_on_start; flatten; filter }
 
   type result = unit [@@deriving show, eq]
 
@@ -440,7 +484,10 @@ module Auto_attach_related = struct
        [@alert experimental "experimental in CDP, may change with Chrome"]
        [@ocaml.doc "Only targets matching filter will be attached."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id ~wait_for_debugger_on_start ?filter () : params =
+    { target_id; wait_for_debugger_on_start; filter }
 
   type result = unit [@@deriving show, eq]
 
@@ -470,7 +517,9 @@ module Set_discover_targets = struct
        [@ocaml.doc
          "Only targets matching filter will be attached. If `discover` is false,\n`filter` must be omitted or empty."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~discover ?filter () : params = { discover; filter }
 
   type result = unit [@@deriving show, eq]
 
@@ -487,7 +536,9 @@ module Set_remote_locations = struct
   let name = "Target.setRemoteLocations"
 
   type params = { locations : remote_location list [@key "locations"] [@ocaml.doc "List of remote locations."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~locations () : params = { locations }
 
   type result = unit [@@deriving show, eq]
 
@@ -503,7 +554,9 @@ module Get_dev_tools_target = struct
   let name = "Target.getDevToolsTarget"
 
   type params = { target_id : Cdp_base.Target.Target_id.t [@key "targetId"] [@ocaml.doc "Page or tab target ID."] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id : params = { target_id }
 
   type result = {
     target_id : Cdp_base.Target.Target_id.t option;
@@ -531,7 +584,9 @@ module Open_dev_tools = struct
           supported panels are elements, console, network, sources, resources,\n\
           timeline, chrome-recorder, heap-profiler, lighthouse, and security."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id ?panel_id () : params = { target_id; panel_id }
 
   type result = {
     target_id : Cdp_base.Target.Target_id.t; [@key "targetId"] [@ocaml.doc "The targetId of DevTools page target."]
@@ -553,7 +608,10 @@ module Attached_to_target = struct
     target_info : target_info; [@key "targetInfo"]
     waiting_for_debugger : bool; [@key "waitingForDebugger"]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~session_id ~target_info ~waiting_for_debugger : params =
+    { session_id; target_info; waiting_for_debugger }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -572,7 +630,9 @@ module Detached_from_target = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "Deprecated."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~session_id ?target_id () : params = { session_id; target_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -595,7 +655,9 @@ module Received_message_from_target = struct
        [@ocaml.deprecated "deprecated in CDP"]
        [@ocaml.doc "Deprecated."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~session_id ~message ?target_id () : params = { session_id; message; target_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -605,8 +667,9 @@ end
 module Target_created = struct
   let name = "Target.targetCreated"
 
-  type params = { target_info : target_info [@key "targetInfo"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { target_info : target_info [@key "targetInfo"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_info : params = { target_info }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -616,7 +679,9 @@ module Target_destroyed = struct
   let name = "Target.targetDestroyed"
 
   type params = { target_id : Cdp_base.Target.Target_id.t [@key "targetId"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id : params = { target_id }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -630,7 +695,9 @@ module Target_crashed = struct
     status : string; [@key "status"] [@ocaml.doc "Termination status type."]
     error_code : int; [@key "errorCode"] [@ocaml.doc "Termination error code."]
   }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_id ~status ~error_code : params = { target_id; status; error_code }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end
@@ -639,8 +706,9 @@ end
 module Target_info_changed = struct
   let name = "Target.targetInfoChanged"
 
-  type params = { target_info : target_info [@key "targetInfo"] }
-  [@@allow_extra_fields] [@@deriving json, show, eq, make]
+  type params = { target_info : target_info [@key "targetInfo"] } [@@allow_extra_fields] [@@deriving json, show, eq]
+
+  let make_params ~target_info : params = { target_info }
 
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
 end

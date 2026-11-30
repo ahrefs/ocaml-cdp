@@ -57,7 +57,9 @@ In a named type: parent_field naming. In a command submodule: field name only.
     mode : mode [@key "mode"];
   }
   [@@allow_extra_fields]
-  [@@deriving json, show, eq, make]
+  [@@deriving json, show, eq]
+  
+  let make_params ~mode : params = { mode }
   
   type result = unit [@@deriving show, eq]
   

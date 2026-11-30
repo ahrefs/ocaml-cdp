@@ -38,7 +38,9 @@ gets params and its wire name.
     item_id : string [@key "itemId"];
   }
   [@@allow_extra_fields]
-  [@@deriving json, show, eq, make]
+  [@@deriving json, show, eq]
+  
+  let make_params ~item_id : params = { item_id }
   
   
   type result = {
@@ -71,7 +73,9 @@ gets params and its wire name.
     item_id : string [@key "itemId"];
   }
   [@@allow_extra_fields]
-  [@@deriving json, show, eq, make]
+  [@@deriving json, show, eq]
+  
+  let make_params ~item_id : params = { item_id }
   
   let event : params Cdp_event.t = { Cdp_event.name; parse = params_of_json }
   

@@ -1,5 +1,15 @@
 # Unreleased
 
+- `cdp`: `make_params` asks for a required list as a labelled argument,
+  `~cookies`, like every other required field. It used to make every list
+  optional with a default of `[]`, so `Network.Set_cookies.make_params ()`
+  compiled and set no cookies. Breaking: 26 builders change, 2 of them
+  stable commands (`Network.Set_cookies ~cookies`,
+  `Dom.Set_file_input_files ~files`); the others are experimental commands
+  and event params. Pass `~cookies:[]` to keep the old behaviour. The
+  builders are now written by cdp-gen instead of `[@@deriving make]`, so a
+  library built from generated code no longer needs `ppx_deriving.make`.
+
 - `cdp`: `Cdp.Json.hex_value` and `Cdp.Json.unicode_escape_at` are now
   `parse_hex_digit` and `read_unicode_escape_at`. They are helpers of the
   surrogate repair; nothing else changed.

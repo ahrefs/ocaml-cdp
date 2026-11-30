@@ -55,14 +55,26 @@ type hoisted_enum = {
   values : string list;
 }
 
+type argument_kind =
+  | Required
+  | Required_list
+  | Optional
+
+type builder_argument = {
+  label : string;
+  kind : argument_kind;
+}
+
 type rendered_field = {
   line : string;
   hoisted_enum : hoisted_enum option;
+  argument : builder_argument;
 }
 
 type record_decls = {
   hoisted : hoisted_enum list; (* printed before the record *)
   record : Decl.t;
+  arguments : builder_argument list; (* in field order *)
 }
 
 let decls_of_hoisted hoisted = List.map (fun (enum : hoisted_enum) -> enum.decl) hoisted
@@ -95,12 +107,20 @@ let make_record_decl ~type_index ~domain ~type_name ~attrs ~hoist_name (fields :
     in
     let attributes = Attributes.render_field ~description:property.description ~flags:property.flags in
     let label = Naming.sanitize_lower property.name in
-    { line = Printf.sprintf "  %s : %s%s%s;" label ocaml_type wire_attrs attributes; hoisted_enum }
+    let kind =
+      match property.optional, property.shape with
+      | true, _any_shape -> Optional
+      | false, (Typed (Array _) | Enum (Array _)) -> Required_list
+      | false, (Typed (Primitive _ | Binary | Any | Ref _) | Enum (Scalar _)) -> Required
+    in
+    let argument = { label; kind } in
+    { line = Printf.sprintf "  %s : %s%s%s;" label ocaml_type wire_attrs attributes; hoisted_enum; argument }
   in
   let rendered = List.map render_field fields in
   let lines = List.map (fun field -> field.line) rendered in
   {
     hoisted = List.filter_map (fun field -> field.hoisted_enum) rendered;
+    arguments = List.map (fun field -> field.argument) rendered;
     record =
       {
         name = type_name;
@@ -143,7 +163,9 @@ let collect_named_type_decls ~type_index ~domain (type_def : Model.Type_def.t) =
   | Record fields ->
     let hoist_name = Hoisted_name.get_name_for_type_field ~type_id:type_def.id in
     let field_list = Non_empty_list.to_list fields in
-    let { hoisted; record } = make_record_decl ~type_index ~domain ~type_name ~attrs ~hoist_name field_list in
+    let { hoisted; record; arguments = _ } =
+      make_record_decl ~type_index ~domain ~type_name ~attrs ~hoist_name field_list
+    in
     let hoisted_codecs = List.map (codec_of_hoisted_enum ~owner:label ~module_path) hoisted in
     { decls = decls_of_hoisted hoisted @ [ record ]; codecs = codec :: hoisted_codecs }
   | Enum_list values ->
@@ -253,20 +275,46 @@ let emit_types_file ~revision ~type_index (domain : Model.Domain.t) =
   { contents = String.concat "" (file_opening @ reexports @ [ "\n"; type_chain ]); codecs }
 
 (* A params or result record inside a command / event module.
-   - hoisted enums first, in their own group: `make` cannot derive on variants
-   - then the record with its own deriving list *)
+   - hoisted enums first, in their own group
+   - then the record, and for params the make_params builder *)
 type block = {
   text : string;
   type_names : string list; (* for the duplicate check across params and result *)
   block_codecs : Model.Codec.t list;
 }
 
-let render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name ~make fields =
-  let { hoisted; record } = make_record_decl ~type_index ~domain ~type_name ~attrs:"" ~hoist_name fields in
-  let record_deriving = if make then "json, show, eq, make" else "json, show, eq" in
+(* let make_params ~name ~tags ?limit () : params = { name; tags; limit } *)
+let render_builder ~type_name (arguments : builder_argument list) =
+  let render_argument { label; kind } =
+    match kind with
+    | Required | Required_list -> "~" ^ label
+    | Optional -> "?" ^ label
+  in
+  let takes_unit_argument { label = _; kind } =
+    match kind with
+    | Required -> false
+    | Required_list | Optional -> true
+  in
+  let takes_unit = List.exists takes_unit_argument arguments in
+  let parameters = arguments |> List.map render_argument |> String.concat " " in
+  let record_fields_text = arguments |> List.map (fun { label; kind = _ } -> label) |> String.concat "; " in
+  let unit_parameter =
+    match takes_unit with
+    | false -> ""
+    | true -> " ()"
+  in
+  Printf.sprintf "let make_%s %s%s : %s = { %s }\n" type_name parameters unit_parameter type_name record_fields_text
+
+let render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name ~with_builder fields =
+  let { hoisted; record; arguments } = make_record_decl ~type_index ~domain ~type_name ~attrs:"" ~hoist_name fields in
   let hoisted_decls = decls_of_hoisted hoisted in
   let hoisted_text = render_chain ~deriving:"json, show, eq" hoisted_decls in
-  let record_text = render_chain ~deriving:record_deriving [ record ] in
+  let builder_text =
+    match with_builder with
+    | false -> ""
+    | true -> "\n" ^ render_builder ~type_name arguments
+  in
+  let record_text = render_chain ~deriving:"json, show, eq" [ record ] ^ builder_text in
   let record_codec =
     {
       Model.Codec.label = Printf.sprintf "%s.%s" item_label type_name;
@@ -304,7 +352,8 @@ let render_params_block ~type_index ~domain ~hoist_name ~item_label ~item_path (
     { text = ""; type_names = []; block_codecs = [] }
   | Event { Model.Event.name = _; params; description = _; flags = _ }
   | Command { Model.Command.name = _; params; returns = _; description = _; flags = _ } ->
-    render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name:"params" ~make:true params
+    render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name:"params" ~with_builder:true
+      params
 
 (* The typed seam a transport uses.
    - event: the value it subscribes with
@@ -322,8 +371,8 @@ let render_returns_block ~type_index ~domain ~hoist_name ~item_label ~item_path 
       match command.returns with
       | [] -> render_unit_block "result"
       | fields ->
-        render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name:"result" ~make:false
-          fields
+        render_record_block ~type_index ~domain ~hoist_name ~item_label ~item_path ~type_name:"result"
+          ~with_builder:false fields
     in
     let command_text =
       match command.params with
