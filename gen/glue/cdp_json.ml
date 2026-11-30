@@ -58,6 +58,14 @@ let equal_number : number -> number -> bool = Float.equal
 let pp_number fmt (value : number) = Format.pp_print_float fmt value
 let show_number (value : number) : string = Float.to_string value
 
+(** opened by generated files: a present null goes to the field's decoder, [{"value":null}] gives [Some `Null] *)
+module Optional_fields = struct
+  let option_of_json value_of_json (json : t) =
+    match value_of_json json with
+    | value -> Some value
+    | exception Jsonkit.Of_json_error _refuses_null when equal json `Null -> None
+end
+
 (** Payload of catch-all [Other] constructors: an enum value this protocol revision does not know. [tag] is the raw wire
     string. Same type as [Jsonkit.unknown_variant_case], re-exported under a name the derive layer can find helpers for.
 *)

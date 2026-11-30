@@ -3,6 +3,7 @@
 [@@@ocaml.doc "Supports additional targets discovery and allows to attach to them."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Target_id = Cdp_base.Target.Target_id
 

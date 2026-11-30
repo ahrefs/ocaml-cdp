@@ -3,6 +3,7 @@
 [@@@ocaml.doc "Actions and events related to the inspected page belong to the page domain."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Frame_id = Cdp_base.Page.Frame_id [@@ocaml.doc "Unique frame identifier."]
 

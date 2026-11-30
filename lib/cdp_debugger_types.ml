@@ -5,6 +5,7 @@
  breakpoints, stepping through execution, exploring stack traces, etc."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Breakpoint_id = Cdp_base.Debugger.Breakpoint_id [@@ocaml.doc "Breakpoint identifier."]
 

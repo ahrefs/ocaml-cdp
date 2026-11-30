@@ -6,6 +6,7 @@
 
 include Cdp_debugger_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Continue_to_location = struct
   let name = "Debugger.continueToLocation"

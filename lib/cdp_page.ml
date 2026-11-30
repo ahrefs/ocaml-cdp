@@ -4,6 +4,7 @@
 
 include Cdp_page_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Add_script_to_evaluate_on_load = struct
   let name = "Page.addScriptToEvaluateOnLoad"

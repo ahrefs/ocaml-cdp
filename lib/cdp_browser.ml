@@ -4,6 +4,7 @@
 
 include Cdp_browser_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Set_permission = struct
   let name = "Browser.setPermission"

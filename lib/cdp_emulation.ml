@@ -4,6 +4,7 @@
 
 include Cdp_emulation_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Can_emulate = struct
   let name = "Emulation.canEmulate"

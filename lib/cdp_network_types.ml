@@ -5,6 +5,7 @@
  file, data and other requests and responses, their headers, bodies, timing, etc."]
 
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Loader_id = Cdp_base.Network.Loader_id [@@ocaml.doc "Unique loader identifier."]
 

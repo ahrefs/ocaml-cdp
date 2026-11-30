@@ -9,6 +9,7 @@
 
 include Cdp_runtime_types
 open Jsonkit.Primitives
+open Cdp_json.Optional_fields
 
 module Await_promise = struct
   let name = "Runtime.awaitPromise"
