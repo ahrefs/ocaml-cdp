@@ -1,10 +1,10 @@
 ; opt-in: needs a local Chrome. Run with `make test-browser` (alias @browser),
 ; deliberately NOT part of @runtest.
 
-(executable
- (name test_browser)
- (modules test_browser)
- (libraries cdp cdp_lwt lwt lwt.unix yojson)
+(executables
+ (names test_calls test_launch test_connect test_crash)
+ (modules browser_helpers test_calls test_launch test_connect test_crash)
+ (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
 
@@ -12,4 +12,22 @@
  (alias browser)
  (package cdp-lwt)
  (action
-  (run ./test_browser.exe)))
+  (run ./test_calls.exe)))
+
+(rule
+ (alias browser)
+ (package cdp-lwt)
+ (action
+  (run ./test_launch.exe)))
+
+(rule
+ (alias browser)
+ (package cdp-lwt)
+ (action
+  (run ./test_connect.exe)))
+
+(rule
+ (alias browser)
+ (package cdp-lwt)
+ (action
+  (run ./test_crash.exe)))

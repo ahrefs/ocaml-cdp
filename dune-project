@@ -86,4 +86,5 @@
    (>= "5.9"))
   (yojson
    (>= "3.0.0"))
-  (base64 :with-test)))
+  (base64 :with-test)
+  (alcotest-lwt :with-test)))
