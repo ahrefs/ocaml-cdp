@@ -92,7 +92,7 @@ let handle_event connection ~name ~params ~session =
   let matches waiter =
     match waiter.wanted_session with
     | None -> true
-    | Some wanted -> Some wanted = session
+    | Some wanted -> Option.equal String.equal (Some wanted) session
   in
   let all_waiters = Hashtbl.find_all connection.event_waiters name in
   match List.exists matches all_waiters with
@@ -280,8 +280,9 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
     then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. *)
 let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t =
-  if is_closed connection then Lwt.fail Connection_closed
-  else begin
+  match is_closed connection with
+  | true -> Lwt.fail Connection_closed
+  | false ->
     let params_promise, resolve_params = Lwt.task () in
     let waiter =
       {
@@ -298,7 +299,6 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     Hashtbl.add connection.event_waiters event.Cdp.Event.name waiter;
     Lwt.on_cancel params_promise (fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter);
     params_promise
-  end
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called
     or the connection closes. Payloads that fail to parse are skipped. On a closed connection this is a no-op — the
