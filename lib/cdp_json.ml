@@ -181,50 +181,90 @@ let repair_all_surrogates raw =
   copy_from 0;
   Buffer.contents buf
 
-(* true when [ and { nest more than limit deep in raw JSON text; brackets in strings and comments do not count *)
-let is_nested_deeper_than ~limit raw =
+type surrogate_half =
+  | High_half
+  | Low_half
+  | Not_surrogate
+
+type pre_parse_scan =
+  | Too_deep (* [ and { nest deeper than the limit; the scan stopped there *)
+  | Fits of { has_lone_surrogate : bool (* a \uD800-\uDFFF escape in a string that is not half of a pair *) }
+
+(* finds whether [ and { nest deeper than depth_limit and whether a string holds a lone surrogate escape; strings
+   and comments hold no brackets *)
+let scan_before_parsing ~depth_limit raw =
   let length = String.length raw in
   let is_at position character = position < length && Char.equal raw.[position] character in
-  let rec scan_outside ~position ~depth =
+  let is_hex_digit_in position digits = position < length && String.contains digits raw.[position] in
+  let any_hex_digit = "0123456789abcdefABCDEF" in
+  (* which half of a pair a \uXXXX escape at position is, all four hex digits checked *)
+  let find_surrogate_half position =
+    match
+      is_at (position + 1) 'u'
+      && is_hex_digit_in (position + 2) "dD"
+      && is_hex_digit_in (position + 4) any_hex_digit
+      && is_hex_digit_in (position + 5) any_hex_digit
+    with
+    | false -> Not_surrogate
+    | true ->
+    match is_hex_digit_in (position + 3) "89abAB", is_hex_digit_in (position + 3) "cdefCDEF" with
+    | true, _low -> High_half
+    | false, true -> Low_half
+    | false, false -> Not_surrogate
+  in
+  let is_low_half_at position =
+    match find_surrogate_half position with
+    | Low_half -> true
+    | High_half | Not_surrogate -> false
+  in
+  let rec scan_outside ~position ~depth ~has_lone_surrogate =
     match position >= length with
-    | true -> false
+    | true -> Fits { has_lone_surrogate }
     | false ->
     match raw.[position] with
-    | '"' -> scan_string ~position:(position + 1) ~depth
-    | '/' when is_at (position + 1) '/' -> scan_line_comment ~position:(position + 2) ~depth
-    | '/' when is_at (position + 1) '*' -> scan_block_comment ~position:(position + 2) ~depth
+    | '"' -> scan_string ~position:(position + 1) ~depth ~has_lone_surrogate
+    | ']' | '}' -> scan_outside ~position:(position + 1) ~depth:(depth - 1) ~has_lone_surrogate
+    | '/' when is_at (position + 1) '/' -> scan_line_comment ~position:(position + 2) ~depth ~has_lone_surrogate
+    | '/' when is_at (position + 1) '*' -> scan_block_comment ~position:(position + 2) ~depth ~has_lone_surrogate
     | '[' | '{' ->
-      (match depth >= limit with
-      | true -> true
-      | false -> scan_outside ~position:(position + 1) ~depth:(depth + 1))
-    | ']' | '}' -> scan_outside ~position:(position + 1) ~depth:(depth - 1)
-    | _other -> scan_outside ~position:(position + 1) ~depth
-  and scan_string ~position ~depth =
+      (match depth >= depth_limit with
+      | true -> Too_deep
+      | false -> scan_outside ~position:(position + 1) ~depth:(depth + 1) ~has_lone_surrogate)
+    | _other -> scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate
+  and scan_string ~position ~depth ~has_lone_surrogate =
     match position >= length with
-    | true -> false
+    | true -> Fits { has_lone_surrogate }
     | false ->
     match raw.[position] with
-    | '\\' -> scan_string ~position:(position + 2) ~depth
-    | '"' -> scan_outside ~position:(position + 1) ~depth
-    | _inside_string -> scan_string ~position:(position + 1) ~depth
-  and scan_line_comment ~position ~depth =
+    | '"' -> scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate
+    | '\\' ->
+      (match find_surrogate_half position with
+      | Not_surrogate -> scan_string ~position:(position + 2) ~depth ~has_lone_surrogate
+      | Low_half -> scan_string ~position:(position + 6) ~depth ~has_lone_surrogate:true
+      | High_half ->
+      match is_at (position + 6) '\\' && is_low_half_at (position + 6) with
+      | true -> scan_string ~position:(position + 12) ~depth ~has_lone_surrogate
+      | false -> scan_string ~position:(position + 6) ~depth ~has_lone_surrogate:true)
+    | _inside_string -> scan_string ~position:(position + 1) ~depth ~has_lone_surrogate
+  and scan_line_comment ~position ~depth ~has_lone_surrogate =
     match String.index_from_opt raw position '\n' with
-    | None -> false
-    | Some line_end -> scan_outside ~position:(line_end + 1) ~depth
-  and scan_block_comment ~position ~depth =
+    | None -> Fits { has_lone_surrogate }
+    | Some line_end -> scan_outside ~position:(line_end + 1) ~depth ~has_lone_surrogate
+  and scan_block_comment ~position ~depth ~has_lone_surrogate =
     match position + 1 >= length with
-    | true -> false
+    | true -> Fits { has_lone_surrogate }
     | false ->
     match is_at position '*' && is_at (position + 1) '/' with
-    | true -> scan_outside ~position:(position + 2) ~depth
-    | false -> scan_block_comment ~position:(position + 1) ~depth
+    | true -> scan_outside ~position:(position + 2) ~depth ~has_lone_surrogate
+    | false -> scan_block_comment ~position:(position + 1) ~depth ~has_lone_surrogate
   in
-  scan_outside ~position:0 ~depth:0
+  scan_outside ~position:0 ~depth:0 ~has_lone_surrogate:false
 
 (** Chrome escapes every non-ASCII UTF-16 code unit as [\uXXXX] without checking surrogate pairing, and JavaScript
     strings may hold unpaired surrogates (an emoji cut in half by [substring], a truncated title). A lone HIGH surrogate
     makes a strict parser reject the whole message; a lone LOW surrogate is worse — Yojson accepts it and produces
-    invalid UTF-8 bytes. So this must run BEFORE parsing, on every message: it replaces each unpaired surrogate escape
+    invalid UTF-8 bytes. So [Envelope.parse_string] repairs before parsing when [scan_before_parsing] finds one; this
+    is the stand-alone version for other callers: it replaces each unpaired surrogate escape
     with [�] (the replacement character). Literal text like [\\ud800] (an escaped backslash) is left untouched, and
     input without surrogate escapes is returned as-is, without a copy. *)
 let repair_lone_surrogates raw =

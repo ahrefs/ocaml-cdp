@@ -104,24 +104,25 @@ let max_nesting_depth = 10_000
 
 let parse_string raw : (incoming, string) result =
   let nested_too_deeply = Error "cdp: message is nested too deeply" in
-  (* text no longer than the limit cannot nest deeper than it *)
-  match String.length raw > max_nesting_depth && Cdp_json.is_nested_deeper_than ~limit:max_nesting_depth raw with
-  | true -> nested_too_deeply
-  | false ->
-    let read_and_classify () =
-      let repaired = Cdp_json.repair_lone_surrogates raw in
-      let parsed =
-        match Yojson.Basic.from_string repaired with
-        | json -> Ok json
-        | exception Yojson.Json_error _strict_parser_rejected ->
-        (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
-        match Yojson.Safe.from_string repaired with
-        | json -> Ok (Cdp_json.basic_of_safe json)
-        | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
-      in
-      Result.bind parsed parse
+  let read_and_classify repaired =
+    let parsed =
+      match Yojson.Basic.from_string repaired with
+      | json -> Ok json
+      | exception Yojson.Json_error _strict_parser_rejected ->
+      (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
+      match Yojson.Safe.from_string repaired with
+      | json -> Ok (Cdp_json.basic_of_safe json)
+      | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
     in
-    (* a small stack can still overflow below the limit; reading, checking and printing all recurse *)
-    (match read_and_classify () with
+    Result.bind parsed parse
+  in
+  (* a small stack can still overflow below the limit; reading, checking and printing all recurse *)
+  let read_and_classify_guarded repaired =
+    match read_and_classify repaired with
     | result -> result
-    | exception Stack_overflow -> nested_too_deeply)
+    | exception Stack_overflow -> nested_too_deeply
+  in
+  match Cdp_json.scan_before_parsing ~depth_limit:max_nesting_depth raw with
+  | Too_deep -> nested_too_deeply
+  | Fits { has_lone_surrogate = false } -> read_and_classify_guarded raw
+  | Fits { has_lone_surrogate = true } -> raw |> Cdp_json.repair_all_surrogates |> read_and_classify_guarded

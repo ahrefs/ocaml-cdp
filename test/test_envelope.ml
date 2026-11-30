@@ -128,7 +128,11 @@ let () =
   pass "a reply with a broken error is a Malformed_response for its call, not dropped"
 
 let () =
-  let is_deeper_than_2 raw = Cdp_json.is_nested_deeper_than ~limit:2 raw in
+  let is_deeper_than_2 raw =
+    match Cdp_json.scan_before_parsing ~depth_limit:2 raw with
+    | Too_deep -> true
+    | Fits { has_lone_surrogate = _ } -> false
+  in
   assert (not (is_deeper_than_2 {|[[1]]|}));
   assert (is_deeper_than_2 {|[[[1]]]|});
   assert (is_deeper_than_2 {|{"a":{"b":[1]}}|});
@@ -139,6 +143,42 @@ let () =
   assert (is_deeper_than_2 "// \"\n[[[1]]]");
   assert (is_deeper_than_2 "/* ]]] */ [[[1]]]");
   pass "the nesting scan counts brackets only outside strings and comments"
+
+let () =
+  let has_lone_surrogate raw =
+    match Cdp_json.scan_before_parsing ~depth_limit:10 raw with
+    | Too_deep -> failwith "these texts are shallow"
+    | Fits { has_lone_surrogate } -> has_lone_surrogate
+  in
+  assert (has_lone_surrogate {|["\ud83d"]|});
+  assert (has_lone_surrogate {|["ok","\uDC00"]|});
+  assert (has_lone_surrogate {|["\ude00\ud83d"]|});
+  assert (not (has_lone_surrogate {|["\ud83d\ude00"]|}));
+  assert (not (has_lone_surrogate {|["\uD83D\uDE00 and \ud83c\udf89"]|}));
+  assert (not (has_lone_surrogate {|["\\ud83d"]|}));
+  assert (not (has_lone_surrogate {|["\u00e9"]|}));
+  assert (not (has_lone_surrogate {|["plain"]|}));
+  assert (not (has_lone_surrogate {|/* "\ud83d" */ []|}));
+  assert (has_lone_surrogate {|["\ud83d\udc"]|});
+  let is_deeper_than_1 raw =
+    match Cdp_json.scan_before_parsing ~depth_limit:1 raw with
+    | Too_deep -> true
+    | Fits { has_lone_surrogate = _ } -> false
+  in
+  assert (not (is_deeper_than_1 {|["\ud83d\udc","[[["]|}));
+  let expect_repaired ~padding ~escape =
+    let raw = Printf.sprintf {|{"method":"Demo.ping","params":{"pad":"%s","title":"%s half"}}|} padding escape in
+    match Cdp.Envelope.parse_string raw with
+    | Ok (Event { name = "Demo.ping"; params = `Assoc [ _pad; ("title", `String title) ]; session = None }) ->
+      assert (String.equal title "\u{FFFD} half")
+    | _other -> failwith ("half an emoji must arrive repaired: " ^ escape)
+  in
+  List.iter
+    (fun padding ->
+      expect_repaired ~padding ~escape:{|\ud83d|};
+      expect_repaired ~padding ~escape:{|\udc00|})
+    [ ""; String.make 20_000 'A' ];
+  pass "one scan also notices surrogate escapes in strings; short and long messages are repaired alike"
 
 let () =
   let make_nested_arrays depth = String.make depth '[' ^ String.make depth ']' in
