@@ -66,6 +66,43 @@ let () =
   | _unexpected -> assert false);
   pass "a lone low surrogate parses into invalid utf-8 unless repaired first";
 
+  (* neighbours of a lone half: only the lone half is replaced, everything around it survives *)
+  let high_then_ordinary = quoted (high ^ esc 0x41) in
+  let high_then_cut_low = "\"" ^ high ^ "\\udc" in
+  let low_then_high = quoted (low ^ high) in
+  let escaped_backslash_then_high = quoted ("\\\\" ^ high) in
+  let cut_escape_at_end = "\"x\\ud8" in
+  assert (repair high_then_ordinary = quoted (replacement ^ esc 0x41));
+  assert (repair high_then_cut_low = "\"" ^ replacement ^ "\\udc");
+  assert (repair low_then_high = quoted (replacement ^ replacement));
+  assert (repair escaped_backslash_then_high = quoted ("\\\\" ^ replacement));
+  assert (repair cut_escape_at_end = cut_escape_at_end);
+  pass "a lone half next to an ordinary escape, a cut half, a reversed pair or an escaped backslash is replaced alone";
+
+  (* the scan before parsing flags a lone half exactly when the repair changes the text *)
+  let has_lone_surrogate raw =
+    match Cdp_json.scan_before_parsing ~depth_limit:10 raw with
+    | Too_deep -> failwith "these texts are shallow"
+    | Fits { has_lone_surrogate } -> has_lone_surrogate
+  in
+  List.iter
+    (fun raw -> assert (Bool.equal (has_lone_surrogate raw) (not (String.equal (repair raw) raw))))
+    [
+      high_then_ordinary;
+      high_then_cut_low;
+      low_then_high;
+      escaped_backslash_then_high;
+      cut_escape_at_end;
+      quoted (high ^ low);
+      quoted "\\uD83D\\uDE00";
+      quoted low;
+      "\"x" ^ high;
+      quoted (high ^ high ^ "x");
+      quoted "literal \\\\ud83d text";
+      quoted (esc 0x4e2d);
+    ];
+  pass "the pre-parse scan and the repair agree on which texts hold a lone surrogate";
+
   (* clean input comes back without a copy — the repair is free to run on
      every message *)
   let untouched = {|{"id":1,"result":{"value":"plain"}}|} in

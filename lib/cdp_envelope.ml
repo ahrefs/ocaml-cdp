@@ -99,17 +99,30 @@ let parse (json : Cdp_json.t) : (incoming, string) result =
   | _not_a_valid_message -> Error ("cdp: message is not a valid response or event: " ^ Cdp_json.show json)
 
 (* raw websocket text to a message, Chrome's JSON quirks repaired first; a transport needs only this *)
+(* Chromium's own JSON reader stops at 200 levels *)
+let max_nesting_depth = 10_000
+
 let parse_string raw : (incoming, string) result =
-  let repaired = Cdp_json.repair_lone_surrogates raw in
-  let parsed =
-    match Yojson.Basic.from_string repaired with
-    | json -> Ok json
-    | exception Yojson.Json_error _strict_parser_rejected ->
-    (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
-    match Yojson.Safe.from_string repaired with
-    | json -> Ok (Cdp_json.basic_of_safe json)
-    | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
+  let nested_too_deeply = Error "cdp: message is nested too deeply" in
+  let read_and_classify repaired =
+    let parsed =
+      match Yojson.Basic.from_string repaired with
+      | json -> Ok json
+      | exception Yojson.Json_error _strict_parser_rejected ->
+      (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
+      match Yojson.Safe.from_string repaired with
+      | json -> Ok (Cdp_json.basic_of_safe json)
+      | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
+    in
+    Result.bind parsed parse
   in
-  match parsed with
-  | Error reason -> Error reason
-  | Ok json -> parse json
+  (* a small stack can still overflow below the limit; reading, checking and printing all recurse *)
+  let read_and_classify_guarded repaired =
+    match read_and_classify repaired with
+    | result -> result
+    | exception Stack_overflow -> nested_too_deeply
+  in
+  match Cdp_json.scan_before_parsing ~depth_limit:max_nesting_depth raw with
+  | Too_deep -> nested_too_deeply
+  | Fits { has_lone_surrogate = false } -> read_and_classify_guarded raw
+  | Fits { has_lone_surrogate = true } -> raw |> Cdp_json.repair_all_surrogates |> read_and_classify_guarded
