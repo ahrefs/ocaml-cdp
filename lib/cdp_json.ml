@@ -15,8 +15,29 @@ type t = Jsonkit.t
 let of_json (json : Jsonkit.t) : t = json
 let to_json (value : t) : Jsonkit.t = value
 
-(* derive layer for [Cdp_json.t] fields: [@@deriving show, eq] looks these up *)
-let equal : t -> t -> bool = Yojson.Basic.equal
+(* [@@deriving eq] uses this: like Yojson's equal, but nan equals nan; object keys in any order *)
+let rec equal (left : t) (right : t) =
+  match left, right with
+  | `Null, `Null -> true
+  | `Bool left_bool, `Bool right_bool -> Bool.equal left_bool right_bool
+  | `Int left_int, `Int right_int -> Int.equal left_int right_int
+  | `Float left_number, `Float right_number -> Float.equal left_number right_number
+  | `String left_string, `String right_string -> String.equal left_string right_string
+  | `List left_items, `List right_items -> List.equal equal left_items right_items
+  | `Assoc left_fields, `Assoc right_fields -> equal_fields left_fields right_fields
+  | (`Null | `Bool _ | `Int _ | `Float _ | `String _ | `List _ | `Assoc _), _different_kind -> false
+
+(* a key that repeats keeps its order *)
+and equal_fields left_fields right_fields =
+  let sort_by_key fields =
+    List.stable_sort (fun (left_key, _) (right_key, _) -> String.compare left_key right_key) fields
+  in
+  let equal_field (left_key, left_value) (right_key, right_value) =
+    String.equal left_key right_key && equal left_value right_value
+  in
+  let sorted_left_fields = left_fields |> sort_by_key in
+  let sorted_right_fields = right_fields |> sort_by_key in
+  List.equal equal_field sorted_left_fields sorted_right_fields
 
 (* "nan", "inf" or "-inf"; Float.to_string can write "-nan" *)
 let describe_non_finite number =
@@ -79,8 +100,7 @@ let equal_unknown (left : unknown) (right : unknown) : bool =
   &&
   match left.payload, right.payload with
   | None, None -> true
-  | Some left_items, Some right_items ->
-    (try List.for_all2 equal left_items right_items with Invalid_argument _uneven_lengths -> false)
+  | Some left_items, Some right_items -> List.equal equal left_items right_items
   | None, Some _ | Some _, None -> false
 
 let show_unknown (case : unknown) : string = Printf.sprintf "Unknown %S" case.tag

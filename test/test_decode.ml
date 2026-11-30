@@ -215,4 +215,22 @@ let () =
   assert (argument |> Cdp.Runtime.call_argument_to_json |> Yojson.Basic.to_string = {|{"value":null}|});
   pass "a CallArgument with a null value writes the null back"
 
+let () =
+  assert (Cdp.Json.equal (`Float Float.nan) (`Float Float.nan));
+  assert (Cdp.Json.equal (`Float 0.) (`Float (-0.)));
+  assert (Cdp.Json.equal (`Assoc [ "a", `Int 1; "b", `Int 2 ]) (`Assoc [ "b", `Int 2; "a", `Int 1 ]));
+  assert (Cdp.Json.equal (`List [ `Assoc [ "x", `Float Float.nan ] ]) (`List [ `Assoc [ "x", `Float Float.nan ] ]));
+  assert (not (Cdp.Json.equal (`Int 1) (`Float 1.)));
+  assert (not (Cdp.Json.equal (`Float 1.) (`Float 2.)));
+  assert (not (Cdp.Json.equal (`Float Float.nan) (`Float 1.)));
+  assert (not (Cdp.Json.equal (`Assoc [ "a", `Int 1 ]) (`Assoc [ "b", `Int 1 ])));
+  assert (not (Cdp.Json.equal (`Assoc [ "a", `Int 1 ]) (`Assoc [ "a", `Int 1; "b", `Int 2 ])));
+  assert (not (Cdp.Json.equal (`List [ `Int 1 ]) (`List [ `Int 1; `Int 2 ])));
+  let remote =
+    Yojson.Basic.from_string {|{"type":"number","description":"NaN"}|} |> Cdp.Runtime.remote_object_of_json
+  in
+  let remote_with_nan = { remote with value = Some (`Float Float.nan) } in
+  assert (Cdp.Runtime.equal_remote_object remote_with_nan remote_with_nan);
+  pass "Json.equal: nan equals nan, keys in any order, Int 1 is not Float 1"
+
 let () = print_endline "all tests passed"

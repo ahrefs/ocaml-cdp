@@ -104,7 +104,8 @@ let max_nesting_depth = 10_000
 
 let parse_string raw : (incoming, string) result =
   let nested_too_deeply = Error "cdp: message is nested too deeply" in
-  match Cdp_json.is_nested_deeper_than ~limit:max_nesting_depth raw with
+  (* text no longer than the limit cannot nest deeper than it *)
+  match String.length raw > max_nesting_depth && Cdp_json.is_nested_deeper_than ~limit:max_nesting_depth raw with
   | true -> nested_too_deeply
   | false ->
     let read_and_classify () =

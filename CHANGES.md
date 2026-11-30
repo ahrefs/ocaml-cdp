@@ -1,5 +1,11 @@
 # Unreleased
 
+- `cdp`: `Cdp.Json.equal`, and so every derived `equal` on a raw JSON field,
+  compares numbers with `Float.equal`: `nan` equals `nan` (it did not), and
+  `0.` still equals `-0.`. A value now always equals itself, as typed number
+  fields already did. Object keys still compare in any order; a key that
+  appears twice keeps its order, as in yojson.
+
 - `cdp`: `Envelope.parse_string` returns `Error "cdp: message is nested too
   deeply"` for text whose arrays and objects nest more than
   `Envelope.max_nesting_depth` (10,000) levels, checked before parsing, and
