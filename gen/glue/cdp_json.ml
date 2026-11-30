@@ -76,8 +76,14 @@ let number_to_json (value : number) : t =
   | false -> `Null
 
 let equal_number : number -> number -> bool = Float.equal
-let pp_number fmt (value : number) = Format.pp_print_float fmt value
-let show_number (value : number) : string = Float.to_string value
+
+(* "nan", "inf" or "-inf" for the non-finite ones, whatever sign bit the nan carries *)
+let show_number (value : number) : string =
+  match Float.is_finite value with
+  | true -> Float.to_string value
+  | false -> describe_non_finite value
+
+let pp_number fmt (value : number) = Format.pp_print_string fmt (show_number value)
 
 (** opened by generated files: a present null goes to the field's decoder, [{"value":null}] gives [Some `Null] *)
 module Optional_fields = struct

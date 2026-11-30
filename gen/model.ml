@@ -123,7 +123,7 @@ module Primitive = struct
         conversion = "float";
         equal_module = "Float";
         codec = "Cdp_json.number";
-        show_expression = "string_of_float value";
+        show_expression = "Cdp_json.show_number value";
       }
     | Boolean ->
       {

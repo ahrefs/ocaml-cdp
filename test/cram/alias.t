@@ -62,7 +62,7 @@ A string alias gets of_string/to_string; a number alias gets of_float/to_float.
     let to_float value = value
     let equal = Float.equal
     let compare = Float.compare
-    let show (value : t) = string_of_float value
+    let show (value : t) = Cdp_json.show_number value
     let pp fmt value = Format.pp_print_string fmt (show value)
     let of_json = Cdp_json.number_of_json
     let to_json = Cdp_json.number_to_json

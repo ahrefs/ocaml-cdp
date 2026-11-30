@@ -1,5 +1,10 @@
 # Unreleased
 
+- `cdp`: the derived `show` and `pp` of number fields and of number aliases
+  such as `Network.Monotonic_time` print a NaN as `nan` whatever its sign
+  bit, the same words `Cdp.Json.show` uses. A NaN from `0. /. 0.` used to
+  print as `-nan` on x86.
+
 - `cdp`: `Cdp.Json.equal`, and so every derived `equal` on a raw JSON field,
   compares numbers with `Float.equal`: `nan` equals `nan` (it did not), and
   `0.` still equals `-0.`. A value now always equals itself, as typed number

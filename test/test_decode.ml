@@ -233,4 +233,31 @@ let () =
   assert (Cdp.Runtime.equal_remote_object remote_with_nan remote_with_nan);
   pass "Json.equal: nan equals nan, keys in any order, Int 1 is not Float 1"
 
+let () =
+  let negative_nan = Float.neg Float.nan in
+  assert (Float.sign_bit negative_nan);
+  let print_with_pp value = Format.asprintf "%a" Cdp_json.pp_number value in
+  assert (String.equal (Cdp_json.show_number negative_nan) "nan");
+  assert (String.equal (Cdp_json.show_number Float.nan) "nan");
+  assert (String.equal (Cdp_json.show_number Float.infinity) "inf");
+  assert (String.equal (Cdp_json.show_number Float.neg_infinity) "-inf");
+  assert (String.equal (Cdp_json.show_number 1.5) "1.5");
+  assert (String.equal (print_with_pp negative_nan) "nan");
+  assert (String.equal (print_with_pp Float.neg_infinity) "-inf");
+  let time = Cdp.Network.Monotonic_time.of_float negative_nan in
+  assert (String.equal (Cdp.Network.Monotonic_time.show time) "nan");
+  let resource =
+    Yojson.Basic.from_string {|{"url":"u","type":"Stylesheet","mimeType":"text/css"}|}
+    |> Cdp.Page.frame_resource_of_json
+  in
+  let shown = Cdp.Page.show_frame_resource { resource with content_size = Some negative_nan } in
+  let contains_text text part =
+    let part_length = String.length part in
+    List.init (String.length text - part_length + 1) (fun start -> String.sub text start part_length)
+    |> List.exists (String.equal part)
+  in
+  assert (contains_text shown "nan");
+  assert (not (contains_text shown "-nan"));
+  pass "number fields and number aliases print nan, inf and -inf, whatever the sign bit"
+
 let () = print_endline "all tests passed"
