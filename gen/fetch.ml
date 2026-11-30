@@ -16,7 +16,10 @@ let check_tool name =
       (Printf.sprintf "cdp-gen: `%s` is required by fetch but was not found on this machine; please install it" name)
 
 let run_command ~context command =
-  match Sys.command command with
+  Output_dir.stop_if_interrupted ();
+  let exit_code = Sys.command command in
+  Output_dir.stop_if_interrupted ();
+  match exit_code with
   | 0 -> ()
   | exit_code -> failwith (Printf.sprintf "cdp-gen: %s failed (exit %d): %s" context exit_code command)
 
@@ -50,7 +53,7 @@ end = struct
   let request_latest () =
     let registry_response = Filename.temp_file "cdp_gen_registry" ".json" in
     Fun.protect
-      ~finally:(fun () -> Output_dir.remove_if_exists registry_response)
+      ~finally:(fun () -> Output_dir.remove_quietly registry_response)
       (fun () ->
         let latest_version_url = "https://registry.npmjs.org/devtools-protocol/latest" in
         download ~url:latest_version_url ~destination:registry_response;
@@ -67,84 +70,77 @@ end = struct
     Printf.sprintf "https://registry.npmjs.org/devtools-protocol/-/devtools-protocol-0.0.%s.tgz" revision
 end
 
-module Staged_file : sig
-  type t = private {
-    filename : string; (* "browser_protocol.json" *)
-    path_in_tarball : string; (* "package/json/browser_protocol.json" *)
-    temporary_path : string; (* "protocol/browser_protocol.json.tmp" *)
-  }
+(* "package/LICENSE", "package/json/browser_protocol.json", ... *)
+let paths_in_tarball =
+  Filename.concat "package" license_file :: List.map (Filename.concat "package/json") protocol_files
 
-  val make : outdir:string -> directory_in_tarball:string -> string -> t
-  val extract : tarball:string -> t -> unit
-
-  (* the extracted file must be a real protocol definition, not a truncated download or an error page *)
-  val check_protocol_json : t -> unit
-  val move_into_place : outdir:string -> t -> unit
-  val remove : t -> unit
-end = struct
-  type t = {
-    filename : string;
-    path_in_tarball : string;
-    temporary_path : string;
-  }
-
-  let make ~outdir ~directory_in_tarball filename =
-    {
-      filename;
-      path_in_tarball = Filename.concat directory_in_tarball filename;
-      temporary_path = Filename.concat outdir (filename ^ ".tmp");
-    }
-
-  let extract ~tarball { filename; path_in_tarball; temporary_path } =
+(* extracts one file next to its target under a unique name; a failed extraction leaves nothing *)
+let extract ~outdir ~tarball path_in_tarball =
+  let filename = Filename.basename path_in_tarball in
+  let staged_file = Output_dir.Staged_file.create_empty ~target_path:(Filename.concat outdir filename) in
+  match
     run_command
       ~context:(Printf.sprintf "extracting %s" filename)
-      (Printf.sprintf "tar -xzOf %s %s > %s" (Filename.quote tarball) (Filename.quote path_in_tarball)
-         (Filename.quote temporary_path))
+      (Printf.sprintf "tar -xzOf %s %s >| %s" (Filename.quote tarball) (Filename.quote path_in_tarball)
+         (Filename.quote staged_file.temporary_path))
+  with
+  | () -> staged_file
+  | exception error ->
+    Output_dir.Staged_file.remove staged_file;
+    raise error
 
-  let check_protocol_json { filename; path_in_tarball = _; temporary_path } =
-    match Yojson.Safe.from_file temporary_path with
-    | exception Yojson.Json_error _parse_error ->
-      failwith (Printf.sprintf "cdp-gen: downloaded %s is not valid JSON" filename)
-    | json ->
-    match Yojson.Safe.Util.member "domains" json with
-    | `List (_ :: _) -> ()
-    | _no_domains ->
-      failwith (Printf.sprintf "cdp-gen: downloaded %s does not look like a protocol definition" filename)
+let is_protocol_file (staged_file : Output_dir.Staged_file.t) =
+  let filename = staged_file.target_path |> Filename.basename in
+  List.exists (String.equal filename) protocol_files
 
-  (* same directory as temporary_path, so the rename is atomic *)
-  let move_into_place ~outdir { filename; path_in_tarball = _; temporary_path } =
-    let final_path = Filename.concat outdir filename in
-    Sys.rename temporary_path final_path
-
-  let remove { filename = _; path_in_tarball = _; temporary_path } = Output_dir.remove_if_exists temporary_path
-end
+(* the extracted file must be a real protocol definition, not a truncated download or an error page *)
+let check_protocol_json (staged_file : Output_dir.Staged_file.t) =
+  let filename = Filename.basename staged_file.target_path in
+  match Yojson.Safe.from_file staged_file.temporary_path with
+  | exception Yojson.Json_error _parse_error ->
+    failwith (Printf.sprintf "cdp-gen: downloaded %s is not valid JSON" filename)
+  | json ->
+  match Yojson.Safe.Util.member "domains" json with
+  | `List (_ :: _) -> ()
+  | _no_domains -> failwith (Printf.sprintf "cdp-gen: downloaded %s does not look like a protocol definition" filename)
 
 let choose_revision ~requested_revision =
   match requested_revision with
   | None -> Revision.request_latest ()
   | Some given -> Revision.of_string given
 
-let write_revision ~outdir revision =
-  let revision_file = Filename.concat outdir revision_filename in
-  Output_dir.write_file revision_file (Printf.sprintf "r%s\n" (Revision.to_string revision))
+let stage_revision ~outdir revision =
+  let contents = Printf.sprintf "r%s\n" (Revision.to_string revision) in
+  Output_dir.Staged_file.create ~target_path:(Filename.concat outdir revision_filename) contents
+
+(* downloads the tarball, extracts and checks the files, then renames them and REVISION into place together *)
+let download_and_publish ~outdir revision =
+  let url = Revision.to_tarball_url revision in
+  let tarball = Filename.temp_file "cdp_gen_protocol" ".tgz" in
+  Fun.protect
+    ~finally:(fun () -> Output_dir.remove_quietly tarball)
+    (fun () ->
+      download ~url ~destination:tarball;
+      let extracted_files = Output_dir.stage_all ~stage:(extract ~outdir ~tarball) paths_in_tarball in
+      let staged_files =
+        match
+          extracted_files |> List.filter is_protocol_file |> List.iter check_protocol_json;
+          stage_revision ~outdir revision
+        with
+        | staged_revision -> extracted_files @ [ staged_revision ]
+        | exception error ->
+          Output_dir.remove_staged_files extracted_files;
+          raise error
+      in
+      Output_dir.commit_all staged_files)
 
 let fetch ~outdir ~requested_revision =
   check_tool "curl";
   check_tool "tar";
-  let revision = choose_revision ~requested_revision in
-  let url = Revision.to_tarball_url revision in
-  let tarball = Filename.temp_file "cdp_gen_protocol" ".tgz" in
-  let staged_protocol_files = List.map (Staged_file.make ~outdir ~directory_in_tarball:"package/json") protocol_files in
-  let staged_license = Staged_file.make ~outdir ~directory_in_tarball:"package" license_file in
-  let staged_files = staged_license :: staged_protocol_files in
-  Fun.protect
-    ~finally:(fun () ->
-      Output_dir.remove_if_exists tarball;
-      List.iter Staged_file.remove staged_files)
-    (fun () ->
-      download ~url ~destination:tarball;
-      List.iter (Staged_file.extract ~tarball) staged_files;
-      List.iter Staged_file.check_protocol_json staged_protocol_files;
-      List.iter (Staged_file.move_into_place ~outdir) staged_files;
-      write_revision ~outdir revision);
+  let revision =
+    Output_dir.run_deferring_interrupts (fun () ->
+      let revision = choose_revision ~requested_revision in
+      download_and_publish ~outdir revision;
+      revision)
+  in
   Printf.printf "fetched protocol r%s into %s/\n" (Revision.to_string revision) outdir

@@ -1,5 +1,15 @@
 # Unreleased
 
+- `cdp-gen`: `fetch` extracts each file into its own uniquely named temporary
+  file and only ever removes those. It used fixed names like
+  `browser_protocol.json.tmp`, so a failed download deleted such a file even
+  when it was not its own, and REVISION now moves into place together with
+  the JSON files. Ctrl-C or SIGTERM while `fetch` or `generate` writes its
+  files now lets them finish or removes the temporary files, then exits with
+  130; Ctrl-C while curl or tar runs stops that command, so `fetch` reports it
+  as failed. A signal the caller set to ignored stays ignored. Two fetches
+  into the same directory at once are still not supported.
+
 - `cdp-gen`: `generate` writes every file to a temporary file with a unique
   name, renames them into place only when all were written, and removes the
   files of dropped domains last. A failed write now leaves the output
