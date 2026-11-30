@@ -19,13 +19,7 @@ let test_zero_return_command () =
 (* subscribe first, then trigger *)
 let test_navigate_and_wait_for_load () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
-    let%lwt () = call connection ~session (Cdp.Page.Enable.command (Cdp.Page.Enable.make_params ())) in
-    let loaded = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
-    let%lwt (_navigated : Cdp.Page.Navigate.result) =
-      call connection ~session
-        (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:Browser_helpers.page_url ()))
-    in
-    let%lwt fired = loaded in
+    let%lwt fired = Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url in
     Alcotest.(check bool) "timestamp is set" true (Cdp.Network.Monotonic_time.to_float fired.timestamp > 0.0);
     let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
     match title.result.value with

@@ -37,6 +37,14 @@ let with_page ~extra_args scenario =
     let%lwt page = open_page connection in
     scenario connection page)
 
+let navigate_and_wait_for_load connection ~session ~url =
+  let%lwt () = call connection ~session (Cdp.Page.Enable.command (Cdp.Page.Enable.make_params ())) in
+  let loaded = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+  let%lwt (_navigated : Cdp.Page.Navigate.result) =
+    call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url ()))
+  in
+  loaded
+
 let fail_after ~seconds ~hang_message promise =
   Lwt.pick
     [

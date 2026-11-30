@@ -20,20 +20,30 @@ let test_closed_tab_fails_event_wait () =
     | Cdp_lwt.Connection.Session_detached _gone -> Lwt.return_unit
     | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
 
+let expect_target_crashed ~session ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Target_crashed (Some crashed) when Cdp.Target.Session_id.equal crashed session -> ()
+  | other_failure -> Alcotest.fail (context ^ ": expected Target_crashed, got " ^ Printexc.to_string other_failure)
+
 (* crash 1: a tab crashes while a call waits *)
 let test_tab_crash_fails_waiting_call () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
-    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
-    let (_crash_reply_never_comes : unit Lwt.t) =
-      call connection ~session (Cdp.Page.Crash.command [@alert "-experimental"])
+    (* Chrome refuses Page.crash while the new tab's first navigation is still pending *)
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
     in
-    match%lwt
-      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let crash = call connection ~session (Cdp.Page.Crash.command [@alert "-experimental"]) in
+    let%lwt crash_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"Page.crash got no answer and no crash" crash
+    in
+    expect_target_crashed ~session ~context:"Page.crash" crash_failure;
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a crashed tab left its waiting call hanging"
         waiting_evaluate
-    with
-    | Cdp_lwt.Connection.Target_crashed (Some crashed) when Cdp.Target.Session_id.equal crashed session ->
-      Lwt.return_unit
-    | other_failure -> Alcotest.fail ("expected Target_crashed, got " ^ Printexc.to_string other_failure))
+    in
+    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    Lwt.return_unit)
 
 let () =
   Lwt_main.run
