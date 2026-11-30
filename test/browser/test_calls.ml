@@ -3,10 +3,8 @@
 
 let call = Browser_helpers.call
 let with_connection = Browser_helpers.with_connection
-let open_page = Browser_helpers.open_page
-
-let evaluate connection ~session expression =
-  call connection ~session (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression ()))
+let with_page = Browser_helpers.with_page
+let evaluate = Browser_helpers.evaluate
 
 let test_no_params_command () =
   with_connection ~extra_args:[] (fun connection ->
@@ -15,14 +13,12 @@ let test_no_params_command () =
     Lwt.return_unit)
 
 let test_zero_return_command () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     call connection ~session (Cdp.Page.Enable.command (Cdp.Page.Enable.make_params ())))
 
 (* subscribe first, then trigger *)
 let test_navigate_and_wait_for_load () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     let%lwt () = call connection ~session (Cdp.Page.Enable.command (Cdp.Page.Enable.make_params ())) in
     let loaded = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
     let%lwt (_navigated : Cdp.Page.Navigate.result) =
@@ -31,22 +27,25 @@ let test_navigate_and_wait_for_load () =
     in
     let%lwt fired = loaded in
     Alcotest.(check bool) "timestamp is set" true (Cdp.Network.Monotonic_time.to_float fired.timestamp > 0.0);
-    Lwt.return_unit)
+    let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+    match title.result.value with
+    | Some (`String "smoke") -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "the load event came from another page")
 
 let test_params_and_typed_result () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
-    let%lwt evaluated = evaluate connection ~session "'smo' + 'ke'" in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt evaluated = evaluate connection ~session ~await_promise:false "'smo' + 'ke'" in
     match evaluated.result.value with
     | Some (`String "smoke") -> Lwt.return_unit
     | _unexpected -> Alcotest.fail "expected the string smoke")
 
 (* far larger than one socket write: a dropped piece would hang this call *)
 let test_big_command () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     let big_length = (3 * 1024 * 1024) + 12345 in
-    let%lwt measured = evaluate connection ~session (Printf.sprintf "%S.length" (String.make big_length 'a')) in
+    let%lwt measured =
+      evaluate connection ~session ~await_promise:false (Printf.sprintf "%S.length" (String.make big_length 'a'))
+    in
     match measured.result.value with
     | Some (`Int reported_length) ->
       Alcotest.(check int) "length" big_length reported_length;
@@ -55,10 +54,11 @@ let test_big_command () =
 
 (* arrives in dozens of socket chunks and must fit the default message cap *)
 let test_big_response () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     let incoming_length = (3 * 1024 * 1024) + 54321 in
-    let%lwt returned = evaluate connection ~session (Printf.sprintf "'x'.repeat(%d)" incoming_length) in
+    let%lwt returned =
+      evaluate connection ~session ~await_promise:false (Printf.sprintf "'x'.repeat(%d)" incoming_length)
+    in
     match returned.result.value with
     | Some (`String text) ->
       Alcotest.(check int) "length" incoming_length (String.length text);
@@ -68,8 +68,7 @@ let test_big_response () =
 
 (* a rejected cookie fails the call; the deprecated [success] field is always true *)
 let test_cookie_roundtrip () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     let%lwt (_cookie_set : Cdp.Network.Set_cookie.result) =
       call connection ~session
         (Cdp.Network.Set_cookie.command
@@ -85,10 +84,10 @@ let test_cookie_roundtrip () =
 
 (* a pipe holds ~64KB; without draining, Chrome blocks on its own logging and the reply never comes *)
 let test_stderr_flood () =
-  with_connection ~extra_args:[ "--enable-logging=stderr" ] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[ "--enable-logging=stderr" ] (fun connection { session; target_id = _ } ->
     let%lwt logged =
-      evaluate connection ~session "for (let i = 0; i < 4000; i++) console.log('drain'.repeat(30)); 'still alive'"
+      evaluate connection ~session ~await_promise:false
+        "for (let i = 0; i < 4000; i++) console.log('drain'.repeat(30)); 'still alive'"
     in
     match logged.result.value with
     | Some (`String "still alive") -> Lwt.return_unit
@@ -96,18 +95,16 @@ let test_stderr_flood () =
 
 (* JavaScript can split a two-unit character; Chrome sends the lone half as an unpaired \uXXXX escape *)
 let test_high_half_of_emoji () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
-    let%lwt half_emoji = evaluate connection ~session "'\240\159\152\128'.substring(0, 1)" in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt half_emoji = evaluate connection ~session ~await_promise:false "'\240\159\152\128'.substring(0, 1)" in
     match half_emoji.result.value with
     | Some (`String "\239\191\189") -> Lwt.return_unit
     | _unexpected -> Alcotest.fail "expected the replacement character")
 
 (* a lone low half parses without error, so it is repaired before parsing *)
 let test_low_half_of_emoji () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
-    let%lwt low_half = evaluate connection ~session "'\240\159\152\128'.substring(1, 2)" in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt low_half = evaluate connection ~session ~await_promise:false "'\240\159\152\128'.substring(1, 2)" in
     match low_half.result.value with
     | Some (`String repaired_value) ->
       Alcotest.(check bool) "valid utf-8" true (String.is_valid_utf_8 repaired_value);
@@ -116,9 +113,8 @@ let test_low_half_of_emoji () =
     | _unexpected -> Alcotest.fail "expected a string")
 
 let test_integer_past_63_bits () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
-    let%lwt huge_number = evaluate connection ~session "2**62" in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt huge_number = evaluate connection ~session ~await_promise:false "2**62" in
     match huge_number.result.value with
     | Some (`Float value) ->
       Alcotest.(check (float 0.)) "value" (2. ** 62.) value;
@@ -127,11 +123,10 @@ let test_integer_past_63_bits () =
 
 (* the send mutex keeps two big frames whole *)
 let test_two_concurrent_big_sends () =
-  with_connection ~extra_args:[] (fun connection ->
-    let%lwt { session; target_id = _ } = open_page connection in
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
     let big_length = 2 * 1024 * 1024 in
     let measure_big_string label =
-      evaluate connection ~session (Printf.sprintf "%S.length" (String.make big_length label))
+      evaluate connection ~session ~await_promise:false (Printf.sprintf "%S.length" (String.make big_length label))
     in
     let%lwt first_big, second_big = Lwt.both (measure_big_string 'a') (measure_big_string 'b') in
     match first_big.result.value, second_big.result.value with

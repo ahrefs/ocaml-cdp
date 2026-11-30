@@ -691,6 +691,95 @@ let () =
     assert (sent_ids = [ `Int 1; `Int 3 ]);
     pass "a call that times out while queued is never sent, and the next call still goes out";
 
+    (* a crashed tab fails its in-flight calls and waits, and every later call on it; other sessions keep working *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
+    let healthy = Cdp.Target.Session_id.of_string "healthy-session" in
+    let target_crashed : Cdp_json.t Cdp.Event.t = { Cdp.Event.name = "Inspector.targetCrashed"; parse = Fun.id } in
+    let expect_crashed promise =
+      assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Target_crashed (Some crashed)))
+    in
+    let in_flight_call = Cdp_lwt.Connection.call connection ~session:crashed enable_security in
+    let in_flight_wait = Cdp_lwt.Connection.next_event connection ~session:crashed Cdp.Page.Load_event_fired.event in
+    let healthy_call = Cdp_lwt.Connection.call connection ~session:healthy enable_security in
+    let call_from_crash_handler = ref None in
+    let (_unsubscribe : unit -> unit) =
+      Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params ->
+        call_from_crash_handler := Some (Cdp_lwt.Connection.call connection ~session:crashed enable_security))
+    in
+    fake.inject {|{"method":"Inspector.targetCrashed","params":{},"sessionId":"crashed-session"}|};
+    let%lwt () = settle () in
+    expect_crashed in_flight_call;
+    expect_crashed in_flight_wait;
+    (match !call_from_crash_handler with
+    | Some handler_call -> expect_crashed handler_call
+    | None -> assert false);
+    expect_crashed (Cdp_lwt.Connection.call connection ~session:crashed enable_security);
+    expect_crashed (Cdp_lwt.Connection.next_event connection ~session:crashed Cdp.Page.Load_event_fired.event);
+    assert (List.length !(fake.sent) = 2);
+    fake.inject {|{"id":2,"result":{}}|};
+    let%lwt () = healthy_call in
+    assert (Hashtbl.length connection.pending = 0);
+    pass "a crashed tab fails its in-flight calls and waits, and every later call on it";
+
+    (* a subscription on a crashed tab does nothing, like one on a closed connection *)
+    let (_unsubscribe : unit -> unit) =
+      Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params -> ())
+    in
+    assert (Hashtbl.find_all connection.event_waiters "Inspector.targetCrashed" = []);
+    pass "on_event on a crashed tab registers nothing";
+
+    (* once Chrome reports the crashed tab detached, the connection forgets it *)
+    fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"crashed-session"}}|};
+    let%lwt () = settle () in
+    assert (Hashtbl.length connection.crashed_sessions = 0);
+    pass "a detach forgets a crashed session";
+
+    (* a subscriber to the reload hears it with the crash already cleared, so its call on that tab goes out *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let call_from_reload_handler = ref None in
+    let reloaded_after_crash : Cdp_json.t Cdp.Event.t =
+      { Cdp.Event.name = "Inspector.targetReloadedAfterCrash"; parse = Fun.id }
+    in
+    let (_unsubscribe : unit -> unit) =
+      Cdp_lwt.Connection.on_event connection reloaded_after_crash (fun _params ->
+        call_from_reload_handler := Some (Cdp_lwt.Connection.call connection ~session:crashed enable_security))
+    in
+    fake.inject {|{"method":"Inspector.targetCrashed","params":{},"sessionId":"crashed-session"}|};
+    fake.inject {|{"method":"Inspector.targetReloadedAfterCrash","params":{},"sessionId":"crashed-session"}|};
+    let%lwt () = settle () in
+    let%lwt () = settle () in
+    fake.inject {|{"id":1,"result":{}}|};
+    let%lwt () =
+      match !call_from_reload_handler with
+      | Some handler_call -> handler_call
+      | None -> assert false
+    in
+    pass "a reload subscriber's call on the reloaded tab goes out";
+
+    (* a connection made straight to a page: the crash event has no session *)
+    let fake = make_fake () in
+    let connection = Cdp_lwt.Connection.create fake.transport in
+    let page_call = Cdp_lwt.Connection.call connection enable_security in
+    fake.inject {|{"method":"Inspector.targetCrashed","params":{}}|};
+    let%lwt () = settle () in
+    let expect_page_crashed promise =
+      assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Target_crashed None))
+    in
+    expect_page_crashed page_call;
+    expect_page_crashed (Cdp_lwt.Connection.call connection enable_security);
+    pass "a crash on a direct page connection fails its calls";
+
+    (* a tab reloaded after its crash, e.g. from Chrome's window, takes calls again *)
+    fake.inject {|{"method":"Inspector.targetReloadedAfterCrash","params":{}}|};
+    let%lwt () = settle () in
+    let reloaded_call = Cdp_lwt.Connection.call connection enable_security in
+    fake.inject {|{"id":2,"result":{}}|};
+    let%lwt () = reloaded_call in
+    pass "a reload after a crash lets calls through again";
+
     Lwt.return_unit
     end
 

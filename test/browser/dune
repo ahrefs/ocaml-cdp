@@ -1,5 +1,6 @@
 ; opt-in: needs a local Chrome. Run with `make test-browser` (alias @browser),
-; deliberately NOT part of @runtest.
+; deliberately NOT part of @runtest. The chrome lock runs the files one at a time,
+; so no Chrome takes the port test_fixed_port just picked.
 
 (executables
  (names test_calls test_launch test_connect test_crash)
@@ -11,23 +12,27 @@
 (rule
  (alias browser)
  (package cdp-lwt)
+ (locks chrome)
  (action
   (run ./test_calls.exe)))
 
 (rule
  (alias browser)
  (package cdp-lwt)
+ (locks chrome)
  (action
   (run ./test_launch.exe)))
 
 (rule
  (alias browser)
  (package cdp-lwt)
+ (locks chrome)
  (action
   (run ./test_connect.exe)))
 
 (rule
  (alias browser)
  (package cdp-lwt)
+ (locks chrome)
  (action
   (run ./test_crash.exe)))

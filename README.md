@@ -80,7 +80,7 @@ in
 ```
 
 Every step is a typed command; failures are typed too (`Protocol_error`,
-`Call_timeout`, `Session_detached`, `Connection_closed`). `call` waits up to
+`Call_timeout`, `Session_detached`, `Target_crashed`, `Connection_closed`). `call` waits up to
 180 seconds by default — pass `~timeout` to change it (the demo shortens it
 to 10), or `Float.infinity` to wait forever.
 

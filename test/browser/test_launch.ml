@@ -29,10 +29,9 @@ let check_no_profile_left ~dirs_before = Alcotest.(check int) "profile dirs" dir
 let test_silent_exit () =
   let dirs_before = count_profile_dirs () in
   let%lwt () =
-    try%lwt
-      let%lwt (_chrome : Cdp_lwt.Chrome.t) = Cdp_lwt.Chrome.launch ~executable:"false" () in
-      Alcotest.fail "launch succeeded"
-    with Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = [] }) -> Lwt.return_unit
+    match%lwt Browser_helpers.get_failure (Cdp_lwt.Chrome.launch ~executable:"false" ()) with
+    | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = [] }) -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure)
   in
   check_no_profile_left ~dirs_before;
   Lwt.return_unit
@@ -40,10 +39,9 @@ let test_silent_exit () =
 let test_missing_executable () =
   let dirs_before = count_profile_dirs () in
   let%lwt () =
-    try%lwt
-      let%lwt (_chrome : Cdp_lwt.Chrome.t) = Cdp_lwt.Chrome.launch ~executable:"not-a-chrome-anywhere" () in
-      Alcotest.fail "launch succeeded"
-    with Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found "not-a-chrome-anywhere") -> Lwt.return_unit
+    match%lwt Browser_helpers.get_failure (Cdp_lwt.Chrome.launch ~executable:"not-a-chrome-anywhere" ()) with
+    | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found "not-a-chrome-anywhere") -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure)
   in
   check_no_profile_left ~dirs_before;
   Lwt.return_unit
@@ -57,14 +55,17 @@ let test_never_announces () =
   close_out script;
   Unix.chmod quiet_binary 0o755;
   let%lwt () =
-    try%lwt
-      let%lwt (_chrome : Cdp_lwt.Chrome.t) = Cdp_lwt.Chrome.launch ~executable:quiet_binary ~timeout:1.0 () in
-      Alcotest.fail "launch succeeded"
-    with Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Announce_timeout { timeout = waited; stderr = [] }) ->
-      Alcotest.(check (float 0.)) "timeout" 1.0 waited;
-      Lwt.return_unit
+    Lwt.finalize
+      (fun () ->
+        match%lwt Browser_helpers.get_failure (Cdp_lwt.Chrome.launch ~executable:quiet_binary ~timeout:1.0 ()) with
+        | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Announce_timeout { timeout = waited; stderr = [] }) ->
+          Alcotest.(check (float 0.)) "timeout" 1.0 waited;
+          Lwt.return_unit
+        | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure))
+      (fun () ->
+        Sys.remove quiet_binary;
+        Lwt.return_unit)
   in
-  Sys.remove quiet_binary;
   check_no_profile_left ~dirs_before;
   Lwt.return_unit
 

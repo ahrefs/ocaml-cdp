@@ -5,21 +5,12 @@ let connect_with_message_cap ~max_message_size chrome =
 
 (* a reply over the cap fails the call typed and closes the connection *)
 let fail_on_capped_reply connection =
-  try%lwt
-    let%lwt (_version : Cdp.Browser.Get_version.result) =
-      Cdp_lwt.Connection.call connection ~timeout:Browser_helpers.call_timeout Cdp.Browser.Get_version.command
-    in
-    Alcotest.fail "the capped reply was delivered"
-  with Cdp_lwt.Curl_transport.Message_too_large 64 -> Lwt.return_unit
+  match%lwt Browser_helpers.get_failure (Browser_helpers.call connection Cdp.Browser.Get_version.command) with
+  | Cdp_lwt.Curl_transport.Message_too_large 64 -> Lwt.return_unit
+  | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure)
 
-let test_message_over_cap () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
-    let%lwt transport = connect_with_message_cap ~max_message_size:64 chrome in
-    let connection = Cdp_lwt.Connection.create transport in
-    fail_on_capped_reply connection)
-
-(* the transport already freed its handle *)
-let test_close_after_transport_death () =
+(* closing after that is a safe no-op: the transport already freed its handle *)
+let test_message_over_cap_then_close () =
   Cdp_lwt.Chrome.with_launch (fun chrome ->
     let%lwt transport = connect_with_message_cap ~max_message_size:64 chrome in
     let connection = Cdp_lwt.Connection.create transport in
@@ -32,12 +23,8 @@ let test_close_idle_connection () =
     let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
     let connection = Cdp_lwt.Connection.create transport in
     let%lwt () = Cdp_lwt.Connection.close connection in
-    Lwt.pick
-      [
-        Cdp_lwt.Connection.closed connection;
-        (let%lwt () = Lwt_unix.sleep 5.0 in
-         Alcotest.fail "close on an idle connection did not resolve closed");
-      ])
+    Browser_helpers.fail_after ~seconds:5.0 ~hang_message:"close on an idle connection did not resolve closed"
+      (Cdp_lwt.Connection.closed connection))
 
 let test_send_after_close () =
   Cdp_lwt.Chrome.with_launch (fun chrome ->
@@ -61,23 +48,24 @@ let test_silent_server () =
   in
   Lwt.finalize
     (fun () ->
-      try%lwt
-        let%lwt (_transport : Cdp_lwt.Transport.t) =
-          Cdp_lwt.Curl_transport.connect ~url:(Printf.sprintf "ws://127.0.0.1:%d/" silent_port) ~connect_timeout:1.0 ()
-        in
-        Alcotest.fail "connect succeeded"
-      with Cdp_lwt.Curl_transport.Transport_failure { code = _; message = "no websocket handshake within 1s" } ->
-        Lwt.return_unit)
+      match%lwt
+        Browser_helpers.get_failure
+          (Cdp_lwt.Curl_transport.connect
+             ~url:(Printf.sprintf "ws://127.0.0.1:%d/" silent_port)
+             ~connect_timeout:1.0 ())
+      with
+      | Cdp_lwt.Curl_transport.Transport_failure { code = _; message = "no websocket handshake within 1s" } ->
+        Lwt.return_unit
+      | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure))
     (fun () ->
       Unix.close silent;
       Lwt.return_unit)
 
 (* nothing listens on port 1 *)
 let test_dead_address () =
-  try%lwt
-    let%lwt (_transport : Cdp_lwt.Transport.t) = Cdp_lwt.Curl_transport.connect ~url:"ws://127.0.0.1:1/" () in
-    Alcotest.fail "connect succeeded"
-  with Cdp_lwt.Curl_transport.Transport_failure _refused -> Lwt.return_unit
+  match%lwt Browser_helpers.get_failure (Cdp_lwt.Curl_transport.connect ~url:"ws://127.0.0.1:1/" ()) with
+  | Cdp_lwt.Curl_transport.Transport_failure _refused -> Lwt.return_unit
+  | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure)
 
 (* Chrome's own /json/version answers 200 instead of accepting the upgrade *)
 let test_refused_upgrade () =
@@ -88,10 +76,9 @@ let test_refused_upgrade () =
       | None -> String.length chrome.ws_url
     in
     let version_url = String.sub chrome.ws_url 0 authority_end ^ "/json/version" in
-    try%lwt
-      let%lwt (_transport : Cdp_lwt.Transport.t) = Cdp_lwt.Curl_transport.connect ~url:version_url () in
-      Alcotest.fail "connect succeeded"
-    with Cdp_lwt.Curl_transport.Transport_failure _not_an_upgrade -> Lwt.return_unit)
+    match%lwt Browser_helpers.get_failure (Cdp_lwt.Curl_transport.connect ~url:version_url ()) with
+    | Cdp_lwt.Curl_transport.Transport_failure _not_an_upgrade -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure))
 
 let () =
   Lwt_main.run
@@ -106,8 +93,8 @@ let () =
            ] );
          ( "close",
            [
-             Browser_helpers.define_test "a message over max_message_size fails typed" test_message_over_cap;
-             Browser_helpers.define_test "close after transport death is a safe no-op" test_close_after_transport_death;
+             Browser_helpers.define_test "a message over max_message_size fails typed, and close after it is a no-op"
+               test_message_over_cap_then_close;
              Browser_helpers.define_test "close on an idle connection resolves closed" test_close_idle_connection;
              Browser_helpers.define_test "send after close fails fast with Transport.Closed" test_send_after_close;
            ] );
