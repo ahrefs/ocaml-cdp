@@ -1,5 +1,13 @@
 # Unreleased
 
+- `cdp-gen`: `generate` writes every file to a temporary file with a unique
+  name, renames them into place only when all were written, and removes the
+  files of dropped domains last. A failed write now leaves the output
+  directory as it was; it used to delete the stale files first and leave a
+  mix of new and old files that did not compile. A rename that fails midway
+  (rare) can still leave a mix, without temporary files; a rerun fixes it.
+  A directory named like a generated file no longer stops the run.
+
 - `cdp`: an optional field of a generated protocol type that Chrome sends as
   `null` is no longer read as missing. `{"value":null}` (for example `Runtime.evaluate "null"`) now gives
   `` Some `Null `` and writes back as `"value":null`; an optional number sent

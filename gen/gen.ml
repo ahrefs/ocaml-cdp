@@ -157,13 +157,13 @@ module Library = struct
 
   let list_files library = library.glue_files @ [ library.base_file ] @ library.domain_files @ [ library.index_file ]
 
-  let remove_stale_files ~outdir library =
+  let find_stale_files ~outdir library =
     let fresh_files = list_files library in
-    Output_dir.remove_stale ~outdir ~fresh:fresh_files
+    Output_dir.find_stale ~outdir ~fresh:fresh_files
 
   let write_files ~outdir library =
     let files = list_files library in
-    List.iter (Output_dir.write ~outdir) files
+    Output_dir.write_all ~outdir files
 
   let print_report ~removed_files library =
     let print_removed_file name = Printf.printf "removed stale %s\n" name in
@@ -197,9 +197,10 @@ end
 let generate ~protocol_files ~outdir ~domains_arg =
   let protocol = Protocol.of_files ~protocol_files ~domains_arg in
   let library = Library.of_protocol protocol in
-  let removed_files = Library.remove_stale_files ~outdir library in
+  let stale_files = Library.find_stale_files ~outdir library in
   Library.write_files ~outdir library;
-  Library.print_report ~removed_files library
+  Output_dir.remove_stale ~outdir stale_files;
+  Library.print_report ~removed_files:stale_files library
 
 let print_roundtrip_report ~outfile
   ({ contents = _; roundtrip_check_count; enum_check_count; skipped } : Roundtrip.output) =
