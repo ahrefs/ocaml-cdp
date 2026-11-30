@@ -1,5 +1,9 @@
 # Unreleased
 
+- `cdp-lwt`: `Connection.t`'s `pending` table holds a named record,
+  `{ session; deliver_outcome }`, instead of a pair. Only code that reads
+  that table directly is affected.
+
 - `cdp-lwt`: `Connection.call ~timeout` accepts seconds above 0 or
   `Float.infinity`. A NaN, 0 or negative timeout now fails at once with
   `Invalid_argument` and sends nothing; NaN and `Float.neg_infinity` used to

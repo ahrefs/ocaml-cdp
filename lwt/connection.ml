@@ -45,11 +45,17 @@ type event_waiter = {
   persistent : bool;
 }
 
+(* a command waiting for its reply, already sent or still queued to send *)
+type pending_call = {
+  session : string option;
+  deliver_outcome : outcome -> unit;
+}
+
 type t = {
   transport : Transport.t;
   next_id : int ref;
-  (* id -> the command's session and what to do with its outcome *)
-  pending : (int, string option * (outcome -> unit)) Hashtbl.t;
+  (* id -> the call waiting for that reply *)
+  pending : (int, pending_call) Hashtbl.t;
   (* event name -> everyone waiting for its next occurrence *)
   event_waiters : (string, event_waiter) Hashtbl.t;
   closed : unit Lwt.t;
@@ -59,19 +65,19 @@ type t = {
 let session_to_string session = Option.map Cdp.Target.Session_id.to_string session
 
 let fail_everything connection ~failure =
-  let calls = Hashtbl.fold (fun _id (_session, resolve) accumulated -> resolve :: accumulated) connection.pending [] in
+  let calls = Hashtbl.fold (fun _id pending_call accumulated -> pending_call :: accumulated) connection.pending [] in
   let waiters = Hashtbl.fold (fun _name waiter accumulated -> waiter :: accumulated) connection.event_waiters [] in
   Hashtbl.reset connection.pending;
   Hashtbl.reset connection.event_waiters;
-  List.iter (fun resolve -> resolve (Died failure)) calls;
+  List.iter (fun { session = _; deliver_outcome } -> deliver_outcome (Died failure)) calls;
   List.iter (fun waiter -> waiter.abandon failure) waiters
 
 let handle_response connection ~id ~outcome =
   match Hashtbl.find_opt connection.pending id with
-  | None -> () (* a response nobody waits for anymore, e.g. after a timeout *)
-  | Some (_session, resolve) ->
+  | None -> () (* nobody waits for this id anymore, e.g. after a timeout or a detach *)
+  | Some { session = _; deliver_outcome } ->
     Hashtbl.remove connection.pending id;
-    resolve outcome
+    deliver_outcome outcome
 
 let remove_waiter connection ~name waiter =
   let remaining =
@@ -103,6 +109,12 @@ let handle_event connection ~name ~params ~session =
     List.iter (fun waiter -> Hashtbl.add connection.event_waiters name waiter) (List.rev remaining);
     List.iter (fun waiter -> waiter.deliver params) delivered
 
+(* an event waiter together with the event name it is filed under *)
+type named_waiter = {
+  name : string;
+  waiter : event_waiter;
+}
+
 (* a detached session never answers again: fail its in-flight calls and
    event waits now instead of letting them hang *)
 let handle_detach connection ~params =
@@ -110,29 +122,30 @@ let handle_detach connection ~params =
   | exception _params_not_an_object -> ()
   | `String detached ->
     let failure = Session_detached (Cdp.Target.Session_id.of_string detached) in
-    let session_calls =
+    let is_detached_session session =
+      match session with
+      | None -> false
+      | Some owner -> String.equal owner detached
+    in
+    let session_call_ids =
       Hashtbl.fold
-        (fun id (call_session, resolve) accumulated ->
-          match call_session with
-          | Some owner when owner = detached -> (id, resolve) :: accumulated
-          | _other_session -> accumulated)
+        (fun id { session; deliver_outcome = _ } accumulated ->
+          match is_detached_session session with
+          | false -> accumulated
+          | true -> id :: accumulated)
         connection.pending []
     in
-    List.iter
-      (fun (id, resolve) ->
-        Hashtbl.remove connection.pending id;
-        resolve (Died failure))
-      session_calls;
+    List.iter (fun id -> handle_response connection ~id ~outcome:(Died failure)) session_call_ids;
     let session_waiters =
       Hashtbl.fold
         (fun name waiter accumulated ->
-          match waiter.wanted_session with
-          | Some owner when owner = detached -> (name, waiter) :: accumulated
-          | _other_session -> accumulated)
+          match is_detached_session waiter.wanted_session with
+          | false -> accumulated
+          | true -> { name; waiter } :: accumulated)
         connection.event_waiters []
     in
     List.iter
-      (fun (name, waiter) ->
+      (fun { name; waiter } ->
         remove_waiter connection ~name waiter;
         waiter.abandon failure)
       session_waiters
@@ -203,6 +216,17 @@ let is_closed connection =
   | Lwt.Sleep -> false
   | Lwt.Fail _never_fails -> false
 
+(* turns what happened to a sent command into the caller's typed result or error *)
+let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
+  match outcome with
+  | Died failure -> Lwt.wakeup_later_exn resolve_result failure
+  | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
+  | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
+  | Result result_json ->
+  match command.Cdp.Command.parse result_json with
+  | parsed -> Lwt.wakeup_later resolve_result parsed
+  | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure
+
 (** [call connection command] sends [command] and waits for its typed result.
     - [session]: target one attached session.
     - [timeout]: seconds above 0 to wait for the send and the reply together, 180 by default; [Float.infinity] waits
@@ -237,16 +261,7 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
       (* Lwt.task, not Lwt.wait: callers may Lwt.cancel the returned promise *)
       let result_promise, resolve_result = Lwt.task () in
       Hashtbl.replace connection.pending id
-        ( session_name,
-          fun outcome ->
-            match outcome with
-            | Died failure -> Lwt.wakeup_later_exn resolve_result failure
-            | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
-            | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
-            | Result result_json ->
-            match command.Cdp.Command.parse result_json with
-            | parsed -> Lwt.wakeup_later resolve_result parsed
-            | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure );
+        { session = session_name; deliver_outcome = resolve_call command resolve_result };
       (* any failure, including a failed send, a timeout or a cancel, removes the pending entry *)
       (try%lwt
          with_timeout ~timeout ~command_name:command.Cdp.Command.name (fun () ->

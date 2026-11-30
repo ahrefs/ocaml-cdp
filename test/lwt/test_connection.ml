@@ -326,15 +326,18 @@ let () =
     let session_call = Cdp_lwt.Connection.call connection ~session enable_security in
     let session_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
     let root_call = Cdp_lwt.Connection.call connection get_version in
+    let second_session_call = Cdp_lwt.Connection.call connection ~session enable_security in
     fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"dead-session","targetId":"t"}}|};
-    let%lwt () =
-      match%lwt session_call with
+    let expect_detached call_on_session =
+      match%lwt call_on_session with
       | exception Cdp_lwt.Connection.Session_detached detached ->
         assert (Cdp.Target.Session_id.to_string detached = "dead-session");
         Lwt.return_unit
       | exception _other -> assert false
       | () -> assert false
     in
+    let%lwt () = expect_detached session_call in
+    let%lwt () = expect_detached second_session_call in
     let%lwt () =
       match%lwt Lwt.map ignore session_event with
       | exception Cdp_lwt.Connection.Session_detached _detached -> Lwt.return_unit
@@ -345,6 +348,7 @@ let () =
       {|{"id":2,"result":{"protocolVersion":"1.3","product":"alive","revision":"r","userAgent":"u","jsVersion":"14"}}|};
     let%lwt version = root_call in
     assert (version.product = "alive");
+    assert (Hashtbl.length connection.pending = 0);
     pass "a detached session fails its calls and waiters; the rest survives";
 
     (* 20. on_event ~session sees only its session's events, and only until
