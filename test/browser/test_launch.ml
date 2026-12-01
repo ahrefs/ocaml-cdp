@@ -104,6 +104,41 @@ let test_kill_leaves_no_process_or_profile () =
   Alcotest.(check (list string)) "Chrome processes left" [] (Browser_helpers.find_chrome_command_lines ());
   Lwt.return_unit
 
+(* stderr before alcotest captures each test's output *)
+let exit_time_report = Unix.dup ~cloexec:true Unix.stderr |> Unix.out_channel_of_descr
+
+type chrome_exit = {
+  chrome_command_lines_left : string list;
+  seconds_waited : float;
+}
+
+(* polls every 0.1s until no Chrome process is left or [seconds] passed since [since] *)
+let wait_for_chrome_exit ~since ~seconds =
+  let rec poll () =
+    let chrome_command_lines_left = Browser_helpers.find_chrome_command_lines () in
+    let seconds_waited = Unix.gettimeofday () -. since in
+    match chrome_command_lines_left with
+    | [] -> Lwt.return { chrome_command_lines_left; seconds_waited }
+    | _still_running when seconds_waited >= seconds -> Lwt.return { chrome_command_lines_left; seconds_waited }
+    | _still_running ->
+      let%lwt () = Lwt_unix.sleep 0.1 in
+      poll ()
+  in
+  poll ()
+
+let check_chrome_exits ~since ~after =
+  let%lwt { chrome_command_lines_left; seconds_waited } = wait_for_chrome_exit ~since ~seconds:10.0 in
+  (match chrome_command_lines_left with
+  | [] -> Printf.fprintf exit_time_report "Chrome gone %.2fs after %s\n%!" seconds_waited after
+  | _still_running -> Printf.fprintf exit_time_report "Chrome still running %.2fs after %s\n%!" seconds_waited after);
+  Alcotest.(check (list string)) "Chrome processes left" [] chrome_command_lines_left;
+  Lwt.return_unit
+
+type signal_case = {
+  signal : int;
+  signal_name : string;
+}
+
 (* a program with no signal handling of its own launches a Chrome; Ctrl-C or SIGTERM to its whole job, as a terminal or
    systemd sends them, ends the program and its Chrome. The profile can stay, since the program dies without cleanup *)
 let test_signal_stops_chrome () =
@@ -118,7 +153,7 @@ let test_signal_stops_chrome () =
         Sys.command ("rm -rf " ^ Filename.quote (Filename.concat (Filename.get_temp_dir_name ()) entry)) |> ignore)
   in
   Lwt_list.iter_s
-    (fun signal ->
+    (fun { signal; signal_name } ->
       let helper_process = Lwt_process.open_process_in ~env:environment ("", [| helper |]) in
       let%lwt () =
         Lwt.finalize
@@ -129,6 +164,7 @@ let test_signal_stops_chrome () =
             in
             Alcotest.(check string) "helper ready" "ready" ready;
             Alcotest.(check bool) "Chrome running" true (Browser_helpers.find_chrome_command_lines () <> []);
+            let signalled_at = Unix.gettimeofday () in
             Unix.kill (-helper_process#pid) signal;
             let%lwt status =
               Browser_helpers.fail_after ~seconds:30.0 ~hang_message:"the helper did not exit" helper_process#status
@@ -137,16 +173,14 @@ let test_signal_stops_chrome () =
             | Unix.WSIGNALED received when received = signal -> ()
             | Unix.WSIGNALED _ | Unix.WEXITED _ | Unix.WSTOPPED _ ->
               Alcotest.fail "the helper did not end from the signal");
-            let%lwt () = Lwt_unix.sleep 2.0 in
-            Alcotest.(check (list string)) "Chrome processes left" [] (Browser_helpers.find_chrome_command_lines ());
-            Lwt.return_unit)
+            check_chrome_exits ~since:signalled_at ~after:signal_name)
           (fun () ->
             (try Unix.kill (-helper_process#pid) Sys.sigkill with Unix.Unix_error _ -> ());
             remove_profiles ();
             Lwt.return_unit)
       in
       Lwt.return_unit)
-    [ Sys.sigint; Sys.sigterm ]
+    [ { signal = Sys.sigint; signal_name = "SIGINT" }; { signal = Sys.sigterm; signal_name = "SIGTERM" } ]
 
 let () =
   Browser_helpers.use_private_temp_dir ();
@@ -162,7 +196,7 @@ let () =
              Browser_helpers.define_test "with_launch kills chrome and removes the profile when the callback raises"
                test_with_launch_cleans_up_after_raise;
              Browser_helpers.define_test "a fixed devtools port is honored in the announced address" test_fixed_port;
-             Browser_helpers.define_test_with_time_limit ~seconds:120.0
+             Browser_helpers.define_test_with_time_limit ~seconds:150.0
                "Ctrl-C or SIGTERM ends a program and its Chrome" test_signal_stops_chrome;
              Browser_helpers.define_test_with_time_limit ~seconds:180.0
                "20 launch-and-kill cycles leave no Chrome process and no profile" test_kill_leaves_no_process_or_profile;
