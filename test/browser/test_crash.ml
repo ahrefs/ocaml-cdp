@@ -50,38 +50,59 @@ let record_tab_lifecycle_events connection =
     tab_lifecycle_events;
   seen_events
 
+(* crashes the tab through chrome://crash while an evaluate waits on it, and returns how that evaluate failed *)
+let crash_tab_during_evaluate connection ~session =
+  let%lwt version = call connection Cdp.Browser.Get_version.command in
+  let seen_events = record_tab_lifecycle_events connection in
+  (* Chrome refuses a crash while the new tab's first navigation is still pending *)
+  let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+    Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+  in
+  let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+  (* the crash Puppeteer and Playwright use in their tests; Page.crash did nothing on Chrome 158 in CI *)
+  let crash_navigation =
+    call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
+  in
+  try%lwt
+    Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
+      waiting_evaluate
+  with Failure reason ->
+    let events = !seen_events |> List.rev |> String.concat "; " in
+    let navigation_outcome =
+      match Lwt.state crash_navigation with
+      | Lwt.Sleep -> "still waiting"
+      | Lwt.Return _navigated -> "answered"
+      | Lwt.Fail failure -> Printexc.to_string failure
+    in
+    Alcotest.fail
+      (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
+         navigation_outcome events)
+
 (* crash 1: a tab crashes while a call waits *)
 let test_tab_crash_fails_waiting_call () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
-    let%lwt version = call connection Cdp.Browser.Get_version.command in
-    let seen_events = record_tab_lifecycle_events connection in
-    (* Chrome refuses Page.crash while the new tab's first navigation is still pending *)
-    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
-      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
-    in
-    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
-    (* the crash Puppeteer and Playwright use in their tests; Page.crash did nothing on Chrome 158 in CI *)
-    let crash_navigation =
-      call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
-    in
-    let%lwt evaluate_failure =
-      try%lwt
-        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
-          waiting_evaluate
-      with Failure reason ->
-        let events = !seen_events |> List.rev |> String.concat "; " in
-        let navigation_outcome =
-          match Lwt.state crash_navigation with
-          | Lwt.Sleep -> "still waiting"
-          | Lwt.Return _navigated -> "answered"
-          | Lwt.Fail failure -> Printexc.to_string failure
-        in
-        Alcotest.fail
-          (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
-             navigation_outcome events)
-    in
+    let%lwt evaluate_failure = crash_tab_during_evaluate connection ~session in
     expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
     Lwt.return_unit)
+
+(* crash 2: after a crash the tab refuses even Page.reload at once, closes cleanly, and a new tab works *)
+let test_crashed_tab_is_replaced () =
+  with_page ~extra_args:[] (fun connection { session; target_id } ->
+    let%lwt evaluate_failure = crash_tab_during_evaluate connection ~session in
+    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt reload_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"Page.reload on a crashed tab was not refused"
+        (call connection ~session (Cdp.Page.Reload.command (Cdp.Page.Reload.make_params ())))
+    in
+    expect_target_crashed ~session ~context:"Page.reload on the crashed tab" reload_failure;
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+    in
+    let%lwt { session = new_session; target_id = _ } = Browser_helpers.open_page connection in
+    let%lwt sum = evaluate connection ~session:new_session ~await_promise:false "1 + 1" in
+    match sum.result.value with
+    | Some (`Int 2) -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "the new tab did not evaluate 1 + 1")
 
 let () =
   Lwt_main.run
@@ -92,5 +113,7 @@ let () =
              Browser_helpers.define_test "a closed tab fails its event wait typed" test_closed_tab_fails_event_wait;
              Browser_helpers.define_test "a tab crash fails the call waiting on that tab"
                test_tab_crash_fails_waiting_call;
+             Browser_helpers.define_test "a crashed tab refuses Page.reload, closes cleanly, and a new tab works"
+               test_crashed_tab_is_replaced;
            ] );
        ])
