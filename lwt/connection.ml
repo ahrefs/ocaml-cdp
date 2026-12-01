@@ -15,9 +15,14 @@ exception Connection_closed
 (** [call ~timeout] gave up waiting; carries the command name. *)
 exception Call_timeout of string
 
-(** The session's target detached — its tab closed or crashed; carries the session. In-flight calls and event waits on
-    that session fail with this instead of hanging. *)
+(** The session's target detached — its tab closed; carries the session. In-flight calls and event waits on that
+    session fail with this instead of hanging. *)
 exception Session_detached of Cdp.Target.Session_id.t
+
+(** The session's tab crashed; carries the session, or [None] for a connection made straight to a page. In-flight
+    calls and event waits on that session fail with this, and so does every later call on it, until Chrome reports the
+    tab reloaded (e.g. from its window) or detached: open a new tab instead. *)
+exception Target_crashed of Cdp.Target.Session_id.t option
 
 let () =
   Printexc.register_printer (function
@@ -28,6 +33,9 @@ let () =
       Some (Printf.sprintf "Cdp_lwt.Connection.Malformed_reply: call %d: %s: %s" id reason (Cdp.Json.show raw_error))
     | Session_detached session ->
       Some ("Cdp_lwt.Connection.Session_detached: " ^ Cdp.Target.Session_id.to_string session)
+    | Target_crashed (Some session) ->
+      Some ("Cdp_lwt.Connection.Target_crashed: " ^ Cdp.Target.Session_id.to_string session)
+    | Target_crashed None -> Some "Cdp_lwt.Connection.Target_crashed: the page this connection is attached to"
     | _other_exception -> None)
 
 (* what can happen to a command that was sent *)
@@ -58,11 +66,14 @@ type t = {
   pending : (int, pending_call) Hashtbl.t;
   (* event name -> everyone waiting for its next occurrence *)
   event_waiters : (string, event_waiter) Hashtbl.t;
+  (* sessions whose tab crashed, until Chrome reports them reloaded or detached; None is a connection made straight to a page *)
+  crashed_sessions : (string option, unit) Hashtbl.t;
   closed : unit Lwt.t;
   set_closed : unit Lwt.u;
 }
 
 let session_to_string session = Option.map Cdp.Target.Session_id.to_string session
+let session_of_string session = Option.map Cdp.Target.Session_id.of_string session
 
 let fail_everything connection ~failure =
   let calls = Hashtbl.fold (fun _id pending_call accumulated -> pending_call :: accumulated) connection.pending [] in
@@ -115,40 +126,41 @@ type named_waiter = {
   waiter : event_waiter;
 }
 
+(* fails the session's in-flight calls and removes its event waiters, e.g. every call waiting on "session-a" *)
+let fail_session connection ~session ~failure =
+  let is_failed_session owner = Option.equal String.equal owner session in
+  let session_call_ids =
+    Hashtbl.fold
+      (fun id { session = owner; deliver_outcome = _ } accumulated ->
+        match is_failed_session owner with
+        | false -> accumulated
+        | true -> id :: accumulated)
+      connection.pending []
+  in
+  List.iter (fun id -> handle_response connection ~id ~outcome:(Died failure)) session_call_ids;
+  let session_waiters =
+    Hashtbl.fold
+      (fun name waiter accumulated ->
+        match is_failed_session waiter.wanted_session with
+        | false -> accumulated
+        | true -> { name; waiter } :: accumulated)
+      connection.event_waiters []
+  in
+  List.iter
+    (fun { name; waiter } ->
+      remove_waiter connection ~name waiter;
+      waiter.abandon failure)
+    session_waiters
+
 (* a detached session never answers again: fail its in-flight calls and
    event waits now instead of letting them hang *)
 let handle_detach connection ~params =
   match Yojson.Basic.Util.member "sessionId" params with
   | exception _params_not_an_object -> ()
   | `String detached ->
-    let failure = Session_detached (Cdp.Target.Session_id.of_string detached) in
-    let is_detached_session session =
-      match session with
-      | None -> false
-      | Some owner -> String.equal owner detached
-    in
-    let session_call_ids =
-      Hashtbl.fold
-        (fun id { session; deliver_outcome = _ } accumulated ->
-          match is_detached_session session with
-          | false -> accumulated
-          | true -> id :: accumulated)
-        connection.pending []
-    in
-    List.iter (fun id -> handle_response connection ~id ~outcome:(Died failure)) session_call_ids;
-    let session_waiters =
-      Hashtbl.fold
-        (fun name waiter accumulated ->
-          match is_detached_session waiter.wanted_session with
-          | false -> accumulated
-          | true -> { name; waiter } :: accumulated)
-        connection.event_waiters []
-    in
-    List.iter
-      (fun { name; waiter } ->
-        remove_waiter connection ~name waiter;
-        waiter.abandon failure)
-      session_waiters
+    Hashtbl.remove connection.crashed_sessions (Some detached);
+    fail_session connection ~session:(Some detached)
+      ~failure:(Session_detached (Cdp.Target.Session_id.of_string detached))
   | _no_session_field -> ()
 
 let stop connection ~failure =
@@ -171,10 +183,18 @@ let rec read_loop connection =
        | Ok (Malformed_response malformed) ->
          handle_response connection ~id:malformed.id ~outcome:(Malformed_failure malformed)
        | Ok (Event { name; params; session }) ->
+         (* the session's state changes before subscribers hear the event, so a call they make sees the new state *)
          (match name with
          | "Target.detachedFromTarget" -> handle_detach connection ~params
+         | "Inspector.targetCrashed" -> Hashtbl.replace connection.crashed_sessions session ()
+         | "Inspector.targetReloadedAfterCrash" -> Hashtbl.remove connection.crashed_sessions session
          | _ordinary_event -> ());
-         handle_event connection ~name ~params ~session
+         handle_event connection ~name ~params ~session;
+         (* subscribers hear the crash, then the crashed session's waits fail *)
+         (match name with
+         | "Inspector.targetCrashed" ->
+           fail_session connection ~session ~failure:(Target_crashed (session_of_string session))
+         | _ordinary_event -> ())
      with _one_bad_message -> ());
     read_loop connection
 
@@ -182,7 +202,15 @@ let rec read_loop connection =
 let create transport =
   let closed, set_closed = Lwt.wait () in
   let connection =
-    { transport; next_id = ref 0; pending = Hashtbl.create 32; event_waiters = Hashtbl.create 16; closed; set_closed }
+    {
+      transport;
+      next_id = ref 0;
+      pending = Hashtbl.create 32;
+      event_waiters = Hashtbl.create 16;
+      crashed_sessions = Hashtbl.create 4;
+      closed;
+      set_closed;
+    }
   in
   Lwt.async (fun () -> read_loop connection);
   connection
@@ -216,6 +244,15 @@ let is_closed connection =
   | Lwt.Sleep -> false
   | Lwt.Fail _never_fails -> false
 
+(* why a new call or event wait on [session] must fail at once, e.g. its tab crashed *)
+let find_refusal connection ~session =
+  match is_closed connection with
+  | true -> Some Connection_closed
+  | false ->
+  match Hashtbl.mem connection.crashed_sessions (session_to_string session) with
+  | true -> Some (Target_crashed session)
+  | false -> None
+
 (* turns what happened to a sent command into the caller's typed result or error *)
 let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
   match outcome with
@@ -235,7 +272,8 @@ let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
 
     Failures: {!Protocol_error} — Chrome answered with an error; {!Malformed_reply} — Chrome answered with an error that
     could not be read; [Invalid_argument] — [timeout] is not above 0, or the command holds a number JSON cannot write
-    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Connection_closed} —
+    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Target_crashed} — the
+    session's tab crashed, before or during the call; {!Connection_closed} —
     the connection closed cleanly; the transport's own error (like [Curl_transport.Transport_failure]) — it died of
     one. Cancelling the returned promise stops the wait: a command still waiting for its turn to send is dropped, one
     already being sent still reaches Chrome. *)
@@ -246,12 +284,12 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
     let reason = Printf.sprintf "timeout must be seconds above 0 or Float.infinity, got %g" timeout in
     Lwt.fail (Invalid_argument (Printf.sprintf "Cdp_lwt.Connection.call %s: %s" command.Cdp.Command.name reason))
   | true ->
-  match is_closed connection with
-  | true -> Lwt.fail Connection_closed
-  | false ->
+  match find_refusal connection ~session with
+  | Some refusal -> Lwt.fail refusal
+  | None ->
+    let session_name = session_to_string session in
     incr connection.next_id;
     let id = !(connection.next_id) in
-    let session_name = session_to_string session in
     let request = Cdp.Envelope.build_request ~id ?session:session_name command in
     (* a command holding infinity or NaN fails here, before it is registered or sent *)
     (match Yojson.Basic.to_string request with
@@ -278,11 +316,12 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
          Lwt.fail failure))
 
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
-    then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. *)
+    then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. Fails with
+    {!Target_crashed} or {!Session_detached} when that session's tab crashes or closes first. *)
 let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t =
-  match is_closed connection with
-  | true -> Lwt.fail Connection_closed
-  | false ->
+  match find_refusal connection ~session with
+  | Some refusal -> Lwt.fail refusal
+  | None ->
     let params_promise, resolve_params = Lwt.task () in
     let waiter =
       {
@@ -300,14 +339,14 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     Lwt.on_cancel params_promise (fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter);
     params_promise
 
-(** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called
-    or the connection closes. Payloads that fail to parse are skipped. On a closed connection this is a no-op — the
+(** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
+    the connection closes, or [session]'s tab closes or crashes. Payloads that fail to parse are skipped. On a closed connection this is a no-op — the
     handler never runs and the returned unsubscribe does nothing (like event listeners in every CDP client; unlike
     {!next_event}, whose promise would hang and therefore raises). *)
 let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'params -> unit) : unit -> unit =
-  match is_closed connection with
-  | true -> fun () -> ()
-  | false ->
+  match find_refusal connection ~session with
+  | Some _refusal -> fun () -> ()
+  | None ->
     let waiter =
       {
         wanted_session = session_to_string session;

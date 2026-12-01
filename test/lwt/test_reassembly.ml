@@ -3,46 +3,58 @@
 
 open Cdp_lwt.Curl_transport
 
-let pass name = Printf.printf "PASS %s\n" name
+let create_feed ~max_retained = accumulate ~max_retained ~message_buffer:(Buffer.create 64)
 
-let () =
-  let message_buffer = Buffer.create 64 in
-  let feed = accumulate ~max_retained:max_int ~message_buffer in
+let test_single_chunk () =
+  let feed = create_feed ~max_retained:max_int in
+  assert (feed ~chunk:"hello" ~is_payload:true ~is_final:true = Complete "hello")
 
-  (* a whole message in one chunk *)
-  assert (feed ~chunk:"hello" ~is_payload:true ~is_final:true = Complete "hello");
-  pass "an unfragmented single-chunk message completes at once";
-
-  (* one large frame arriving in several chunks (bytesleft > 0 until the last) *)
+(* one large frame arriving in several chunks (bytesleft > 0 until the last) *)
+let test_frame_in_chunks () =
+  let feed = create_feed ~max_retained:max_int in
   assert (feed ~chunk:"one " ~is_payload:true ~is_final:false = Accumulating);
   assert (feed ~chunk:"large " ~is_payload:true ~is_final:false = Accumulating);
-  assert (feed ~chunk:"frame" ~is_payload:true ~is_final:true = Complete "one large frame");
-  pass "a frame split into chunks reassembles in order";
+  assert (feed ~chunk:"frame" ~is_payload:true ~is_final:true = Complete "one large frame")
 
-  (* a fragmented message (continuation frames), with a control frame's
-     chunk interleaved mid-message: control payloads must not leak in *)
+(* continuation frames with a control frame's chunk in the middle: control payloads must not leak in *)
+let test_fragments_around_control_frame () =
+  let feed = create_feed ~max_retained:max_int in
   assert (feed ~chunk:"first|" ~is_payload:true ~is_final:false = Accumulating);
   assert (feed ~chunk:"PING" ~is_payload:false ~is_final:false = Ignored);
   assert (feed ~chunk:"second|" ~is_payload:true ~is_final:false = Accumulating);
-  assert (feed ~chunk:"third" ~is_payload:true ~is_final:true = Complete "first|second|third");
-  pass "fragments reassemble across an interleaved control frame";
+  assert (feed ~chunk:"third" ~is_payload:true ~is_final:true = Complete "first|second|third")
 
-  (* the buffer resets between messages: nothing bleeds into the next one *)
-  assert (feed ~chunk:"fresh" ~is_payload:true ~is_final:true = Complete "fresh");
-  pass "the buffer starts clean after each completed message";
+let test_buffer_starts_clean () =
+  let feed = create_feed ~max_retained:max_int in
+  assert (feed ~chunk:"first|" ~is_payload:true ~is_final:false = Accumulating);
+  assert (feed ~chunk:"PING" ~is_payload:false ~is_final:false = Ignored);
+  assert (feed ~chunk:"second" ~is_payload:true ~is_final:true = Complete "first|second");
+  assert (feed ~chunk:"fresh" ~is_payload:true ~is_final:true = Complete "fresh")
 
-  (* an empty final chunk still closes the message *)
+let test_empty_final_chunk () =
+  let feed = create_feed ~max_retained:max_int in
   assert (feed ~chunk:"tail" ~is_payload:true ~is_final:false = Accumulating);
-  assert (feed ~chunk:"" ~is_payload:true ~is_final:true = Complete "tail");
-  pass "an empty final chunk completes the pending message";
+  assert (feed ~chunk:"" ~is_payload:true ~is_final:true = Complete "tail")
 
-  (* a message past max_retained releases the buffer (Buffer.reset instead
-     of clear — memory release itself is stdlib-guaranteed, not observable
-     here); assembly must keep working afterwards *)
-  let feed_small = accumulate ~max_retained:8 ~message_buffer in
-  assert (feed_small ~chunk:"0123456789" ~is_payload:true ~is_final:true = Complete "0123456789");
-  assert (feed_small ~chunk:"next " ~is_payload:true ~is_final:false = Accumulating);
-  assert (feed_small ~chunk:"message" ~is_payload:true ~is_final:true = Complete "next message");
-  pass "an oversized message releases the buffer and assembly continues";
+(* a message past max_retained resets the buffer instead of clearing it; assembly keeps working afterwards *)
+let test_oversized_message () =
+  let feed = create_feed ~max_retained:8 in
+  assert (feed ~chunk:"0123456789" ~is_payload:true ~is_final:true = Complete "0123456789");
+  assert (feed ~chunk:"next " ~is_payload:true ~is_final:false = Accumulating);
+  assert (feed ~chunk:"message" ~is_payload:true ~is_final:true = Complete "next message")
 
-  print_endline "all reassembly tests passed"
+let () =
+  Alcotest.run "cdp-lwt reassembly"
+    [
+      ( "reassembly",
+        [
+          Alcotest.test_case "an unfragmented single-chunk message completes at once" `Quick test_single_chunk;
+          Alcotest.test_case "a frame split into chunks reassembles in order" `Quick test_frame_in_chunks;
+          Alcotest.test_case "fragments reassemble across an interleaved control frame" `Quick
+            test_fragments_around_control_frame;
+          Alcotest.test_case "the buffer starts clean after each completed message" `Quick test_buffer_starts_clean;
+          Alcotest.test_case "an empty final chunk completes the pending message" `Quick test_empty_final_chunk;
+          Alcotest.test_case "an oversized message releases the buffer and assembly continues" `Quick
+            test_oversized_message;
+        ] );
+    ]

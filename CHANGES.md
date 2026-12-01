@@ -1,3 +1,20 @@
+# Unreleased
+
+## Fixed
+
+- `cdp-lwt`: a tab crash no longer leaves calls on that tab waiting until
+  their timeout (180 seconds by default, forever with `Float.infinity`).
+  Chrome sends `Inspector.targetCrashed` and never answers them. Now the
+  calls and `next_event` waits in flight on that tab fail at once with the
+  new `Connection.Target_crashed`, and so does every later call on it, like
+  Playwright. Close the tab and open a new one.
+
+## Changed
+
+- `cdp-lwt`: the real-Chrome tests (`make test-browser`) are split into four
+  alcotest files, and each test launches its own Chrome, so one failure no
+  longer stops the rest. `alcotest-lwt` is a new test-only dependency.
+
 # 0.2.0 (2026-11-30)
 
 First opam release of `cdp-lwt`. `cdp` is generated from protocol r1756183 (0.1.0: r1687809).

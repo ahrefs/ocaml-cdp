@@ -1,0 +1,95 @@
+(* A tab or the browser dies while calls and event waits are in flight: each must fail typed, never hang. *)
+
+let call = Browser_helpers.call
+let with_page = Browser_helpers.with_page
+let evaluate = Browser_helpers.evaluate
+
+(* only a crash or a close can end this call; kept on window so V8 never collects it *)
+let never_settling_promise = "window.neverSettles = new Promise(() => {})"
+
+(* Chrome announces a closed tab with Target.detachedFromTarget *)
+let test_closed_tab_fails_event_wait () =
+  with_page ~extra_args:[] (fun connection { target_id; session } ->
+    let load_wait = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+    in
+    match%lwt
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a closed tab left its event wait hanging" load_wait
+    with
+    | Cdp_lwt.Connection.Session_detached _gone -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
+
+let expect_target_crashed ~session ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Target_crashed (Some crashed) when Cdp.Target.Session_id.equal crashed session -> ()
+  | other_failure -> Alcotest.fail (context ^ ": expected Target_crashed, got " ^ Printexc.to_string other_failure)
+
+let tab_lifecycle_events =
+  [
+    "Inspector.targetCrashed";
+    "Inspector.detached";
+    "Inspector.targetReloadedAfterCrash";
+    "Target.targetCrashed";
+    "Target.detachedFromTarget";
+    "Target.targetDestroyed";
+  ]
+
+(* records which tab lifecycle events arrive, e.g. ["Inspector.detached {\"reason\":...}"], newest first *)
+let record_tab_lifecycle_events connection =
+  let seen_events = ref [] in
+  List.iter
+    (fun name ->
+      let raw_event : Cdp_json.t Cdp.Event.t = { Cdp.Event.name; parse = Fun.id } in
+      let (_unsubscribe : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection raw_event (fun params ->
+          seen_events := (name ^ " " ^ Cdp.Json.show params) :: !seen_events)
+      in
+      ())
+    tab_lifecycle_events;
+  seen_events
+
+(* crash 1: a tab crashes while a call waits *)
+let test_tab_crash_fails_waiting_call () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt version = call connection Cdp.Browser.Get_version.command in
+    let seen_events = record_tab_lifecycle_events connection in
+    (* Chrome refuses Page.crash while the new tab's first navigation is still pending *)
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    (* the crash Puppeteer and Playwright use in their tests; Page.crash did nothing on Chrome 158 in CI *)
+    let crash_navigation =
+      call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
+    in
+    let%lwt evaluate_failure =
+      try%lwt
+        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
+          waiting_evaluate
+      with Failure reason ->
+        let events = !seen_events |> List.rev |> String.concat "; " in
+        let navigation_outcome =
+          match Lwt.state crash_navigation with
+          | Lwt.Sleep -> "still waiting"
+          | Lwt.Return _navigated -> "answered"
+          | Lwt.Fail failure -> Printexc.to_string failure
+        in
+        Alcotest.fail
+          (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
+             navigation_outcome events)
+    in
+    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    Lwt.return_unit)
+
+let () =
+  Lwt_main.run
+    (Alcotest_lwt.run "browser crash"
+       [
+         ( "tab",
+           [
+             Browser_helpers.define_test "a closed tab fails its event wait typed" test_closed_tab_fails_event_wait;
+             Browser_helpers.define_test "a tab crash fails the call waiting on that tab"
+               test_tab_crash_fails_waiting_call;
+           ] );
+       ])

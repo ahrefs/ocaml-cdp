@@ -137,5 +137,10 @@ jobs:
       - name: Build and test the full stack
         run: LD_LIBRARY_PATH=$HOME/.local/curl/lib opam exec -- make build test
 
+      # Ubuntu pipes every crash to apport, and a crashed tab's process only exits once apport has read it
+      - name: Let crashed processes exit at once (Ubuntu)
+        if: runner.os == 'Linux'
+        run: echo core | sudo tee /proc/sys/kernel/core_pattern
+
       - name: Browser smoke tests
         run: LD_LIBRARY_PATH=$HOME/.local/curl/lib opam exec -- make test-browser

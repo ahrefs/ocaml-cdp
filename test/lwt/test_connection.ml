@@ -2,8 +2,6 @@
    network. The fake records what was sent and lets the test inject incoming
    messages or close the pipe. *)
 
-let pass name = Printf.printf "PASS %s\n" name
-
 type fake = {
   transport : Cdp_lwt.Transport.t;
   sent : string list ref;
@@ -38,675 +36,771 @@ let settle () = Lwt.pause ()
 let get_version = Cdp.Browser.Get_version.command
 let enable_security = Cdp.Security.Enable.command
 
-let () =
-  Lwt_main.run
-    begin
-      (* 1. out-of-order responses: two calls, answers arrive reversed *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let first = Cdp_lwt.Connection.call connection get_version in
-    let second = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":2,"result":{}}|};
-    fake.inject
-      {|{"id":1,"result":{"protocolVersion":"1.3","product":"Chrome/1","revision":"r","userAgent":"u","jsVersion":"14"}}|};
-    let%lwt version = first in
-    let%lwt () = second in
-    assert (version.product = "Chrome/1");
-    pass "out-of-order responses reach the right callers";
-
-    (* 2. an event interleaved between request and response *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let waiting_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    let waiting_call = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.5}}|};
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt fired = waiting_event in
-    let%lwt () = waiting_call in
-    assert (Cdp.Network.Monotonic_time.to_float fired.timestamp = 1.5);
-    pass "event interleaved between request and response";
-
-    (* 3. connection death with two calls and an event wait in flight *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let first = Cdp_lwt.Connection.call connection get_version in
-    let second = Cdp_lwt.Connection.call connection enable_security in
-    let waiting_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    fake.kill ();
-    let all_rejected promise =
-      match%lwt promise with
-      | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_true
-      | exception _other -> Lwt.return_false
-      | _result -> Lwt.return_false
-    in
-    let%lwt first_rejected = all_rejected (Lwt.map ignore first) in
-    let%lwt second_rejected = all_rejected second in
-    let%lwt event_rejected = all_rejected (Lwt.map ignore waiting_event) in
-    assert (first_rejected && second_rejected && event_rejected);
-    let%lwt () = Cdp_lwt.Connection.closed connection in
-    pass "connection death rejects everything in flight, nothing hangs";
-
-    (* 4. a protocol error becomes a typed exception *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let failing = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":1,"error":{"code":-32601,"message":"Security.enable was not found"}}|};
-    let%lwt () =
-      match%lwt failing with
-      | exception Cdp_lwt.Connection.Protocol_error { code = -32601; _ } -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    pass "protocol error becomes Protocol_error with the code";
-
-    (* 5. events are routed by session *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let session_a = Cdp.Target.Session_id.of_string "A" in
-    let for_a = Cdp_lwt.Connection.next_event connection ~session:session_a Cdp.Page.Load_event_fired.event in
-    let for_anyone = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.5},"sessionId":"B"}|};
-    let%lwt () = settle () in
-    assert (Lwt.state for_a = Lwt.Sleep);
-    let%lwt anyone = for_anyone in
-    assert (Cdp.Network.Monotonic_time.to_float anyone.timestamp = 2.5);
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.5},"sessionId":"A"}|};
-    let%lwt fired_a = for_a in
-    assert (Cdp.Network.Monotonic_time.to_float fired_a.timestamp = 3.5);
-    pass "events are routed by session";
-
-    (* 6. what went on the wire is a correct envelope *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let (_ignored : unit Lwt.t) =
-      Cdp_lwt.Connection.call connection ~session:(Cdp.Target.Session_id.of_string "S1") enable_security
-    in
-    let%lwt () = settle () in
-    (match !(fake.sent) with
-    | [ raw ] ->
-      assert (
-        Yojson.Basic.from_string raw
-        = `Assoc [ "id", `Int 1; "method", `String "Security.enable"; "sessionId", `String "S1" ])
-    | _unexpected -> assert false);
-    pass "sent envelope carries id, method, and session";
-
-    (* 7. timeout fires, and the late response is dropped harmlessly *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let slow = Cdp_lwt.Connection.call connection ~timeout:0.05 get_version in
-    let%lwt () =
-      match%lwt Lwt.map ignore slow with
-      | exception Cdp_lwt.Connection.Call_timeout "Browser.getVersion" -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    fake.inject
-      {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
-    let followup = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":2,"result":{}}|};
-    let%lwt () = followup in
-    pass "timeout raises Call_timeout; the late response is dropped";
-
-    (* 8. a response that fails to parse rejects that call only *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let poisoned = Cdp_lwt.Connection.call connection get_version in
-    fake.inject {|{"id":1,"result":{"unexpected":"shape"}}|};
-    let%lwt () =
-      match%lwt Lwt.map ignore poisoned with
-      | exception Cdp_lwt.Connection.Protocol_error _classified -> assert false
-      | exception _parse_failure -> Lwt.return_unit
-      | () -> assert false
-    in
-    let survivor = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":2,"result":{}}|};
-    let%lwt () = survivor in
-    pass "unparseable result rejects one call, the connection survives";
-
-    (* 9. wire garbage is ignored and the connection keeps working *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let resilient = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject "this is not even json";
-    fake.inject {|{"neither":"response","nor":"event"}|};
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = resilient in
-    pass "garbage on the wire is ignored, the connection keeps working";
-
-    (* 10. calling on a closed connection fails fast instead of hanging *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    fake.kill ();
-    let%lwt () = Cdp_lwt.Connection.closed connection in
-    let%lwt () =
-      match%lwt Cdp_lwt.Connection.call connection enable_security with
-      | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    let%lwt () =
-      match%lwt Lwt.map ignore (Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event) with
-      | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    pass "call and next_event on a closed connection fail fast";
-
-    (* 11. two waiters on one event both fire; another event is undisturbed *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let first_waiter = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    let second_waiter = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    let other_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Frame_detached.event in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":4.5}}|};
-    let%lwt first_fired = first_waiter in
-    let%lwt second_fired = second_waiter in
-    assert (Cdp.Network.Monotonic_time.to_float first_fired.timestamp = 4.5);
-    assert (Cdp.Network.Monotonic_time.to_float second_fired.timestamp = 4.5);
-    let%lwt () = settle () in
-    assert (Lwt.state (Lwt.map ignore other_event) = Lwt.Sleep);
-    pass "concurrent waiters both fire; other events are undisturbed";
-
-    (* 12. re-armed one-shot waiters see events in order *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let first_round = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
-    let%lwt first_seen = first_round in
-    let second_round = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
-    let%lwt second_seen = second_round in
-    assert (Cdp.Network.Monotonic_time.to_float first_seen.timestamp = 1.0);
-    assert (Cdp.Network.Monotonic_time.to_float second_seen.timestamp = 2.0);
-    pass "re-armed waiters see events in order";
-
-    (* 13. local close (not remote death) rejects in-flight work and resolves closed *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let in_flight = Cdp_lwt.Connection.call connection enable_security in
-    let%lwt () = Cdp_lwt.Connection.close connection in
-    let%lwt () =
-      match%lwt in_flight with
-      | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    let%lwt () = Cdp_lwt.Connection.closed connection in
-    pass "local close rejects in-flight calls and resolves closed";
-
-    (* 14. Lwt.cancel on a call cleans up; the connection keeps working *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let cancelled = Cdp_lwt.Connection.call connection get_version in
-    let%lwt () = settle () in
-    Lwt.cancel cancelled;
-    assert (Hashtbl.length connection.pending = 0);
-    fake.inject
-      {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
-    let survivor = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":2,"result":{}}|};
-    let%lwt () = survivor in
-    assert (Lwt.state (Lwt.map ignore cancelled) = Lwt.Fail Lwt.Canceled);
-    pass "a cancelled call cleans up and the connection keeps working";
-
-    (* 15. persistent on_event sees every occurrence until unsubscribed;
+let tests =
+  [
+    Lwt_test_helpers.define_test "out-of-order responses reach the right callers" (fun () ->
+      (* out-of-order responses: two calls, answers arrive reversed *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let first = Cdp_lwt.Connection.call connection get_version in
+      let second = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":2,"result":{}}|};
+      fake.inject
+        {|{"id":1,"result":{"protocolVersion":"1.3","product":"Chrome/1","revision":"r","userAgent":"u","jsVersion":"14"}}|};
+      let%lwt version = first in
+      let%lwt () = second in
+      assert (version.product = "Chrome/1");
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "event interleaved between request and response" (fun () ->
+      (* an event interleaved between request and response *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let waiting_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      let waiting_call = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.5}}|};
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt fired = waiting_event in
+      let%lwt () = waiting_call in
+      assert (Cdp.Network.Monotonic_time.to_float fired.timestamp = 1.5);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "connection death rejects everything in flight, nothing hangs" (fun () ->
+      (* connection death with two calls and an event wait in flight *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let first = Cdp_lwt.Connection.call connection get_version in
+      let second = Cdp_lwt.Connection.call connection enable_security in
+      let waiting_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      fake.kill ();
+      let all_rejected promise =
+        match%lwt promise with
+        | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_true
+        | exception _other -> Lwt.return_false
+        | _result -> Lwt.return_false
+      in
+      let%lwt first_rejected = all_rejected (Lwt.map ignore first) in
+      let%lwt second_rejected = all_rejected second in
+      let%lwt event_rejected = all_rejected (Lwt.map ignore waiting_event) in
+      assert (first_rejected && second_rejected && event_rejected);
+      let%lwt () = Cdp_lwt.Connection.closed connection in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "protocol error becomes Protocol_error with the code" (fun () ->
+      (* a protocol error becomes a typed exception *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let failing = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":1,"error":{"code":-32601,"message":"Security.enable was not found"}}|};
+      let%lwt () =
+        match%lwt failing with
+        | exception Cdp_lwt.Connection.Protocol_error { code = -32601; _ } -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "events are routed by session" (fun () ->
+      (* events are routed by session *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let session_a = Cdp.Target.Session_id.of_string "A" in
+      let for_a = Cdp_lwt.Connection.next_event connection ~session:session_a Cdp.Page.Load_event_fired.event in
+      let for_anyone = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.5},"sessionId":"B"}|};
+      let%lwt () = settle () in
+      assert (Lwt.state for_a = Lwt.Sleep);
+      let%lwt anyone = for_anyone in
+      assert (Cdp.Network.Monotonic_time.to_float anyone.timestamp = 2.5);
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.5},"sessionId":"A"}|};
+      let%lwt fired_a = for_a in
+      assert (Cdp.Network.Monotonic_time.to_float fired_a.timestamp = 3.5);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "sent envelope carries id, method, and session" (fun () ->
+      (* what went on the wire is a correct envelope *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let (_ignored : unit Lwt.t) =
+        Cdp_lwt.Connection.call connection ~session:(Cdp.Target.Session_id.of_string "S1") enable_security
+      in
+      let%lwt () = settle () in
+      (match !(fake.sent) with
+      | [ raw ] ->
+        assert (
+          Yojson.Basic.from_string raw
+          = `Assoc [ "id", `Int 1; "method", `String "Security.enable"; "sessionId", `String "S1" ])
+      | _unexpected -> assert false);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "timeout raises Call_timeout; the late response is dropped" (fun () ->
+      (* timeout fires, and the late response is dropped harmlessly *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let slow = Cdp_lwt.Connection.call connection ~timeout:0.05 get_version in
+      let%lwt () =
+        match%lwt Lwt.map ignore slow with
+        | exception Cdp_lwt.Connection.Call_timeout "Browser.getVersion" -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      fake.inject
+        {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
+      let followup = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = followup in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "unparseable result rejects one call, the connection survives" (fun () ->
+      (* a response that fails to parse rejects that call only *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let poisoned = Cdp_lwt.Connection.call connection get_version in
+      fake.inject {|{"id":1,"result":{"unexpected":"shape"}}|};
+      let%lwt () =
+        match%lwt Lwt.map ignore poisoned with
+        | exception Cdp_lwt.Connection.Protocol_error _classified -> assert false
+        | exception _parse_failure -> Lwt.return_unit
+        | () -> assert false
+      in
+      let survivor = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = survivor in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "garbage on the wire is ignored, the connection keeps working" (fun () ->
+      (* wire garbage is ignored and the connection keeps working *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let resilient = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject "this is not even json";
+      fake.inject {|{"neither":"response","nor":"event"}|};
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = resilient in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "call and next_event on a closed connection fail fast" (fun () ->
+      (* calling on a closed connection fails fast instead of hanging *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      fake.kill ();
+      let%lwt () = Cdp_lwt.Connection.closed connection in
+      let%lwt () =
+        match%lwt Cdp_lwt.Connection.call connection enable_security with
+        | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      let%lwt () =
+        match%lwt Lwt.map ignore (Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event) with
+        | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "concurrent waiters both fire; other events are undisturbed" (fun () ->
+      (* two waiters on one event both fire; another event is undisturbed *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let first_waiter = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      let second_waiter = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      let other_event = Cdp_lwt.Connection.next_event connection Cdp.Page.Frame_detached.event in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":4.5}}|};
+      let%lwt first_fired = first_waiter in
+      let%lwt second_fired = second_waiter in
+      assert (Cdp.Network.Monotonic_time.to_float first_fired.timestamp = 4.5);
+      assert (Cdp.Network.Monotonic_time.to_float second_fired.timestamp = 4.5);
+      let%lwt () = settle () in
+      assert (Lwt.state (Lwt.map ignore other_event) = Lwt.Sleep);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "re-armed waiters see events in order" (fun () ->
+      (* re-armed one-shot waiters see events in order *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let first_round = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
+      let%lwt first_seen = first_round in
+      let second_round = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
+      let%lwt second_seen = second_round in
+      assert (Cdp.Network.Monotonic_time.to_float first_seen.timestamp = 1.0);
+      assert (Cdp.Network.Monotonic_time.to_float second_seen.timestamp = 2.0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "local close rejects in-flight calls and resolves closed" (fun () ->
+      (* local close (not remote death) rejects in-flight work and resolves closed *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let in_flight = Cdp_lwt.Connection.call connection enable_security in
+      let%lwt () = Cdp_lwt.Connection.close connection in
+      let%lwt () =
+        match%lwt in_flight with
+        | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      let%lwt () = Cdp_lwt.Connection.closed connection in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a cancelled call cleans up and the connection keeps working" (fun () ->
+      (* Lwt.cancel on a call cleans up; the connection keeps working *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let cancelled = Cdp_lwt.Connection.call connection get_version in
+      let%lwt () = settle () in
+      Lwt.cancel cancelled;
+      assert (Hashtbl.length connection.pending = 0);
+      fake.inject
+        {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
+      let survivor = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = survivor in
+      assert (Lwt.state (Lwt.map ignore cancelled) = Lwt.Fail Lwt.Canceled);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "on_event sees every occurrence until unsubscribed" (fun () ->
+      (* persistent on_event sees every occurrence until unsubscribed;
            one-shot waiters alongside it are unaffected *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let seen = ref [] in
-    let unsubscribe =
-      Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
-        seen := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen)
-    in
-    let one_shot = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
-    let%lwt first_shot = one_shot in
-    assert (Cdp.Network.Monotonic_time.to_float first_shot.timestamp = 1.0);
-    let%lwt () = settle () in
-    assert (!seen = [ 2.0; 1.0 ]);
-    unsubscribe ();
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.0}}|};
-    let%lwt () = settle () in
-    assert (!seen = [ 2.0; 1.0 ]);
-    pass "on_event sees every occurrence until unsubscribed";
-
-    (* 16. a transport that dies with its own error delivers it to in-flight
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let seen = ref [] in
+      let unsubscribe =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
+          seen := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen)
+      in
+      let one_shot = Cdp_lwt.Connection.next_event connection Cdp.Page.Load_event_fired.event in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
+      let%lwt first_shot = one_shot in
+      assert (Cdp.Network.Monotonic_time.to_float first_shot.timestamp = 1.0);
+      let%lwt () = settle () in
+      assert (!seen = [ 2.0; 1.0 ]);
+      unsubscribe ();
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.0}}|};
+      let%lwt () = settle () in
+      assert (!seen = [ 2.0; 1.0 ]);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a transport's own error reaches in-flight calls typed" (fun () ->
+      (* a transport that dies with its own error delivers it to in-flight
            work, instead of the generic Connection_closed *)
-    let incoming, push_incoming = Lwt_stream.create () in
-    let dying_transport =
-      {
-        Cdp_lwt.Transport.send = (fun _payload -> Lwt.return_unit);
-        receive =
-          (fun () ->
-            match%lwt Lwt_stream.get incoming with
-            | Some _ as message -> Lwt.return message
-            | None -> Lwt.fail Fake_transport_failure);
-        close =
-          (fun () ->
-            push_incoming None;
-            Lwt.return_unit);
-      }
-    in
-    let connection = Cdp_lwt.Connection.create dying_transport in
-    let in_flight = Cdp_lwt.Connection.call connection enable_security in
-    push_incoming None;
-    let%lwt () =
-      match%lwt in_flight with
-      | exception Fake_transport_failure -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    let%lwt () = Cdp_lwt.Connection.closed connection in
-    pass "a transport's own error reaches in-flight calls typed";
-
-    (* 17. a message the json parser rejects only for an unpaired surrogate
+      let incoming, push_incoming = Lwt_stream.create () in
+      let dying_transport =
+        {
+          Cdp_lwt.Transport.send = (fun _payload -> Lwt.return_unit);
+          receive =
+            (fun () ->
+              match%lwt Lwt_stream.get incoming with
+              | Some _ as message -> Lwt.return message
+              | None -> Lwt.fail Fake_transport_failure);
+          close =
+            (fun () ->
+              push_incoming None;
+              Lwt.return_unit);
+        }
+      in
+      let connection = Cdp_lwt.Connection.create dying_transport in
+      let in_flight = Cdp_lwt.Connection.call connection enable_security in
+      push_incoming None;
+      let%lwt () =
+        match%lwt in_flight with
+        | exception Fake_transport_failure -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      let%lwt () = Cdp_lwt.Connection.closed connection in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a lone-surrogate message is repaired, not dropped" (fun () ->
+      (* a message the json parser rejects only for an unpaired surrogate
        escape is repaired and delivered, not silently dropped *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let awaiting = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject "{\"id\":1,\"result\":{},\"note\":\"\\ud83d\"}";
-    let%lwt () = awaiting in
-    pass "a lone-surrogate message is repaired, not dropped";
-
-    (* 18. a message holding an integer past OCaml's 63 bits is reparsed
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let awaiting = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject "{\"id\":1,\"result\":{},\"note\":\"\\ud83d\"}";
+      let%lwt () = awaiting in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "an oversized-integer message is delivered, not dropped" (fun () ->
+      (* a message holding an integer past OCaml's 63 bits is reparsed
        tolerantly and delivered, not silently dropped *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let awaiting = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject "{\"id\":1,\"result\":{},\"big\":4611686018427387904}";
-    let%lwt () = awaiting in
-    pass "an oversized-integer message is delivered, not dropped";
-
-    (* 19. a detached session fails ITS in-flight work typed; work on other
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let awaiting = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject "{\"id\":1,\"result\":{},\"big\":4611686018427387904}";
+      let%lwt () = awaiting in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a detached session fails its calls and waiters; the rest survives" (fun () ->
+      (* a detached session fails ITS in-flight work typed; work on other
        sessions (and the root) survives untouched *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let session = Cdp.Target.Session_id.of_string "dead-session" in
-    let session_call = Cdp_lwt.Connection.call connection ~session enable_security in
-    let session_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
-    let root_call = Cdp_lwt.Connection.call connection get_version in
-    let second_session_call = Cdp_lwt.Connection.call connection ~session enable_security in
-    fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"dead-session","targetId":"t"}}|};
-    let expect_detached call_on_session =
-      match%lwt call_on_session with
-      | exception Cdp_lwt.Connection.Session_detached detached ->
-        assert (Cdp.Target.Session_id.to_string detached = "dead-session");
-        Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    let%lwt () = expect_detached session_call in
-    let%lwt () = expect_detached second_session_call in
-    let%lwt () =
-      match%lwt Lwt.map ignore session_event with
-      | exception Cdp_lwt.Connection.Session_detached _detached -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    fake.inject
-      {|{"id":2,"result":{"protocolVersion":"1.3","product":"alive","revision":"r","userAgent":"u","jsVersion":"14"}}|};
-    let%lwt version = root_call in
-    assert (version.product = "alive");
-    assert (Hashtbl.length connection.pending = 0);
-    pass "a detached session fails its calls and waiters; the rest survives";
-
-    (* 20. on_event ~session sees only its session's events, and only until
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let session = Cdp.Target.Session_id.of_string "dead-session" in
+      let session_call = Cdp_lwt.Connection.call connection ~session enable_security in
+      let session_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+      let root_call = Cdp_lwt.Connection.call connection get_version in
+      let second_session_call = Cdp_lwt.Connection.call connection ~session enable_security in
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"dead-session","targetId":"t"}}|};
+      let expect_detached call_on_session =
+        match%lwt call_on_session with
+        | exception Cdp_lwt.Connection.Session_detached detached ->
+          assert (Cdp.Target.Session_id.to_string detached = "dead-session");
+          Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      let%lwt () = expect_detached session_call in
+      let%lwt () = expect_detached second_session_call in
+      let%lwt () =
+        match%lwt Lwt.map ignore session_event with
+        | exception Cdp_lwt.Connection.Session_detached _detached -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      fake.inject
+        {|{"id":2,"result":{"protocolVersion":"1.3","product":"alive","revision":"r","userAgent":"u","jsVersion":"14"}}|};
+      let%lwt version = root_call in
+      assert (version.product = "alive");
+      assert (Hashtbl.length connection.pending = 0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "on_event with a session filters to that session until unsubscribed" (fun () ->
+      (* on_event ~session sees only its session's events, and only until
        unsubscribed; an unfiltered subscription alongside sees everything *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let session_a = Cdp.Target.Session_id.of_string "session-a" in
-    let seen_a = ref [] in
-    let seen_all = ref [] in
-    let unsubscribe_a =
-      Cdp_lwt.Connection.on_event connection ~session:session_a Cdp.Page.Load_event_fired.event (fun fired ->
-        seen_a := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen_a)
-    in
-    let (_unsubscribe_all : unit -> unit) =
-      Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
-        seen_all := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen_all)
-    in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"session-a"}|};
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0},"sessionId":"session-b"}|};
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.0}}|};
-    let%lwt () = settle () in
-    assert (!seen_a = [ 1.0 ]);
-    assert (!seen_all = [ 3.0; 2.0; 1.0 ]);
-    unsubscribe_a ();
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":4.0},"sessionId":"session-a"}|};
-    let%lwt () = settle () in
-    assert (!seen_a = [ 1.0 ]);
-    assert (!seen_all = [ 4.0; 3.0; 2.0; 1.0 ]);
-    pass "on_event with a session filters to that session until unsubscribed";
-
-    (* 21. a lone LOW surrogate parses without error, so only a pre-parse
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let session_a = Cdp.Target.Session_id.of_string "session-a" in
+      let seen_a = ref [] in
+      let seen_all = ref [] in
+      let unsubscribe_a =
+        Cdp_lwt.Connection.on_event connection ~session:session_a Cdp.Page.Load_event_fired.event (fun fired ->
+          seen_a := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen_a)
+      in
+      let (_unsubscribe_all : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
+          seen_all := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen_all)
+      in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"session-a"}|};
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0},"sessionId":"session-b"}|};
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":3.0}}|};
+      let%lwt () = settle () in
+      assert (!seen_a = [ 1.0 ]);
+      assert (!seen_all = [ 3.0; 2.0; 1.0 ]);
+      unsubscribe_a ();
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":4.0},"sessionId":"session-a"}|};
+      let%lwt () = settle () in
+      assert (!seen_a = [ 1.0 ]);
+      assert (!seen_all = [ 4.0; 3.0; 2.0; 1.0 ]);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a lone low surrogate arrives repaired, not as invalid utf-8" (fun () ->
+      (* a lone LOW surrogate parses without error, so only a pre-parse
        repair keeps invalid UTF-8 bytes out of delivered strings *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let awaiting = Cdp_lwt.Connection.call connection get_version in
-    fake.inject
-      "{\"id\":1,\"result\":{\"protocolVersion\":\"1.3\",\"product\":\"\\udc00\",\"revision\":\"r\",\"userAgent\":\"u\",\"jsVersion\":\"14\"}}";
-    let%lwt version = awaiting in
-    assert (String.is_valid_utf_8 version.product);
-    assert (version.product = "\239\191\189");
-    pass "a lone low surrogate arrives repaired, not as invalid utf-8";
-
-    (* 22. with_connection closes on both exits: a returned value and a
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let awaiting = Cdp_lwt.Connection.call connection get_version in
+      fake.inject
+        "{\"id\":1,\"result\":{\"protocolVersion\":\"1.3\",\"product\":\"\\udc00\",\"revision\":\"r\",\"userAgent\":\"u\",\"jsVersion\":\"14\"}}";
+      let%lwt version = awaiting in
+      assert (String.is_valid_utf_8 version.product);
+      assert (version.product = "\239\191\189");
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "with_connection closes on normal return and on a raising callback" (fun () ->
+      (* with_connection closes on both exits: a returned value and a
        raised exception *)
-    let fake = make_fake () in
-    let seen = ref None in
-    let%lwt result =
-      Cdp_lwt.Connection.with_connection fake.transport (fun connection ->
-        seen := Some connection;
-        assert (not (Cdp_lwt.Connection.is_closed connection));
-        Lwt.return 42)
-    in
-    assert (result = 42);
-    let%lwt () =
-      match !seen with
-      | Some connection -> Cdp_lwt.Connection.closed connection
-      | None -> assert false
-    in
-    let fake = make_fake () in
-    let seen = ref None in
-    let%lwt () =
-      try%lwt
+      let fake = make_fake () in
+      let seen = ref None in
+      let%lwt result =
         Cdp_lwt.Connection.with_connection fake.transport (fun connection ->
           seen := Some connection;
-          Lwt.fail Fake_callback_failure)
-      with Fake_callback_failure -> Lwt.return_unit
-    in
-    let%lwt () =
-      match !seen with
-      | Some connection -> Cdp_lwt.Connection.closed connection
-      | None -> assert false
-    in
-    pass "with_connection closes on normal return and on a raising callback";
-
-    (* 23. ~timeout:Float.infinity opts out of the 180s default: no timer is
+          assert (not (Cdp_lwt.Connection.is_closed connection));
+          Lwt.return 42)
+      in
+      assert (result = 42);
+      let%lwt () =
+        match !seen with
+        | Some connection -> Cdp_lwt.Connection.closed connection
+        | None -> assert false
+      in
+      let fake = make_fake () in
+      let seen = ref None in
+      let%lwt () =
+        try%lwt
+          Cdp_lwt.Connection.with_connection fake.transport (fun connection ->
+            seen := Some connection;
+            Lwt.fail Fake_callback_failure)
+        with Fake_callback_failure -> Lwt.return_unit
+      in
+      let%lwt () =
+        match !seen with
+        | Some connection -> Cdp_lwt.Connection.closed connection
+        | None -> assert false
+      in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "an infinite timeout is a clean opt-out of the default" (fun () ->
+      (* ~timeout:Float.infinity opts out of the 180s default: no timer is
        armed and the call still completes *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let awaiting = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = awaiting in
-    pass "an infinite timeout is a clean opt-out of the default";
-
-    (* 24. a transport refusing a send because it closed surfaces through
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let awaiting = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = awaiting in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a refused send surfaces as Connection_closed through call, and leaves nothing pending"
+      (fun () ->
+      (* a transport refusing a send because it closed surfaces through
        call as Connection_closed — the documented failure, not a transport
        internal *)
-    let incoming, push_incoming = Lwt_stream.create () in
-    let refusing_transport =
-      {
-        Cdp_lwt.Transport.send = (fun _payload -> Lwt.fail Cdp_lwt.Transport.Closed);
-        receive = (fun () -> Lwt_stream.get incoming);
-        close =
-          (fun () ->
-            push_incoming None;
-            Lwt.return_unit);
-      }
-    in
-    let connection = Cdp_lwt.Connection.create refusing_transport in
-    let%lwt () =
-      match%lwt Cdp_lwt.Connection.call connection enable_security with
-      | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
-      | exception _other -> assert false
-      | () -> assert false
-    in
-    assert (Hashtbl.length connection.pending = 0);
-    pass "a refused send surfaces as Connection_closed through call, and leaves nothing pending";
-
-    (* 25. on_event on a closed connection is a silent no-op: no exception,
-       a callable no-op unsubscribe, and a handler that can never run *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    fake.kill ();
-    let%lwt () = Cdp_lwt.Connection.closed connection in
-    let unsubscribe =
-      Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> assert false)
-    in
-    unsubscribe ();
-    pass "on_event on a closed connection is a harmless no-op";
-
-    (* 26. hostile detach shapes must not kill the loop: params absent, and
-       params of a non-object type *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let surviving = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"method":"Target.detachedFromTarget"}|};
-    fake.inject {|{"method":"Target.detachedFromTarget","params":"not an object"}|};
-    fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":42}}|};
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = surviving in
-    pass "malformed detach events are dropped, the connection survives";
-
-    (* 27. a raising on_event handler must not kill the loop; later events
-       still reach other subscribers and calls keep working *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let seen = ref [] in
-    let (_unsubscribe_raising : unit -> unit) =
-      Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> failwith "handler exploded")
-    in
-    let (_unsubscribe_watching : unit -> unit) =
-      Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
-        seen := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen)
-    in
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
-    fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
-    let%lwt () = settle () in
-    assert (!seen = [ 2.0; 1.0 ]);
-    let after_explosions = Cdp_lwt.Connection.call connection enable_security in
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = after_explosions in
-    pass "a raising event handler is contained; the loop and other subscribers live on";
-
-    (* a broken error fails only its own call, at once; ~timeout:1. makes a regression fail fast, not hang *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let broken = Cdp_lwt.Connection.call connection ~timeout:1. get_version in
-    let fine = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
-    fake.inject {|{"id":1,"error":{"code":-32000}}|};
-    fake.inject {|{"id":2,"result":{}}|};
-    let%lwt () =
-      match%lwt broken with
-      | exception Cdp_lwt.Connection.Malformed_reply { id = 1; session = None; reason = _; raw_error = _ } ->
-        Lwt.return_unit
-      | _version -> failwith "a broken error must fail its call with Malformed_reply"
-    in
-    let%lwt () = fine in
-    pass "a broken error fails only its own call, at once; the other call still succeeds";
-
-    (* a command with infinity or NaN in it fails at once, is never sent, and leaves nothing pending *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let expect_refused number =
-      let scale =
-        { Cdp.Command.name = "Demo.setScale"; params = Some (`Assoc [ "scale", `Float number ]); parse = ignore }
+      let incoming, push_incoming = Lwt_stream.create () in
+      let refusing_transport =
+        {
+          Cdp_lwt.Transport.send = (fun _payload -> Lwt.fail Cdp_lwt.Transport.Closed);
+          receive = (fun () -> Lwt_stream.get incoming);
+          close =
+            (fun () ->
+              push_incoming None;
+              Lwt.return_unit);
+        }
       in
-      match%lwt Cdp_lwt.Connection.call connection ~timeout:1. scale with
-      | () -> failwith "a command with infinity or NaN in it must fail with Invalid_argument"
-      | exception Invalid_argument message ->
-        assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Demo.setScale: " message);
-        Lwt.return_unit
-    in
-    let%lwt () = expect_refused Float.infinity in
-    let%lwt () = expect_refused Float.neg_infinity in
-    let%lwt () = expect_refused Float.nan in
-    assert (!(fake.sent) = []);
-    assert (Hashtbl.length connection.pending = 0);
-    (* the 3 refused calls used ids 1 to 3 *)
-    let survivor = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
-    fake.inject {|{"id":4,"result":{}}|};
-    let%lwt () = survivor in
-    pass "a command with infinity or NaN in it fails at once, unsent, and the connection keeps working";
-
-    (* a timeout that is NaN, 0 or negative fails at once and sends nothing; Float.infinity still waits *)
-    let fake = make_fake () in
-    let connection = Cdp_lwt.Connection.create fake.transport in
-    let expect_rejected timeout =
-      let rejected =
-        match%lwt Cdp_lwt.Connection.call connection ~timeout enable_security with
-        | () -> failwith (Printf.sprintf "timeout %g must fail with Invalid_argument" timeout)
+      let connection = Cdp_lwt.Connection.create refusing_transport in
+      let%lwt () =
+        match%lwt Cdp_lwt.Connection.call connection enable_security with
+        | exception Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
+        | exception _other -> assert false
+        | () -> assert false
+      in
+      assert (Hashtbl.length connection.pending = 0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "on_event on a closed connection is a harmless no-op" (fun () ->
+      (* on_event on a closed connection is a silent no-op: no exception,
+       a callable no-op unsubscribe, and a handler that can never run *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      fake.kill ();
+      let%lwt () = Cdp_lwt.Connection.closed connection in
+      let unsubscribe =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> assert false)
+      in
+      unsubscribe ();
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "malformed detach events are dropped, the connection survives" (fun () ->
+      (* hostile detach shapes must not kill the loop: params absent, and
+       params of a non-object type *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let surviving = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"method":"Target.detachedFromTarget"}|};
+      fake.inject {|{"method":"Target.detachedFromTarget","params":"not an object"}|};
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":42}}|};
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = surviving in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a raising event handler is contained; the loop and other subscribers live on"
+      (fun () ->
+      (* a raising on_event handler must not kill the loop; later events
+       still reach other subscribers and calls keep working *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let seen = ref [] in
+      let (_unsubscribe_raising : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired ->
+          failwith "handler exploded")
+      in
+      let (_unsubscribe_watching : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun fired ->
+          seen := Cdp.Network.Monotonic_time.to_float fired.timestamp :: !seen)
+      in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|};
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
+      let%lwt () = settle () in
+      assert (!seen = [ 2.0; 1.0 ]);
+      let after_explosions = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = after_explosions in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a broken error fails only its own call, at once; the other call still succeeds"
+      (fun () ->
+      (* a broken error fails only its own call, at once; ~timeout:1. makes a regression fail fast, not hang *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let broken = Cdp_lwt.Connection.call connection ~timeout:1. get_version in
+      let fine = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+      fake.inject {|{"id":1,"error":{"code":-32000}}|};
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () =
+        match%lwt broken with
+        | exception Cdp_lwt.Connection.Malformed_reply { id = 1; session = None; reason = _; raw_error = _ } ->
+          Lwt.return_unit
+        | _version -> failwith "a broken error must fail its call with Malformed_reply"
+      in
+      let%lwt () = fine in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "a command with infinity or NaN in it fails at once, unsent, and the connection keeps working" (fun () ->
+      (* a command with infinity or NaN in it fails at once, is never sent, and leaves nothing pending *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let expect_refused number =
+        let scale =
+          { Cdp.Command.name = "Demo.setScale"; params = Some (`Assoc [ "scale", `Float number ]); parse = ignore }
+        in
+        match%lwt Cdp_lwt.Connection.call connection ~timeout:1. scale with
+        | () -> failwith "a command with infinity or NaN in it must fail with Invalid_argument"
         | exception Invalid_argument message ->
-          assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Security.enable: timeout" message);
+          assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Demo.setScale: " message);
           Lwt.return_unit
       in
-      let hung =
-        let%lwt () = Lwt_unix.sleep 2. in
-        failwith (Printf.sprintf "timeout %g must fail at once" timeout)
-      in
-      Lwt.pick [ rejected; hung ]
-    in
-    let%lwt () = expect_rejected Float.nan in
-    let%lwt () = expect_rejected 0. in
-    let%lwt () = expect_rejected (-1.) in
-    let%lwt () = expect_rejected Float.neg_infinity in
-    assert (!(fake.sent) = []);
-    assert (Hashtbl.length connection.pending = 0);
-    let waiting_forever = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
-    (* the rejected calls took no id *)
-    assert (
-      !(fake.sent)
-      |> List.map (fun payload -> payload |> Yojson.Basic.from_string |> Yojson.Basic.Util.member "id")
-      = [ `Int 1 ]);
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = waiting_forever in
-    pass "a NaN, 0 or negative timeout fails at once and sends nothing; Float.infinity still works";
-
-    (* the timeout covers a send that never finishes, not only the wait for the reply *)
-    let fake = make_fake () in
-    let stuck_send, _never_finished = Lwt.task () in
-    let connection =
-      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
-    in
-    let timed_call =
-      match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 enable_security with
-      | () -> failwith "a call whose send never finishes must time out"
-      | exception Cdp_lwt.Connection.Call_timeout "Security.enable" -> Lwt.return_unit
-    in
-    let%lwt () =
-      Lwt.pick
-        [
-          timed_call;
-          (let%lwt () = Lwt_unix.sleep 2. in
-           failwith "the timeout did not cover the send");
-        ]
-    in
-    assert (Hashtbl.length connection.pending = 0);
-    assert (Lwt.state stuck_send = Lwt.Fail Lwt.Canceled);
-    pass "the timeout covers the send too, and cancels it";
-
-    (* a detach while the send still waits fails the call at once with Session_detached, not Call_timeout *)
-    let fake = make_fake () in
-    let stuck_send, _never_finished = Lwt.task () in
-    let connection =
-      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
-    in
-    let doomed =
-      Cdp_lwt.Connection.call connection ~session:(Cdp.Target.Session_id.of_string "doomed") ~timeout:1. enable_security
-    in
-    fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"doomed"}}|};
-    let%lwt () = settle () in
-    assert (
-      Lwt.state (Lwt.map ignore doomed)
-      = Lwt.Fail (Cdp_lwt.Connection.Session_detached (Cdp.Target.Session_id.of_string "doomed")));
-    assert (Hashtbl.length connection.pending = 0);
-    pass "a detach while the send still waits fails the call at once";
-
-    (* a send that fails at once disarms the timer instead of leaving it to fire later *)
-    let fake = make_fake () in
-    let connection =
-      Cdp_lwt.Connection.create
-        { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> raise Fake_transport_failure) }
-    in
-    let sleepers_before = Lwt_engine.timer_count () in
-    let%lwt () =
-      match%lwt Cdp_lwt.Connection.call connection ~timeout:30. enable_security with
-      | () -> failwith "a send that raises must fail the call"
-      | exception Fake_transport_failure -> Lwt.return_unit
-    in
-    assert (Lwt_engine.timer_count () = sleepers_before);
-    pass "a send that fails at once leaves no timer behind";
-
-    (* a reply that arrives while sends are still flushing does not cancel them *)
-    let fake = make_fake () in
-    let flushed, finish_flush = Lwt.task () in
-    let connection =
-      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> flushed) }
-    in
-    let first = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
-    let second = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = first in
-    assert (Lwt.state flushed = Lwt.Sleep);
-    Lwt.wakeup_later finish_flush ();
-    fake.inject {|{"id":2,"result":{}}|};
-    let%lwt () = second in
-    pass "a reply does not cancel a send still flushing";
-
-    (* with no timeout, cancelling a call whose send cannot be cancelled still ends the call *)
-    let fake = make_fake () in
-    let unstoppable_send, _never_finished = Lwt.wait () in
-    let connection =
-      Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> unstoppable_send) }
-    in
-    let endless = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
-    Lwt.cancel endless;
-    assert (Lwt.state endless = Lwt.Fail Lwt.Canceled);
-    assert (Hashtbl.length connection.pending = 0);
-    pass "cancelling a call ends it even when its send cannot be cancelled";
-
-    (* a call that times out while queued behind a slow send is never sent, and the next call still goes out *)
-    let fake = make_fake () in
-    let send_lock = Lwt_mutex.create () in
-    let wire = ref [] in
-    let slow_send_done, finish_slow_send = Lwt.wait () in
-    let locking_send payload =
-      Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
-        let%lwt () =
-          match !wire with
-          | [] -> slow_send_done
-          | _already_sent -> Lwt.return_unit
+      let%lwt () = expect_refused Float.infinity in
+      let%lwt () = expect_refused Float.neg_infinity in
+      let%lwt () = expect_refused Float.nan in
+      assert (!(fake.sent) = []);
+      assert (Hashtbl.length connection.pending = 0);
+      (* the 3 refused calls used ids 1 to 3 *)
+      let survivor = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+      fake.inject {|{"id":4,"result":{}}|};
+      let%lwt () = survivor in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "a NaN, 0 or negative timeout fails at once and sends nothing; Float.infinity still works" (fun () ->
+      (* a timeout that is NaN, 0 or negative fails at once and sends nothing; Float.infinity still waits *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let expect_rejected timeout =
+        let rejected =
+          match%lwt Cdp_lwt.Connection.call connection ~timeout enable_security with
+          | () -> failwith (Printf.sprintf "timeout %g must fail with Invalid_argument" timeout)
+          | exception Invalid_argument message ->
+            assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Security.enable: timeout" message);
+            Lwt.return_unit
         in
-        wire := payload :: !wire;
-        Lwt.return_unit)
-    in
-    let connection = Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = locking_send } in
-    let slow = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
-    let%lwt () =
-      match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 get_version with
-      | _version -> failwith "a call queued behind a slow send must time out"
-      | exception Cdp_lwt.Connection.Call_timeout "Browser.getVersion" -> Lwt.return_unit
-    in
-    Lwt.wakeup_later finish_slow_send ();
-    fake.inject {|{"id":1,"result":{}}|};
-    let%lwt () = slow in
-    let next = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
-    fake.inject {|{"id":3,"result":{}}|};
-    let%lwt () = next in
-    let sent_ids =
-      !wire |> List.rev |> List.map (fun payload -> Yojson.Basic.from_string payload |> Yojson.Basic.Util.member "id")
-    in
-    assert (sent_ids = [ `Int 1; `Int 3 ]);
-    pass "a call that times out while queued is never sent, and the next call still goes out";
+        let hung =
+          let%lwt () = Lwt_unix.sleep 2. in
+          failwith (Printf.sprintf "timeout %g must fail at once" timeout)
+        in
+        Lwt.pick [ rejected; hung ]
+      in
+      let%lwt () = expect_rejected Float.nan in
+      let%lwt () = expect_rejected 0. in
+      let%lwt () = expect_rejected (-1.) in
+      let%lwt () = expect_rejected Float.neg_infinity in
+      assert (!(fake.sent) = []);
+      assert (Hashtbl.length connection.pending = 0);
+      let waiting_forever = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+      (* the rejected calls took no id *)
+      assert (
+        !(fake.sent)
+        |> List.map (fun payload -> payload |> Yojson.Basic.from_string |> Yojson.Basic.Util.member "id")
+        = [ `Int 1 ]);
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = waiting_forever in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "the timeout covers the send too, and cancels it" (fun () ->
+      (* the timeout covers a send that never finishes, not only the wait for the reply *)
+      let fake = make_fake () in
+      let stuck_send, _never_finished = Lwt.task () in
+      let connection =
+        Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
+      in
+      let timed_call =
+        match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 enable_security with
+        | () -> failwith "a call whose send never finishes must time out"
+        | exception Cdp_lwt.Connection.Call_timeout "Security.enable" -> Lwt.return_unit
+      in
+      let%lwt () =
+        Lwt.pick
+          [
+            timed_call;
+            (let%lwt () = Lwt_unix.sleep 2. in
+             failwith "the timeout did not cover the send");
+          ]
+      in
+      assert (Hashtbl.length connection.pending = 0);
+      assert (Lwt.state stuck_send = Lwt.Fail Lwt.Canceled);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a detach while the send still waits fails the call at once" (fun () ->
+      (* a detach while the send still waits fails the call at once with Session_detached, not Call_timeout *)
+      let fake = make_fake () in
+      let stuck_send, _never_finished = Lwt.task () in
+      let connection =
+        Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> stuck_send) }
+      in
+      let doomed =
+        Cdp_lwt.Connection.call connection
+          ~session:(Cdp.Target.Session_id.of_string "doomed")
+          ~timeout:1. enable_security
+      in
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"doomed"}}|};
+      let%lwt () = settle () in
+      assert (
+        Lwt.state (Lwt.map ignore doomed)
+        = Lwt.Fail (Cdp_lwt.Connection.Session_detached (Cdp.Target.Session_id.of_string "doomed")));
+      assert (Hashtbl.length connection.pending = 0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a send that fails at once leaves no timer behind" (fun () ->
+      (* a send that fails at once disarms the timer instead of leaving it to fire later *)
+      let fake = make_fake () in
+      let connection =
+        Cdp_lwt.Connection.create
+          { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> raise Fake_transport_failure) }
+      in
+      let sleepers_before = Lwt_engine.timer_count () in
+      let%lwt () =
+        match%lwt Cdp_lwt.Connection.call connection ~timeout:30. enable_security with
+        | () -> failwith "a send that raises must fail the call"
+        | exception Fake_transport_failure -> Lwt.return_unit
+      in
+      assert (Lwt_engine.timer_count () = sleepers_before);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a reply does not cancel a send still flushing" (fun () ->
+      (* a reply that arrives while sends are still flushing does not cancel them *)
+      let fake = make_fake () in
+      let flushed, finish_flush = Lwt.task () in
+      let connection =
+        Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> flushed) }
+      in
+      let first = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+      let second = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = first in
+      assert (Lwt.state flushed = Lwt.Sleep);
+      Lwt.wakeup_later finish_flush ();
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = second in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "cancelling a call ends it even when its send cannot be cancelled" (fun () ->
+      (* with no timeout, cancelling a call whose send cannot be cancelled still ends the call *)
+      let fake = make_fake () in
+      let unstoppable_send, _never_finished = Lwt.wait () in
+      let connection =
+        Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = (fun _payload -> unstoppable_send) }
+      in
+      let endless = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+      Lwt.cancel endless;
+      assert (Lwt.state endless = Lwt.Fail Lwt.Canceled);
+      assert (Hashtbl.length connection.pending = 0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a call that times out while queued is never sent, and the next call still goes out"
+      (fun () ->
+      (* a call that times out while queued behind a slow send is never sent, and the next call still goes out *)
+      let fake = make_fake () in
+      let send_lock = Lwt_mutex.create () in
+      let wire = ref [] in
+      let slow_send_done, finish_slow_send = Lwt.wait () in
+      let locking_send payload =
+        Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
+          let%lwt () =
+            match !wire with
+            | [] -> slow_send_done
+            | _already_sent -> Lwt.return_unit
+          in
+          wire := payload :: !wire;
+          Lwt.return_unit)
+      in
+      let connection = Cdp_lwt.Connection.create { fake.transport with Cdp_lwt.Transport.send = locking_send } in
+      let slow = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
+      let%lwt () =
+        match%lwt Cdp_lwt.Connection.call connection ~timeout:0.05 get_version with
+        | _version -> failwith "a call queued behind a slow send must time out"
+        | exception Cdp_lwt.Connection.Call_timeout "Browser.getVersion" -> Lwt.return_unit
+      in
+      Lwt.wakeup_later finish_slow_send ();
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = slow in
+      let next = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
+      fake.inject {|{"id":3,"result":{}}|};
+      let%lwt () = next in
+      let sent_ids =
+        !wire |> List.rev |> List.map (fun payload -> Yojson.Basic.from_string payload |> Yojson.Basic.Util.member "id")
+      in
+      assert (sent_ids = [ `Int 1; `Int 3 ]);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "a crashed tab fails its in-flight calls and waits, and every later call on it; on_event on a crashed tab \
+       registers nothing; a detach forgets a crashed session" (fun () ->
+      (* a crashed tab fails its in-flight calls and waits, and every later call on it; other sessions keep working *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
+      let healthy = Cdp.Target.Session_id.of_string "healthy-session" in
+      let target_crashed : Cdp_json.t Cdp.Event.t = { Cdp.Event.name = "Inspector.targetCrashed"; parse = Fun.id } in
+      let expect_crashed promise =
+        assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Target_crashed (Some crashed)))
+      in
+      let in_flight_call = Cdp_lwt.Connection.call connection ~session:crashed enable_security in
+      let in_flight_wait = Cdp_lwt.Connection.next_event connection ~session:crashed Cdp.Page.Load_event_fired.event in
+      let healthy_call = Cdp_lwt.Connection.call connection ~session:healthy enable_security in
+      let call_from_crash_handler = ref None in
+      let (_unsubscribe : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params ->
+          call_from_crash_handler := Some (Cdp_lwt.Connection.call connection ~session:crashed enable_security))
+      in
+      fake.inject {|{"method":"Inspector.targetCrashed","params":{},"sessionId":"crashed-session"}|};
+      let%lwt () = settle () in
+      expect_crashed in_flight_call;
+      expect_crashed in_flight_wait;
+      (match !call_from_crash_handler with
+      | Some handler_call -> expect_crashed handler_call
+      | None -> assert false);
+      expect_crashed (Cdp_lwt.Connection.call connection ~session:crashed enable_security);
+      expect_crashed (Cdp_lwt.Connection.next_event connection ~session:crashed Cdp.Page.Load_event_fired.event);
+      assert (List.length !(fake.sent) = 2);
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = healthy_call in
+      assert (Hashtbl.length connection.pending = 0);
 
-    Lwt.return_unit
-    end
+      (* a subscription on a crashed tab does nothing, like one on a closed connection *)
+      let (_unsubscribe : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params -> ())
+      in
+      assert (Hashtbl.find_all connection.event_waiters "Inspector.targetCrashed" = []);
 
-let () =
-  let malformed =
-    {
-      Cdp.Envelope.id = 1;
-      session = None;
-      reason = "the error needs a whole-number code and a string message";
-      raw_error = `Assoc [ "message", `String "boom"; "data", `Float infinity ];
-    }
-  in
-  assert (
-    String.equal
-      (Printexc.to_string (Cdp_lwt.Connection.Malformed_reply malformed))
-      {|Cdp_lwt.Connection.Malformed_reply: call 1: the error needs a whole-number code and a string message: {"message":"boom","data":"inf"}|});
-  pass "a Malformed_reply with an infinite number still prints the error message"
+      (* once Chrome reports the crashed tab detached, the connection forgets it *)
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"crashed-session"}}|};
+      let%lwt () = settle () in
+      assert (Hashtbl.length connection.crashed_sessions = 0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a reload subscriber's call on the reloaded tab goes out" (fun () ->
+      (* a subscriber to the reload hears it with the crash already cleared, so its call on that tab goes out *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
+      let call_from_reload_handler = ref None in
+      let reloaded_after_crash : Cdp_json.t Cdp.Event.t =
+        { Cdp.Event.name = "Inspector.targetReloadedAfterCrash"; parse = Fun.id }
+      in
+      let (_unsubscribe : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection reloaded_after_crash (fun _params ->
+          call_from_reload_handler := Some (Cdp_lwt.Connection.call connection ~session:crashed enable_security))
+      in
+      fake.inject {|{"method":"Inspector.targetCrashed","params":{},"sessionId":"crashed-session"}|};
+      fake.inject {|{"method":"Inspector.targetReloadedAfterCrash","params":{},"sessionId":"crashed-session"}|};
+      let%lwt () = settle () in
+      let%lwt () = settle () in
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () =
+        match !call_from_reload_handler with
+        | Some handler_call -> handler_call
+        | None -> assert false
+      in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "a crash on a direct page connection fails its calls; a reload after a crash lets calls through again" (fun () ->
+      (* a connection made straight to a page: the crash event has no session *)
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let page_call = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"method":"Inspector.targetCrashed","params":{}}|};
+      let%lwt () = settle () in
+      let expect_page_crashed promise =
+        assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Target_crashed None))
+      in
+      expect_page_crashed page_call;
+      expect_page_crashed (Cdp_lwt.Connection.call connection enable_security);
 
-let () = print_endline "all connection tests passed"
+      (* a tab reloaded after its crash, e.g. from Chrome's window, takes calls again *)
+      fake.inject {|{"method":"Inspector.targetReloadedAfterCrash","params":{}}|};
+      let%lwt () = settle () in
+      let reloaded_call = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject {|{"id":2,"result":{}}|};
+      let%lwt () = reloaded_call in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a Malformed_reply with an infinite number still prints the error message" (fun () ->
+      let malformed =
+        {
+          Cdp.Envelope.id = 1;
+          session = None;
+          reason = "the error needs a whole-number code and a string message";
+          raw_error = `Assoc [ "message", `String "boom"; "data", `Float infinity ];
+        }
+      in
+      assert (
+        String.equal
+          (Printexc.to_string (Cdp_lwt.Connection.Malformed_reply malformed))
+          {|Cdp_lwt.Connection.Malformed_reply: call 1: the error needs a whole-number code and a string message: {"message":"boom","data":"inf"}|});
+      Lwt.return_unit);
+  ]
+
+let () = Lwt_main.run (Alcotest_lwt.run "cdp-lwt connection" [ "connection", tests ])
