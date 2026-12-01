@@ -42,3 +42,8 @@
  (locks chrome)
  (action
   (run ./test_crash.exe)))
+
+(executable
+ (name fetch_headless_shell)
+ (modules fetch_headless_shell)
+ (libraries unix yojson))

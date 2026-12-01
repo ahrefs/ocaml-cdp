@@ -30,6 +30,10 @@ test-promote: ## Run tests and promote expected outputs
 test-browser: ## Run smoke tests against a local headless Chrome (needs Chrome)
 	$(DUNE) build @browser --force --no-buffer
 
+.PHONY: test-browser-shell
+test-browser-shell: ## Run the browser tests on chrome-headless-shell, downloaded on first use
+	headless_shell=$$($(DUNE) exec test/browser/fetch_headless_shell.exe) && CDP_CHROME=$$headless_shell $(DUNE) build @browser --force --no-buffer
+
 .PHONY: demo
 demo: ## Launch a headless Chrome and fetch a page title through the client
 	$(DUNE) exec examples/navigate.exe
