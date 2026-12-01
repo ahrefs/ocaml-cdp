@@ -294,6 +294,51 @@ let test_stalled_navigation_times_out () =
       Alcotest.(check bool) "the browser still answers" true (String.length version.product > 0);
       Lwt.return_unit))
 
+(* crash 11: an iframe is removed while an evaluate waits inside it; Chrome fails the evaluate, the page keeps working *)
+let test_removed_iframe_fails_waiting_evaluate () =
+  let pages : Page_server.page list =
+    [
+      { path = "/parent"; response = Html "<title>parent</title><iframe src=\"/child\"></iframe>" };
+      { path = "/child"; response = Html "<title>child</title>" };
+    ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/parent")
+      in
+      let%lwt tree = call connection ~session Cdp.Page.Get_frame_tree.command in
+      let%lwt child_frame_id =
+        match tree.frame_tree.child_frames with
+        | Some ({ frame; child_frames = _ } :: _other_children) -> Lwt.return frame.id
+        | Some [] | None -> Alcotest.fail "the page has no iframe"
+      in
+      let%lwt world =
+        call connection ~session
+          (Cdp.Page.Create_isolated_world.command
+             (Cdp.Page.Create_isolated_world.make_params ~frame_id:child_frame_id ()))
+      in
+      let waiting_in_iframe =
+        call connection ~session
+          (Cdp.Runtime.Evaluate.command
+             (Cdp.Runtime.Evaluate.make_params ~expression:never_settling_promise ~await_promise:true
+                ~context_id:world.execution_context_id ()))
+      in
+      let%lwt (_removed : Cdp.Runtime.Evaluate.result) =
+        evaluate connection ~session ~await_promise:false "document.querySelector('iframe').remove(); 'removed'"
+      in
+      let%lwt evaluate_failure =
+        Browser_helpers.wait_for_failure ~seconds:10.0
+          ~hang_message:"a removed iframe left its waiting evaluate hanging" waiting_in_iframe
+      in
+      (match evaluate_failure with
+      | Cdp_lwt.Connection.Protocol_error _context_destroyed -> ()
+      | other_failure -> Alcotest.fail ("expected Protocol_error, got " ^ Printexc.to_string other_failure));
+      let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+      match title.result.value with
+      | Some (`String "parent") -> Lwt.return_unit
+      | _unexpected -> Alcotest.fail "the parent page stopped working"))
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -312,6 +357,8 @@ let () =
                test_navigation_during_evaluate;
              Browser_helpers.define_test "an evaluate during a stalled navigation times out on time, the browser lives"
                test_stalled_navigation_times_out;
+             Browser_helpers.define_test "a removed iframe fails the evaluate waiting in it, and the page works"
+               test_removed_iframe_fails_waiting_evaluate;
            ] );
          ( "browser",
            [
