@@ -121,6 +121,51 @@ let test_closed_tab_fails_waiting_call () =
     | Cdp_lwt.Connection.Session_detached detached when Cdp.Target.Session_id.equal detached session -> Lwt.return_unit
     | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
 
+(* a dead browser ends the connection: Connection_closed, or the transport's own error *)
+let expect_connection_lost ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Connection_closed | Cdp_lwt.Curl_transport.Transport_failure _ -> ()
+  | other_failure ->
+    Alcotest.fail
+      (context ^ ": expected Connection_closed or Transport_failure, got " ^ Printexc.to_string other_failure)
+
+(* crash 4: the whole browser crashes while a call and an event wait are in flight *)
+let test_browser_crash_fails_everything () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let waiting_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let (_crash_reply_never_comes : unit Lwt.t) =
+      call connection (Cdp.Browser.Crash.command [@alert "-experimental"])
+    in
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a browser crash left a waiting call hanging"
+        waiting_evaluate
+    in
+    expect_connection_lost ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt event_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a browser crash left an event wait hanging"
+        waiting_event
+    in
+    expect_connection_lost ~context:"the event wait" event_failure;
+    let%lwt () =
+      Browser_helpers.fail_after ~seconds:1.0 ~hang_message:"closed did not resolve after a browser crash"
+        (Cdp_lwt.Connection.closed connection)
+    in
+    (* chromedp calls three times: the first call can race the lost connection *)
+    Lwt_list.iter_s
+      (fun attempt ->
+        let%lwt later_failure =
+          Browser_helpers.wait_for_failure ~seconds:1.0
+            ~hang_message:(Printf.sprintf "call %d after a browser crash was not refused" attempt)
+            (call connection Cdp.Browser.Get_version.command)
+        in
+        expect_connection_lost ~context:(Printf.sprintf "call %d after the crash" attempt) later_failure;
+        Lwt.return_unit)
+      [ 1; 2; 3 ])
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -133,5 +178,10 @@ let () =
              Browser_helpers.define_test "a crashed tab refuses Page.reload, closes cleanly, and a new tab works"
                test_crashed_tab_is_replaced;
              Browser_helpers.define_test "a closed tab fails the call waiting on it" test_closed_tab_fails_waiting_call;
+           ] );
+         ( "browser",
+           [
+             Browser_helpers.define_test "a browser crash fails every call and wait, and later calls at once"
+               test_browser_crash_fails_everything;
            ] );
        ])
