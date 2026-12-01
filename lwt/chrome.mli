@@ -2,7 +2,7 @@
 
 (** A launched Chrome: [ws_url] is the DevTools WebSocket address to connect a transport to; [kill] terminates the
     process (SIGTERM first, then SIGKILL) and removes its temporary profile directory — best effort, retried briefly
-    while Chrome's helpers finish dying. Only {!launch} and {!with_launch} make one. *)
+    while Chrome's helpers finish dying. Calling [kill] again waits for the first call instead of stopping twice. Only {!launch} and {!with_launch} make one. *)
 type t = private {
   ws_url : string;
   kill : unit -> unit Lwt.t;

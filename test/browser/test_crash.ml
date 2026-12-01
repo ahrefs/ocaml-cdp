@@ -50,38 +50,328 @@ let record_tab_lifecycle_events connection =
     tab_lifecycle_events;
   seen_events
 
+(* crashes the tab through chrome://crash while an evaluate waits on it, and returns how that evaluate failed *)
+let crash_tab_during_evaluate connection ~session =
+  let%lwt version = call connection Cdp.Browser.Get_version.command in
+  let seen_events = record_tab_lifecycle_events connection in
+  (* Chrome refuses a crash while the new tab's first navigation is still pending *)
+  let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+    Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+  in
+  let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+  (* chrome://crash kills the tab's renderer *)
+  let crash_navigation =
+    call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
+  in
+  try%lwt
+    Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
+      waiting_evaluate
+  with Failure reason ->
+    let events = !seen_events |> List.rev |> String.concat "; " in
+    let navigation_outcome =
+      match Lwt.state crash_navigation with
+      | Lwt.Sleep -> "still waiting"
+      | Lwt.Return _navigated -> "answered"
+      | Lwt.Fail failure -> Printexc.to_string failure
+    in
+    Alcotest.fail
+      (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
+         navigation_outcome events)
+
 (* crash 1: a tab crashes while a call waits *)
 let test_tab_crash_fails_waiting_call () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
-    let%lwt version = call connection Cdp.Browser.Get_version.command in
-    let seen_events = record_tab_lifecycle_events connection in
-    (* Chrome refuses Page.crash while the new tab's first navigation is still pending *)
+    let%lwt evaluate_failure = crash_tab_during_evaluate connection ~session in
+    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    Lwt.return_unit)
+
+(* crash 2: after a crash the library refuses later calls on that tab, even Page.reload, without sending them; the tab
+   closes cleanly and a new tab works *)
+let test_crashed_tab_is_replaced () =
+  with_page ~extra_args:[] (fun connection { session; target_id } ->
+    let%lwt evaluate_failure = crash_tab_during_evaluate connection ~session in
+    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt reload_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"Page.reload on a crashed tab was not refused"
+        (call connection ~session (Cdp.Page.Reload.command (Cdp.Page.Reload.make_params ())))
+    in
+    expect_target_crashed ~session ~context:"Page.reload on the crashed tab" reload_failure;
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+    in
+    let%lwt { session = new_session; target_id = _ } = Browser_helpers.open_page connection in
+    let%lwt sum = evaluate connection ~session:new_session ~await_promise:false "1 + 1" in
+    match sum.result.value with
+    | Some (`Int 2) -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "the new tab did not evaluate 1 + 1")
+
+(* crash 3: a tab is closed while a call waits on it *)
+let test_closed_tab_fails_waiting_call () =
+  with_page ~extra_args:[] (fun connection { session; target_id } ->
     let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
       Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
     in
     let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
-    (* the crash Puppeteer and Playwright use in their tests; Page.crash did nothing on Chrome 158 in CI *)
-    let crash_navigation =
-      call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+    in
+    match%lwt
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a closed tab left its waiting call hanging"
+        waiting_evaluate
+    with
+    | Cdp_lwt.Connection.Session_detached detached when Cdp.Target.Session_id.equal detached session -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
+
+(* a dead browser ends the connection: Connection_closed, or the transport's own error *)
+let expect_connection_lost ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Connection_closed | Cdp_lwt.Curl_transport.Transport_failure _ -> ()
+  | other_failure ->
+    Alcotest.fail
+      (context ^ ": expected Connection_closed or Transport_failure, got " ^ Printexc.to_string other_failure)
+
+(* crash 4: the whole browser crashes while a call and an event wait are in flight *)
+let test_browser_crash_fails_everything () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let waiting_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let (_crash_reply_never_comes : unit Lwt.t) =
+      call connection (Cdp.Browser.Crash.command [@alert "-experimental"])
     in
     let%lwt evaluate_failure =
-      try%lwt
-        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
-          waiting_evaluate
-      with Failure reason ->
-        let events = !seen_events |> List.rev |> String.concat "; " in
-        let navigation_outcome =
-          match Lwt.state crash_navigation with
-          | Lwt.Sleep -> "still waiting"
-          | Lwt.Return _navigated -> "answered"
-          | Lwt.Fail failure -> Printexc.to_string failure
-        in
-        Alcotest.fail
-          (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
-             navigation_outcome events)
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a browser crash left a waiting call hanging"
+        waiting_evaluate
     in
-    expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
+    expect_connection_lost ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt event_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a browser crash left an event wait hanging"
+        waiting_event
+    in
+    expect_connection_lost ~context:"the event wait" event_failure;
+    let%lwt () =
+      Browser_helpers.fail_after ~seconds:1.0 ~hang_message:"closed did not resolve after a browser crash"
+        (Cdp_lwt.Connection.closed connection)
+    in
+    (* three calls: the first one can race the lost connection *)
+    Lwt_list.iter_s
+      (fun attempt ->
+        let%lwt later_failure =
+          Browser_helpers.wait_for_failure ~seconds:1.0
+            ~hang_message:(Printf.sprintf "call %d after a browser crash was not refused" attempt)
+            (call connection Cdp.Browser.Get_version.command)
+        in
+        expect_connection_lost ~context:(Printf.sprintf "call %d after the crash" attempt) later_failure;
+        Lwt.return_unit)
+      [ 1; 2; 3 ])
+
+(* crash 5: Chrome is stopped (SIGTERM through Chrome.kill) while a call and an event wait are in flight *)
+let test_stopped_browser_fails_everything () =
+  Cdp_lwt.Chrome.with_launch (fun chrome ->
+    let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
+    Cdp_lwt.Connection.with_connection transport @@ fun connection ->
+    let%lwt { session; target_id = _ } = Browser_helpers.open_page connection in
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let waiting_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let%lwt () = chrome.kill () in
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a stopped browser left a waiting call hanging"
+        waiting_evaluate
+    in
+    expect_connection_lost ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt event_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a stopped browser left an event wait hanging"
+        waiting_event
+    in
+    expect_connection_lost ~context:"the event wait" event_failure;
+    let%lwt () =
+      Browser_helpers.fail_after ~seconds:1.0 ~hang_message:"closed did not resolve after the browser stopped"
+        (Cdp_lwt.Connection.closed connection)
+    in
+    let%lwt later_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a call after the browser stopped was not refused"
+        (call connection Cdp.Browser.Get_version.command)
+    in
+    expect_connection_lost ~context:"a call after the browser stopped" later_failure;
     Lwt.return_unit)
+
+(* the error Chrome gives an evaluate whose page or frame went away, e.g. "Inspected target navigated or closed" *)
+let expect_context_gone ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Protocol_error { code = _; message; data = _ } ->
+    let is_context_gone_message =
+      List.exists
+        (fun known -> String.equal message known)
+        [ "Inspected target navigated or closed"; "Execution context was destroyed." ]
+    in
+    (match is_context_gone_message with
+    | true -> ()
+    | false -> Alcotest.fail (Printf.sprintf "%s: Chrome's error was not about the page going away: %S" context message))
+  | other_failure -> Alcotest.fail (context ^ ": expected Protocol_error, got " ^ Printexc.to_string other_failure)
+
+(* crash 8: the page reloads while an evaluate waits on it; Chrome fails the evaluate, the tab keeps working *)
+let test_reload_during_evaluate () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let reloaded = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let reloading_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    (* a data: page can't reload itself, so the browser reloads it *)
+    let%lwt () = call connection ~session (Cdp.Page.Reload.command (Cdp.Page.Reload.make_params ())) in
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a reload left the waiting evaluate hanging"
+        reloading_evaluate
+    in
+    expect_context_gone ~context:"the evaluate during the reload" evaluate_failure;
+    let%lwt (_reloaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the page did not finish reloading" reloaded
+    in
+    let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+    match title.result.value with
+    | Some (`String "smoke") -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "the reloaded page did not evaluate")
+
+(* crash 9: the page navigates itself away while an evaluate waits on it; Chrome fails the evaluate, the new page works *)
+let test_navigation_during_evaluate () =
+  let pages : Page_server.page list =
+    [
+      { path = "/first"; response = Html "<title>first</title>" };
+      { path = "/second"; response = Html "<title>second</title>" };
+    ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/first")
+      in
+      let arrived = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+      let navigating_evaluate =
+        evaluate connection ~session ~await_promise:true ("location.href = '/second'; " ^ never_settling_promise)
+      in
+      let%lwt evaluate_failure =
+        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a navigation left the waiting evaluate hanging"
+          navigating_evaluate
+      in
+      expect_context_gone ~context:"the evaluate during the navigation" evaluate_failure;
+      let%lwt (_arrived : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the second page did not load" arrived
+      in
+      let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+      match title.result.value with
+      | Some (`String "second") -> Lwt.return_unit
+      | _unexpected -> Alcotest.fail "the tab did not end on the second page"))
+
+(* crash 10: the page heads to a host that never answers; a new evaluate then waits until its own timeout fires, and
+   the browser keeps working *)
+let test_stalled_navigation_times_out () =
+  let stall_requested, notify_stall_requested = Lwt.wait () in
+  let pages : Page_server.page list =
+    [
+      { path = "/first"; response = Html "<title>first</title>" };
+      {
+        path = "/stall";
+        response =
+          Never_answer
+            {
+              on_request =
+                (fun () ->
+                  (* Chrome may ask twice; only the first request signals *)
+                  match Lwt.is_sleeping stall_requested with
+                  | false -> ()
+                  | true -> Lwt.wakeup_later notify_stall_requested ());
+            };
+      };
+    ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/first")
+      in
+      let%lwt (_leaving : Cdp.Runtime.Evaluate.result) =
+        evaluate connection ~session ~await_promise:false "location.href = '/stall'; 'leaving'"
+      in
+      (* the request reaching the server means the browser has started the navigation *)
+      let%lwt () =
+        Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the request for /stall never arrived" stall_requested
+      in
+      let call_timeout = 2.0 in
+      let asked_at = Unix.gettimeofday () in
+      let%lwt evaluate_failure =
+        Browser_helpers.get_failure
+          (Cdp_lwt.Connection.call connection ~session ~timeout:call_timeout
+             (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression:"document.title" ())))
+      in
+      let waited = Unix.gettimeofday () -. asked_at in
+      (match evaluate_failure with
+      | Cdp_lwt.Connection.Call_timeout _command ->
+        Alcotest.(check bool)
+          (Printf.sprintf "timed out on time (%.1fs)" waited)
+          true
+          (waited >= call_timeout -. 0.1 && waited < call_timeout +. 1.0)
+      | other_failure -> Alcotest.fail ("expected Call_timeout, got " ^ Printexc.to_string other_failure));
+      let%lwt version = call connection Cdp.Browser.Get_version.command in
+      Alcotest.(check bool) "the browser still answers" true (String.length version.product > 0);
+      Lwt.return_unit))
+
+(* crash 11: an iframe is removed while an evaluate waits inside it; Chrome fails the evaluate, the page keeps working *)
+let test_removed_iframe_fails_waiting_evaluate () =
+  let pages : Page_server.page list =
+    [
+      { path = "/parent"; response = Html "<title>parent</title><iframe src=\"/child\"></iframe>" };
+      { path = "/child"; response = Html "<title>child</title>" };
+    ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/parent")
+      in
+      let%lwt tree = call connection ~session Cdp.Page.Get_frame_tree.command in
+      let%lwt child_frame_id =
+        match tree.frame_tree.child_frames with
+        | Some ({ frame; child_frames = _ } :: _other_children) -> Lwt.return frame.id
+        | Some [] | None -> Alcotest.fail "the page has no iframe"
+      in
+      let%lwt world =
+        call connection ~session
+          (Cdp.Page.Create_isolated_world.command
+             (Cdp.Page.Create_isolated_world.make_params ~frame_id:child_frame_id ()))
+      in
+      let%lwt iframe_title =
+        call connection ~session
+          (Cdp.Runtime.Evaluate.command
+             (Cdp.Runtime.Evaluate.make_params ~expression:"document.title" ~context_id:world.execution_context_id ()))
+      in
+      let%lwt () =
+        match iframe_title.result.value with
+        | Some (`String "child") -> Lwt.return_unit
+        | _unexpected -> Alcotest.fail "the isolated world is not in the iframe"
+      in
+      let waiting_in_iframe =
+        call connection ~session
+          (Cdp.Runtime.Evaluate.command
+             (Cdp.Runtime.Evaluate.make_params ~expression:never_settling_promise ~await_promise:true
+                ~context_id:world.execution_context_id ()))
+      in
+      let%lwt (_removed : Cdp.Runtime.Evaluate.result) =
+        evaluate connection ~session ~await_promise:false "document.querySelector('iframe').remove(); 'removed'"
+      in
+      let%lwt evaluate_failure =
+        Browser_helpers.wait_for_failure ~seconds:10.0
+          ~hang_message:"a removed iframe left its waiting evaluate hanging" waiting_in_iframe
+      in
+      expect_context_gone ~context:"the evaluate in the removed iframe" evaluate_failure;
+      let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+      match title.result.value with
+      | Some (`String "parent") -> Lwt.return_unit
+      | _unexpected -> Alcotest.fail "the parent page stopped working"))
 
 let () =
   Lwt_main.run
@@ -92,5 +382,23 @@ let () =
              Browser_helpers.define_test "a closed tab fails its event wait typed" test_closed_tab_fails_event_wait;
              Browser_helpers.define_test "a tab crash fails the call waiting on that tab"
                test_tab_crash_fails_waiting_call;
+             Browser_helpers.define_test "later calls on a crashed tab are refused, it closes, and a new tab works"
+               test_crashed_tab_is_replaced;
+             Browser_helpers.define_test "a closed tab fails the call waiting on it" test_closed_tab_fails_waiting_call;
+             Browser_helpers.define_test "a reload during an evaluate fails it typed, and the tab keeps working"
+               test_reload_during_evaluate;
+             Browser_helpers.define_test "a navigation during an evaluate fails it typed, and the new page works"
+               test_navigation_during_evaluate;
+             Browser_helpers.define_test "an evaluate during a stalled navigation times out on time, the browser lives"
+               test_stalled_navigation_times_out;
+             Browser_helpers.define_test "a removed iframe fails the evaluate waiting in it, and the page works"
+               test_removed_iframe_fails_waiting_evaluate;
+           ] );
+         ( "browser",
+           [
+             Browser_helpers.define_test "a browser crash fails every call and wait, and later calls at once"
+               test_browser_crash_fails_everything;
+             Browser_helpers.define_test "a stopped browser fails every call and wait, and later calls at once"
+               test_stopped_browser_fails_everything;
            ] );
        ])
