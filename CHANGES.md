@@ -53,6 +53,27 @@
   alcotest files, and each test launches its own Chrome, so one failure no
   longer stops the rest. `alcotest-lwt` is a new test-only dependency.
 
+# 0.2.1 (2026-12-01)
+
+Packaging only: no change to the libraries.
+
+## Packaging
+
+- `cdp-gen`: the fetch test sent SIGTERM to `cdp-gen` after finding it with
+  `ps`, which many opam CI images lack or limit (Fedora, CentOS, Debian
+  testing, Alpine's BusyBox, the macOS sandbox); on FreeBSD it never found
+  `cdp-gen`. The test now reads its pid from a file and needs no `ps`.
+
+- `cdp-lwt`: needs lwt_ppx 5.9.3 or later, and no 6.0 release. On OCaml
+  4.14, lwt_ppx 5.9.2, 6.0.0~beta01 and 6.0.0 put the type in
+  `let%lwt (x : t) = e` on the promise instead of the value, so `cdp-lwt`
+  0.2.0 failed to build with them.
+
+- `cdp-gen`: on Windows the fetch test is skipped, and a stale-files test no
+  longer compares the error text, which Windows words differently.
+  `cdp-gen fetch` does not work on native Windows yet: it looks for curl with
+  `command -v curl > /dev/null`, which cmd.exe cannot run.
+
 # 0.2.0 (2026-11-30)
 
 First opam release of `cdp-lwt`. `cdp` is generated from protocol r1756183 (0.1.0: r1687809).
