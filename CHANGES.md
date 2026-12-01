@@ -9,6 +9,13 @@
   new `Connection.Target_crashed`, and so does every later call on it, like
   Playwright. Close the tab and open a new one.
 
+## Added
+
+- `cdp`: the Inspector domain is generated, so its events are typed, e.g.
+  `Cdp.Inspector.Target_crashed.event` for a crashed tab. Chrome marks the
+  domain experimental, so using it prints the `experimental` alert; silence it
+  with `[@alert "-experimental"]`.
+
 ## Changed
 
 - `cdp-lwt`: the real-Chrome tests (`make test-browser`) are split into four

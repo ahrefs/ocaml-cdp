@@ -8,7 +8,7 @@ DUNE ?= opam exec -- dune
 FMT_BIN ?= opam exec -- ocamlformat
 
 # Domains currently generated (a browser-automation set with its dependencies).
-DOMAINS ?= Browser,DOM,Debugger,Emulation,IO,Network,Page,Runtime,Security,Target
+DOMAINS ?= Browser,DOM,Debugger,Emulation,IO,Inspector,Network,Page,Runtime,Security,Target
 
 .PHONY: help
 help: ## Show this help

@@ -2862,6 +2862,10 @@ let () =
   check ~name:"IO.Resolve_blob.result" ~of_json:Cdp.Io.Resolve_blob.result_of_json
     ~to_json:Cdp.Io.Resolve_blob.result_to_json ~equal:Cdp.Io.Resolve_blob.equal_result ~raw:"{\"uuid\":\"sample\"}"
 let () =
+  check ~name:"Inspector.Detached.params" ~of_json:Cdp.Inspector.Detached.params_of_json
+    ~to_json:Cdp.Inspector.Detached.params_to_json ~equal:Cdp.Inspector.Detached.equal_params
+    ~raw:"{\"reason\":\"sample\"}"
+let () =
   check ~name:"Network.ResourceType" ~of_json:Cdp.Network.resource_type_of_json
     ~to_json:Cdp.Network.resource_type_to_json ~equal:Cdp.Network.equal_resource_type ~raw:"\"Document\""
 let () =

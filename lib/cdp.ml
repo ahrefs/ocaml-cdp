@@ -41,6 +41,9 @@ module Io = Cdp_io [@@ocaml.doc "Input/Output operations for streams produced by
 
 module Io_types = Cdp_io_types [@@ocaml.doc "Input/Output operations for streams produced by DevTools."]
 
+module Inspector = Cdp_inspector [@@alert experimental "experimental in CDP, may change with Chrome"]
+module Inspector_types = Cdp_inspector_types [@@alert experimental "experimental in CDP, may change with Chrome"]
+
 module Network = Cdp_network
 [@@ocaml.doc
   "Network domain allows tracking network activities of the page. It exposes information about http,\n\
