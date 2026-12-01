@@ -30,6 +30,16 @@ test-promote: ## Run tests and promote expected outputs
 test-browser: ## Run smoke tests against a local headless Chrome (needs Chrome)
 	$(DUNE) build @browser --force --no-buffer
 
+# usage: make soak DURATION=3600 WORKERS=4 SEED=1 CSV=soak.csv
+DURATION ?= 3600
+WORKERS ?= 4
+SEED ?= 1
+CSV ?=
+
+.PHONY: soak
+soak: ## Run a crawler-shaped load against local Chromes for DURATION seconds and fail if a number drifts
+	$(DUNE) exec test/browser/soak.exe -- --duration $(DURATION) --workers $(WORKERS) --seed $(SEED) $(if $(CSV),--csv '$(CSV)')
+
 .PHONY: test-browser-shell
 test-browser-shell: ## Run the browser tests on chrome-headless-shell, downloaded on first use
 	headless_shell=$$($(DUNE) exec test/browser/fetch_headless_shell.exe) && CDP_CHROME=$$headless_shell $(DUNE) build @browser --force --no-buffer

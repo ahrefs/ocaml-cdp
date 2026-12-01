@@ -22,6 +22,12 @@ let rec skip_request_headers input =
   | "" | "\r" -> Lwt.return_unit
   | _header -> skip_request_headers input
 
+(* reads until the client hangs up, e.g. Chrome closing the tab of a request that never got its answer *)
+let rec wait_for_hang_up input =
+  match%lwt Lwt_io.read ~count:4096 input with
+  | "" -> Lwt.return_unit
+  | _more_bytes -> wait_for_hang_up input
+
 let serve_client ~pages client =
   let input = Lwt_io.of_fd ~mode:Lwt_io.input client in
   let output = Lwt_io.of_fd ~mode:Lwt_io.output client in
@@ -38,8 +44,7 @@ let serve_client ~pages client =
     | Some { path = _; response = Html html } -> respond output ~status:"200 OK" ~body:html
     | Some { path = _; response = Never_answer { on_request } } ->
       on_request ();
-      (* held until the server stops and cancels it *)
-      fst (Lwt.task ())
+      wait_for_hang_up input
   in
   Lwt.finalize
     (fun () ->
@@ -52,14 +57,23 @@ let with_server ~pages scenario =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let socket = Lwt_unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   let accepting = ref Lwt.return_unit in
-  let serving_clients = ref [] in
+  (* client id -> its handler, while it runs *)
+  let serving_clients = Hashtbl.create 16 in
+  let next_client_id = ref 0 in
   let rec accept_clients () =
     match%lwt Lwt_unix.accept ~cloexec:true socket with
     | exception Unix.Unix_error ((Unix.ECONNABORTED | Unix.EINTR), _, _) -> accept_clients ()
     | client, _address ->
+      incr next_client_id;
+      let client_id = !next_client_id in
       let serving_client = serve_client ~pages client in
-      serving_clients := serving_client :: !serving_clients;
-      Lwt.async (fun () -> serving_client);
+      Hashtbl.replace serving_clients client_id serving_client;
+      Lwt.async (fun () ->
+        Lwt.finalize
+          (fun () -> serving_client)
+          (fun () ->
+            Hashtbl.remove serving_clients client_id;
+            Lwt.return_unit));
       accept_clients ()
   in
   Lwt.finalize
@@ -75,5 +89,6 @@ let with_server ~pages scenario =
       scenario (Printf.sprintf "http://127.0.0.1:%d" port))
     (fun () ->
       Lwt.cancel !accepting;
-      List.iter Lwt.cancel !serving_clients;
+      Hashtbl.fold (fun _client_id serving_client running -> serving_client :: running) serving_clients []
+      |> List.iter Lwt.cancel;
       Lwt_unix.close socket)

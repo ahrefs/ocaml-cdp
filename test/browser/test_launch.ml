@@ -1,28 +1,6 @@
 (* Launching Chrome: each failure is typed and leaves no profile directory behind. *)
 
-(* this process's own temp dir, so a Chrome from another test file can't change the profile count *)
-let use_private_temp_dir () =
-  let private_temp_dir =
-    Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "cdp-test-temp-%d" (Unix.getpid ()))
-  in
-  Unix.mkdir private_temp_dir 0o700;
-  at_exit (fun () ->
-    match Sys.rmdir private_temp_dir with
-    | () -> ()
-    | exception Sys_error _not_empty -> ());
-  Filename.set_temp_dir_name private_temp_dir
-
-(* profile dirs named by this library: "cdp-chrome-" and 8 hex characters *)
-let count_profile_dirs () =
-  let prefix = "cdp-chrome-" in
-  let is_hex character = (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') in
-  Sys.readdir (Filename.get_temp_dir_name ())
-  |> Array.to_list
-  |> List.filter (fun entry ->
-    String.starts_with ~prefix entry
-    && String.length entry = String.length prefix + 8
-    && String.for_all is_hex (String.sub entry (String.length prefix) 8))
-  |> List.length
+let count_profile_dirs = Browser_helpers.count_profile_dirs
 
 let check_no_profile_left ~dirs_before = Alcotest.(check int) "profile dirs" dirs_before (count_profile_dirs ())
 
@@ -96,8 +74,82 @@ let test_fixed_port () =
     Alcotest.(check bool) "port in address" true (String.starts_with ~prefix:expected_prefix chrome.ws_url);
     Lwt.return_unit)
 
+(* command lines of running processes that mention this test's private temp dir, where every profile lives *)
+(* 20 launch-and-kill cycles, each loading an http page so the network service writes its cache: 2s after the last
+   kill, no Chrome process is left and no profile folder came back *)
+let test_kill_leaves_no_process_or_profile () =
+  let dirs_before = count_profile_dirs () in
+  let pages : Page_server.page list =
+    [ { path = "/cached"; response = Html "<title>cached</title><p>cache me</p>" } ]
+  in
+  let%lwt () =
+    Page_server.with_server ~pages (fun base_url ->
+      let rec run_cycles ~remaining =
+        match remaining with
+        | 0 -> Lwt.return_unit
+        | _more ->
+          let%lwt () =
+            Browser_helpers.with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+              let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+                Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/cached")
+              in
+              Lwt.return_unit)
+          in
+          run_cycles ~remaining:(remaining - 1)
+      in
+      run_cycles ~remaining:20)
+  in
+  let%lwt () = Lwt_unix.sleep 2.0 in
+  check_no_profile_left ~dirs_before;
+  Alcotest.(check (list string)) "Chrome processes left" [] (Browser_helpers.find_chrome_command_lines ());
+  Lwt.return_unit
+
+(* a program with no signal handling of its own launches a Chrome; Ctrl-C or SIGTERM to its whole job, as a terminal or
+   systemd sends them, ends the program and its Chrome. The profile can stay, since the program dies without cleanup *)
+let test_signal_stops_chrome () =
+  let helper = Filename.concat (Filename.dirname Sys.executable_name) "launch_and_wait.exe" in
+  let environment = Array.append [| "TMPDIR=" ^ Filename.get_temp_dir_name () |] (Unix.environment ()) in
+  let remove_profiles () =
+    Sys.readdir (Filename.get_temp_dir_name ())
+    |> Array.iter (fun entry ->
+      match String.starts_with ~prefix:"cdp-chrome-" entry with
+      | false -> ()
+      | true ->
+        Sys.command ("rm -rf " ^ Filename.quote (Filename.concat (Filename.get_temp_dir_name ()) entry)) |> ignore)
+  in
+  Lwt_list.iter_s
+    (fun signal ->
+      let helper_process = Lwt_process.open_process_in ~env:environment ("", [| helper |]) in
+      let%lwt () =
+        Lwt.finalize
+          (fun () ->
+            let%lwt ready =
+              Browser_helpers.fail_after ~seconds:30.0 ~hang_message:"the helper never launched its Chrome"
+                (Lwt_io.read_line helper_process#stdout)
+            in
+            Alcotest.(check string) "helper ready" "ready" ready;
+            Alcotest.(check bool) "Chrome running" true (Browser_helpers.find_chrome_command_lines () <> []);
+            Unix.kill (-helper_process#pid) signal;
+            let%lwt status =
+              Browser_helpers.fail_after ~seconds:30.0 ~hang_message:"the helper did not exit" helper_process#status
+            in
+            (match status with
+            | Unix.WSIGNALED received when received = signal -> ()
+            | Unix.WSIGNALED _ | Unix.WEXITED _ | Unix.WSTOPPED _ ->
+              Alcotest.fail "the helper did not end from the signal");
+            let%lwt () = Lwt_unix.sleep 2.0 in
+            Alcotest.(check (list string)) "Chrome processes left" [] (Browser_helpers.find_chrome_command_lines ());
+            Lwt.return_unit)
+          (fun () ->
+            (try Unix.kill (-helper_process#pid) Sys.sigkill with Unix.Unix_error _ -> ());
+            remove_profiles ();
+            Lwt.return_unit)
+      in
+      Lwt.return_unit)
+    [ Sys.sigint; Sys.sigterm ]
+
 let () =
-  use_private_temp_dir ();
+  Browser_helpers.use_private_temp_dir ();
   Lwt_main.run
     (Alcotest_lwt.run "browser launch"
        [
@@ -110,5 +162,9 @@ let () =
              Browser_helpers.define_test "with_launch kills chrome and removes the profile when the callback raises"
                test_with_launch_cleans_up_after_raise;
              Browser_helpers.define_test "a fixed devtools port is honored in the announced address" test_fixed_port;
+             Browser_helpers.define_test_with_time_limit ~seconds:120.0
+               "Ctrl-C or SIGTERM ends a program and its Chrome" test_signal_stops_chrome;
+             Browser_helpers.define_test_with_time_limit ~seconds:180.0
+               "20 launch-and-kill cycles leave no Chrome process and no profile" test_kill_leaves_no_process_or_profile;
            ] );
        ])

@@ -5,6 +5,74 @@ let call_timeout = 20.0
 let test_time_limit = 60.0
 let page_url = "data:text/html,<title>smoke</title><p>hello</p>"
 
+(* only a crash or a close can end this call; kept on window so V8 never collects it *)
+let never_settling_promise = "window.neverSettles = new Promise(() => {})"
+
+(* whether [needle] occurs in [text], e.g. "--user-data-dir=" in a command line *)
+let contains ~needle text =
+  let needle_length = String.length needle in
+  let rec matches_at ~start ~offset =
+    match offset = needle_length with
+    | true -> true
+    | false ->
+    match Char.equal text.[start + offset] needle.[offset] with
+    | false -> false
+    | true -> matches_at ~start ~offset:(offset + 1)
+  in
+  let rec search_from start =
+    match start + needle_length > String.length text with
+    | true -> false
+    | false ->
+    match matches_at ~start ~offset:0 with
+    | true -> true
+    | false -> search_from (start + 1)
+  in
+  search_from 0
+
+(* this process's own temp dir, so Chromes and profiles of other runs don't change the counts below *)
+let use_private_temp_dir () =
+  let private_temp_dir =
+    Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "cdp-test-temp-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir private_temp_dir 0o700;
+  at_exit (fun () ->
+    match Sys.rmdir private_temp_dir with
+    | () -> ()
+    | exception Sys_error _not_empty -> ());
+  Filename.set_temp_dir_name private_temp_dir
+
+(* profile dirs named by this library in the temp dir: "cdp-chrome-" and 8 hex characters *)
+let count_profile_dirs () =
+  let prefix = "cdp-chrome-" in
+  let is_hex character = (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') in
+  Sys.readdir (Filename.get_temp_dir_name ())
+  |> Array.to_list
+  |> List.filter (fun entry ->
+    String.starts_with ~prefix entry
+    && String.length entry = String.length prefix + 8
+    && String.for_all is_hex (String.sub entry (String.length prefix) 8))
+  |> List.length
+
+(* command lines of the running Chrome processes whose profile is in the temp dir, the crash reporter included; from ps
+   so it works on macOS too *)
+let find_chrome_command_lines () =
+  let profile_prefix = Filename.concat (Filename.get_temp_dir_name ()) "cdp-chrome-" in
+  let profile_flags = [ "--user-data-dir=" ^ profile_prefix; "--database=" ^ profile_prefix ] in
+  (* ww: no width limit, macOS cuts piped lines at 80 columns otherwise *)
+  let output = Unix.open_process_in "ps -axww -o args" in
+  let rec collect found =
+    match input_line output with
+    | exception End_of_file -> found
+    | line ->
+    match List.exists (fun needle -> contains ~needle line) profile_flags with
+    | false -> collect found
+    | true -> collect (line :: found)
+  in
+  let found = collect [] in
+  match Unix.close_process_in output with
+  | Unix.WEXITED 0 -> found
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failwith "ps failed, so the Chrome processes are unknown"
+
 let call connection ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:call_timeout command
 
 let evaluate connection ~session ~await_promise expression =
@@ -60,8 +128,8 @@ let get_failure promise =
 
 let wait_for_failure ~seconds ~hang_message promise = fail_after ~seconds ~hang_message (get_failure promise)
 
-let define_test name scenario =
+let define_test_with_time_limit ~seconds name scenario =
   Alcotest_lwt.test_case name `Quick (fun _switch () ->
-    fail_after ~seconds:test_time_limit
-      ~hang_message:(Printf.sprintf "still running after %.0fs" test_time_limit)
-      (scenario ()))
+    fail_after ~seconds ~hang_message:(Printf.sprintf "still running after %.0fs" seconds) (scenario ()))
+
+let define_test name scenario = define_test_with_time_limit ~seconds:test_time_limit name scenario

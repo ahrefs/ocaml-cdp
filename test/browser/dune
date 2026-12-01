@@ -3,14 +3,16 @@
 ; so no Chrome takes the port test_fixed_port just picked.
 
 (executables
- (names test_calls test_launch test_connect test_crash)
+ (names test_calls test_launch test_connect test_crash soak launch_and_wait)
  (modules
   browser_helpers
   page_server
   test_calls
   test_launch
   test_connect
-  test_crash)
+  test_crash
+  soak
+  launch_and_wait)
  (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
@@ -26,6 +28,7 @@
  (alias browser)
  (package cdp-lwt)
  (locks chrome)
+ (deps launch_and_wait.exe)
  (action
   (run ./test_launch.exe)))
 

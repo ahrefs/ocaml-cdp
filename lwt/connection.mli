@@ -80,4 +80,5 @@ module For_testing : sig
   val count_pending_calls : t -> int
   val count_event_waiters : t -> event_name:string -> int
   val count_crashed_sessions : t -> int
+  val count_all_event_waiters : t -> int
 end

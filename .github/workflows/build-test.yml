@@ -148,3 +148,7 @@ jobs:
       - name: Browser smoke tests on chrome-headless-shell (Ubuntu)
         if: runner.os == 'Linux'
         run: LD_LIBRARY_PATH=$HOME/.local/curl/lib opam exec -- make test-browser-shell
+
+      - name: One-minute soak (Ubuntu)
+        if: runner.os == 'Linux'
+        run: LD_LIBRARY_PATH=$HOME/.local/curl/lib opam exec -- make soak DURATION=60

@@ -188,6 +188,10 @@ one `make check-full` uses), under whatever library name you like:
   lighter build crawlers often run, downloaded from Chrome for Testing on first use.
   On Ubuntu, a browser started from `_build` may not get its sandbox; allow it with
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, as CI does;
+- `make soak DURATION=3600`: a crawler-shaped load (tabs opened, read and closed,
+  Chrome restarted every 80 pages, crashes, stalls, cancels and console floods mixed
+  in) that prints its numbers every 10 seconds and fails if memory, open files,
+  the connection's tables or Chrome processes drift (Linux; CI runs one minute);
 - `make check-full`: generates and compiles ALL 58 protocol domains.
 
 ## License
