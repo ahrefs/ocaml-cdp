@@ -18,6 +18,18 @@
 
 ## Fixed
 
+- `cdp-lwt`: `Chrome.kill` sometimes left the profile folder behind: Chrome's
+  helper processes outlived the browser for a moment and wrote their cache
+  after the folder was removed. Like chromedp, `kill` now stops Chrome, then
+  kills every process still using its profile (found through `/proc` on
+  Linux, so no `ps` is needed), then removes the folder. Chromes still running
+  at a normal program exit are cleaned up too, and a child the program forks
+  never touches its parent's Chrome.
+- `cdp-lwt`: every renderer crash wrote a crash dump under the user's own
+  Chrome folder (`~/.config/google-chrome/Crash Reports`), outside the
+  temporary profile, so dumps piled up. `launch` now points
+  `BREAKPAD_DUMP_LOCATION` into the profile, unless the program set it, and
+  passes `--disable-breakpad` and `--disable-crash-reporter` like Puppeteer.
 - `cdp-lwt`: calling `Chrome.kill` a second time, e.g. by `with_launch` after
   the callback already killed Chrome, waits for the first call. Before, it
   tried to remove the already deleted profile 20 times and took 2 seconds.
