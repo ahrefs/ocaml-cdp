@@ -1,5 +1,21 @@
 # Unreleased
 
+## Breaking
+
+- `cdp-lwt`: `Connection.t` is abstract. Its fields (the pending calls, the
+  event waiters) used to be readable and writable from outside, so
+  `Hashtbl.reset connection.pending` compiled and silently broke every waiting
+  call. Make one with `Connection.create` or `with_connection`, as before.
+- `cdp-lwt`: `Chrome.t` is private: `ws_url` and `kill` are still readable, but
+  only `launch` and `with_launch` make one.
+- `cdp-lwt`: `Curl_transport.send_all`, `send_whole_frame`, `accumulate` and
+  the `accumulation` type were public only for tests and moved to
+  `Curl_transport.For_testing`.
+- `cdp-lwt`: `Connection`, `Chrome` and `Curl_transport` now have `.mli`
+  files, so their internal helpers (for example `Connection.read_loop`,
+  `Chrome.remove_tree`, `Curl_transport.configure`,
+  `Curl_transport.default_stall_budget`) are no longer exported.
+
 ## Fixed
 
 - `cdp-lwt`: a tab crash no longer leaves calls on that tab waiting until

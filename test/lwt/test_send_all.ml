@@ -1,5 +1,7 @@
 (* Send-loop tests with an injected ws_send: short sends, stalls, mid-frame failure, and transport death. *)
 
+open Cdp_lwt.Curl_transport.For_testing
+
 exception Socket_full
 
 let always_alive = ref true
@@ -7,8 +9,8 @@ let no_death () = assert false
 let no_abort (_failure : exn) = assert false
 
 let send_frame ~send_lock ~ws_send payload =
-  Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
-    Cdp_lwt.Curl_transport.send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send payload)
+  send_whole_frame ~send_lock (fun () ->
+    send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send payload)
 
 let tests =
   [
@@ -22,10 +24,7 @@ let tests =
         taken
       in
       let payload = "the quick brown fox jumps over the lazy dog" in
-      let%lwt () =
-        Cdp_lwt.Curl_transport.send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send:short_sender
-          payload
-      in
+      let%lwt () = send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send:short_sender payload in
       assert (Buffer.contents accepted = payload);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "stalls are retried and the budget resets on progress" (fun () ->
@@ -45,8 +44,8 @@ let tests =
           raise Socket_full
       in
       let%lwt () =
-        Cdp_lwt.Curl_transport.send_all ~stall_budget:4 ~alive:always_alive ~death_error:no_death ~abort:no_abort
-          ~ws_send:stalling_sender "twelve bytes"
+        send_all ~stall_budget:4 ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send:stalling_sender
+          "twelve bytes"
       in
       assert (Buffer.contents accepted = "twelve bytes");
       Lwt.return_unit);
@@ -56,7 +55,7 @@ let tests =
       let%lwt () =
         try%lwt
           let%lwt () =
-            Cdp_lwt.Curl_transport.send_all ~stall_budget:2 ~alive:always_alive ~death_error:no_death
+            send_all ~stall_budget:2 ~alive:always_alive ~death_error:no_death
               ~abort:(fun _failure -> aborted := true)
               ~ws_send:(fun _piece -> raise Socket_full)
               "never sent"
@@ -74,7 +73,7 @@ let tests =
       let%lwt () =
         try%lwt
           let%lwt () =
-            Cdp_lwt.Curl_transport.send_all ~stall_budget:2 ~alive:always_alive ~death_error:no_death
+            send_all ~stall_budget:2 ~alive:always_alive ~death_error:no_death
               ~abort:(fun failure -> aborted_with := Some failure)
               ~ws_send:(fun piece ->
                 match !first_call with
@@ -98,7 +97,7 @@ let tests =
       let%lwt () =
         try%lwt
           let%lwt () =
-            Cdp_lwt.Curl_transport.send_all ~stall_budget:10 ~alive
+            send_all ~stall_budget:10 ~alive
               ~death_error:(fun () -> Cdp_lwt.Transport.Closed)
               ~abort:no_abort
               ~ws_send:(fun _piece ->
@@ -189,8 +188,8 @@ let tests =
         | _final_try -> String.length piece
       in
       let%lwt () =
-        Cdp_lwt.Curl_transport.send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort
-          ~ws_send:accept_five_then_stall_then_nothing payload
+        send_all ~alive:always_alive ~death_error:no_death ~abort:no_abort ~ws_send:accept_five_then_stall_then_nothing
+          payload
       in
       let tries = !offered |> List.rev |> Array.of_list in
       assert (Array.length tries = 4);

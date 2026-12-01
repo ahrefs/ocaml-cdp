@@ -1,7 +1,7 @@
 (* Frame-reassembly tests: chunked frames, fragmented messages, interleaved
    control frames — sequences a fast localhost Chrome never produces. *)
 
-open Cdp_lwt.Curl_transport
+open Cdp_lwt.Curl_transport.For_testing
 
 let create_feed ~max_retained = accumulate ~max_retained ~message_buffer:(Buffer.create 64)
 
