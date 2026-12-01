@@ -59,17 +59,25 @@ let test_tab_crash_fails_waiting_call () =
       Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
     in
     let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
-    let crash = call connection ~session (Cdp.Page.Crash.command [@alert "-experimental"]) in
-    let%lwt crash_failure =
-      try%lwt Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"Page.crash got no answer and no crash" crash
+    (* the crash Puppeteer and Playwright use in their tests; Page.crash did nothing on Chrome 158 in CI *)
+    let crash_navigation =
+      call connection ~session (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:"chrome://crash" ()))
+    in
+    let%lwt evaluate_failure =
+      try%lwt
+        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a crashed tab left its waiting call hanging"
+          waiting_evaluate
       with Failure reason ->
         let events = !seen_events |> List.rev |> String.concat "; " in
-        Alcotest.fail (Printf.sprintf "%s (%s). Tab events seen: [%s]" reason version.product events)
-    in
-    expect_target_crashed ~session ~context:"Page.crash" crash_failure;
-    let%lwt evaluate_failure =
-      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a crashed tab left its waiting call hanging"
-        waiting_evaluate
+        let navigation_outcome =
+          match Lwt.state crash_navigation with
+          | Lwt.Sleep -> "still waiting"
+          | Lwt.Return _navigated -> "answered"
+          | Lwt.Fail failure -> Printexc.to_string failure
+        in
+        Alcotest.fail
+          (Printf.sprintf "%s (%s). Navigation to chrome://crash: %s. Tab events seen: [%s]" reason version.product
+             navigation_outcome events)
     in
     expect_target_crashed ~session ~context:"the waiting evaluate" evaluate_failure;
     Lwt.return_unit)
