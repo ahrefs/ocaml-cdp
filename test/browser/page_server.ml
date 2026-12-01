@@ -2,7 +2,7 @@
 
 type response =
   | Html of string
-  | Never_answer
+  | Never_answer of { on_request : unit -> unit }
 
 type page = {
   path : string;
@@ -22,7 +22,7 @@ let rec skip_request_headers input =
   | "" | "\r" -> Lwt.return_unit
   | _header -> skip_request_headers input
 
-let serve_client ~pages ~stopped client =
+let serve_client ~pages client =
   let input = Lwt_io.of_fd ~mode:Lwt_io.input client in
   let output = Lwt_io.of_fd ~mode:Lwt_io.output client in
   let answer () =
@@ -35,33 +35,45 @@ let serve_client ~pages ~stopped client =
     in
     match List.find_opt (fun { path; response = _ } -> String.equal path requested_path) pages with
     | None -> respond output ~status:"404 Not Found" ~body:"not found"
-    | Some { path = _; response = Never_answer } -> stopped
     | Some { path = _; response = Html html } -> respond output ~status:"200 OK" ~body:html
+    | Some { path = _; response = Never_answer { on_request } } ->
+      on_request ();
+      (* held until the server stops and cancels it *)
+      fst (Lwt.task ())
   in
   Lwt.finalize
-    (fun () -> try%lwt answer () with _client_gone -> Lwt.return_unit)
-    (fun () -> try%lwt Lwt_unix.close client with _already_closed -> Lwt.return_unit)
+    (fun () ->
+      try%lwt answer ()
+      with End_of_file | Unix.Unix_error ((Unix.ECONNRESET | Unix.EPIPE), _, _) | Lwt.Canceled -> Lwt.return_unit)
+    (fun () -> Lwt_unix.close client)
 
 let with_server ~pages scenario =
-  (* a Never_answer request waits for this, so the server's end releases it *)
-  let stopped, stop = Lwt.wait () in
-  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-  let%lwt () = Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
-  Lwt_unix.listen socket 16;
-  let port =
-    match Lwt_unix.getsockname socket with
-    | Unix.ADDR_INET (_loopback, port) -> port
-    | Unix.ADDR_UNIX _impossible -> assert false
-  in
+  (* a write to a socket Chrome already reset fails with EPIPE instead of killing the test *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let socket = Lwt_unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  let accepting = ref Lwt.return_unit in
+  let serving_clients = ref [] in
   let rec accept_clients () =
-    let%lwt client, _address = Lwt_unix.accept socket in
-    Lwt.async (fun () -> serve_client ~pages ~stopped client);
-    accept_clients ()
+    match%lwt Lwt_unix.accept ~cloexec:true socket with
+    | exception Unix.Unix_error ((Unix.ECONNABORTED | Unix.EINTR), _, _) -> accept_clients ()
+    | client, _address ->
+      let serving_client = serve_client ~pages client in
+      serving_clients := serving_client :: !serving_clients;
+      Lwt.async (fun () -> serving_client);
+      accept_clients ()
   in
-  let accepting = accept_clients () in
   Lwt.finalize
-    (fun () -> scenario (Printf.sprintf "http://127.0.0.1:%d" port))
     (fun () ->
-      Lwt.wakeup_later stop ();
-      Lwt.cancel accepting;
+      let%lwt () = Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
+      Lwt_unix.listen socket 16;
+      let port =
+        match Lwt_unix.getsockname socket with
+        | Unix.ADDR_INET (_loopback, port) -> port
+        | Unix.ADDR_UNIX _impossible -> assert false
+      in
+      accepting := accept_clients ();
+      scenario (Printf.sprintf "http://127.0.0.1:%d" port))
+    (fun () ->
+      Lwt.cancel !accepting;
+      List.iter Lwt.cancel !serving_clients;
       Lwt_unix.close socket)
