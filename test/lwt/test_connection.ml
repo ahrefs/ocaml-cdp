@@ -705,7 +705,7 @@ let tests =
       let connection = Cdp_lwt.Connection.create fake.transport in
       let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
       let healthy = Cdp.Target.Session_id.of_string "healthy-session" in
-      let target_crashed : Cdp_json.t Cdp.Event.t = { Cdp.Event.name = "Inspector.targetCrashed"; parse = Fun.id } in
+      let target_crashed = (Cdp.Inspector.Target_crashed.event [@alert "-experimental"]) in
       let expect_crashed promise =
         assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Target_crashed (Some crashed)))
       in
@@ -735,7 +735,7 @@ let tests =
       let (_unsubscribe : unit -> unit) =
         Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params -> ())
       in
-      assert (Hashtbl.find_all connection.event_waiters "Inspector.targetCrashed" = []);
+      assert (Hashtbl.find_all connection.event_waiters target_crashed.name = []);
 
       (* once Chrome reports the crashed tab detached, the connection forgets it *)
       fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"crashed-session"}}|};
@@ -748,9 +748,7 @@ let tests =
       let connection = Cdp_lwt.Connection.create fake.transport in
       let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
       let call_from_reload_handler = ref None in
-      let reloaded_after_crash : Cdp_json.t Cdp.Event.t =
-        { Cdp.Event.name = "Inspector.targetReloadedAfterCrash"; parse = Fun.id }
-      in
+      let reloaded_after_crash = (Cdp.Inspector.Target_reloaded_after_crash.event [@alert "-experimental"]) in
       let (_unsubscribe : unit -> unit) =
         Cdp_lwt.Connection.on_event connection reloaded_after_crash (fun _params ->
           call_from_reload_handler := Some (Cdp_lwt.Connection.call connection ~session:crashed enable_security))

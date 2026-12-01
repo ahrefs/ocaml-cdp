@@ -27,13 +27,14 @@ let expect_target_crashed ~session ~context failure =
 
 let tab_lifecycle_events =
   [
-    "Inspector.targetCrashed";
-    "Inspector.detached";
-    "Inspector.targetReloadedAfterCrash";
-    "Target.targetCrashed";
-    "Target.detachedFromTarget";
-    "Target.targetDestroyed";
+    Cdp.Inspector.Target_crashed.name;
+    Cdp.Inspector.Detached.name;
+    Cdp.Inspector.Target_reloaded_after_crash.name;
+    Cdp.Target.Target_crashed.name;
+    Cdp.Target.Detached_from_target.name;
+    Cdp.Target.Target_destroyed.name;
   ]
+[@@alert "-experimental"]
 
 (* records which tab lifecycle events arrive, e.g. ["Inspector.detached {\"reason\":...}"], newest first *)
 let record_tab_lifecycle_events connection =

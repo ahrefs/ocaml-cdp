@@ -21,7 +21,8 @@ exception Session_detached of Cdp.Target.Session_id.t
 
 (** The session's tab crashed; carries the session, or [None] for a connection made straight to a page. In-flight
     calls and event waits on that session fail with this, and so does every later call on it, until Chrome reports the
-    tab reloaded (e.g. from its window) or detached: open a new tab instead. *)
+    tab reloaded (e.g. from its window) or detached: open a new tab instead. That reload,
+    [Cdp.Inspector.Target_reloaded_after_crash], reaches only an {!on_event} without [~session]. *)
 exception Target_crashed of Cdp.Target.Session_id.t option
 
 let () =
@@ -163,6 +164,38 @@ let handle_detach connection ~params =
       ~failure:(Session_detached (Cdp.Target.Session_id.of_string detached))
   | _no_session_field -> ()
 
+(* the events that change a session's state, e.g. "Inspector.targetCrashed" is Target_crashed_event *)
+type session_change =
+  | Detached_from_target_event
+  | Target_crashed_event
+  | Target_reloaded_after_crash_event
+  | Other_event
+
+type session_change_by_name = {
+  event_name : string;
+  session_change : session_change;
+}
+
+let session_changes_by_name =
+  [
+    {
+      event_name = Cdp.Target.Detached_from_target.name [@alert "-experimental"];
+      session_change = Detached_from_target_event;
+    };
+    { event_name = Cdp.Inspector.Target_crashed.name [@alert "-experimental"]; session_change = Target_crashed_event };
+    {
+      event_name = Cdp.Inspector.Target_reloaded_after_crash.name [@alert "-experimental"];
+      session_change = Target_reloaded_after_crash_event;
+    };
+  ]
+
+let find_session_change name =
+  match
+    List.find_opt (fun { event_name; session_change = _ } -> String.equal event_name name) session_changes_by_name
+  with
+  | None -> Other_event
+  | Some { event_name = _; session_change } -> session_change
+
 let stop connection ~failure =
   fail_everything connection ~failure;
   Lwt.wakeup_later connection.set_closed ();
@@ -183,18 +216,19 @@ let rec read_loop connection =
        | Ok (Malformed_response malformed) ->
          handle_response connection ~id:malformed.id ~outcome:(Malformed_failure malformed)
        | Ok (Event { name; params; session }) ->
+         let session_change = find_session_change name in
          (* the session's state changes before subscribers hear the event, so a call they make sees the new state *)
-         (match name with
-         | "Target.detachedFromTarget" -> handle_detach connection ~params
-         | "Inspector.targetCrashed" -> Hashtbl.replace connection.crashed_sessions session ()
-         | "Inspector.targetReloadedAfterCrash" -> Hashtbl.remove connection.crashed_sessions session
-         | _ordinary_event -> ());
+         (match session_change with
+         | Other_event -> ()
+         | Detached_from_target_event -> handle_detach connection ~params
+         | Target_crashed_event -> Hashtbl.replace connection.crashed_sessions session ()
+         | Target_reloaded_after_crash_event -> Hashtbl.remove connection.crashed_sessions session);
          handle_event connection ~name ~params ~session;
          (* subscribers hear the crash, then the crashed session's waits fail *)
-         (match name with
-         | "Inspector.targetCrashed" ->
-           fail_session connection ~session ~failure:(Target_crashed (session_of_string session))
-         | _ordinary_event -> ())
+         (match session_change with
+         | Detached_from_target_event | Target_reloaded_after_crash_event | Other_event -> ()
+         | Target_crashed_event ->
+           fail_session connection ~session ~failure:(Target_crashed (session_of_string session)))
      with _one_bad_message -> ());
     read_loop connection
 
