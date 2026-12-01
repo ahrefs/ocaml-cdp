@@ -166,6 +166,39 @@ let test_browser_crash_fails_everything () =
         Lwt.return_unit)
       [ 1; 2; 3 ])
 
+(* crash 5: Chrome is stopped (SIGTERM through Chrome.kill) while a call and an event wait are in flight *)
+let test_stopped_browser_fails_everything () =
+  Cdp_lwt.Chrome.with_launch (fun chrome ->
+    let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
+    let connection = Cdp_lwt.Connection.create transport in
+    let%lwt { session; target_id = _ } = Browser_helpers.open_page connection in
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let waiting_event = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let%lwt () = chrome.kill () in
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a stopped browser left a waiting call hanging"
+        waiting_evaluate
+    in
+    expect_connection_lost ~context:"the waiting evaluate" evaluate_failure;
+    let%lwt event_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a stopped browser left an event wait hanging"
+        waiting_event
+    in
+    expect_connection_lost ~context:"the event wait" event_failure;
+    let%lwt () =
+      Browser_helpers.fail_after ~seconds:1.0 ~hang_message:"closed did not resolve after the browser stopped"
+        (Cdp_lwt.Connection.closed connection)
+    in
+    let%lwt later_failure =
+      Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a call after the browser stopped was not refused"
+        (call connection Cdp.Browser.Get_version.command)
+    in
+    expect_connection_lost ~context:"a call after the browser stopped" later_failure;
+    Lwt.return_unit)
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -183,5 +216,7 @@ let () =
            [
              Browser_helpers.define_test "a browser crash fails every call and wait, and later calls at once"
                test_browser_crash_fails_everything;
+             Browser_helpers.define_test "a stopped browser fails every call and wait, and later calls at once"
+               test_stopped_browser_fails_everything;
            ] );
        ])
