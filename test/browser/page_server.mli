@@ -1,9 +1,15 @@
 (** A local HTTP server for pages that navigate themselves, which a [data:] page can't. *)
 
-(** One page the server answers, e.g. [{ path = "/first"; html = "<title>first</title>" }]. *)
+(** What the server does for a path: answer with HTML, or accept the request and never answer, like a host that
+    stalls. *)
+type response =
+  | Html of string
+  | Never_answer
+
+(** One page the server answers, e.g. [{ path = "/first"; response = Html "<title>first</title>" }]. *)
 type page = {
   path : string;
-  html : string;
+  response : response;
 }
 
 (** [with_server ~pages scenario] serves [pages] on a free local port, runs [scenario] with the base URL

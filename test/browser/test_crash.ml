@@ -227,7 +227,10 @@ let test_reload_during_evaluate () =
 (* crash 9: the page navigates itself away while an evaluate waits on it; Chrome fails the evaluate, the new page works *)
 let test_navigation_during_evaluate () =
   let pages : Page_server.page list =
-    [ { path = "/first"; html = "<title>first</title>" }; { path = "/second"; html = "<title>second</title>" } ]
+    [
+      { path = "/first"; response = Html "<title>first</title>" };
+      { path = "/second"; response = Html "<title>second</title>" };
+    ]
   in
   Page_server.with_server ~pages (fun base_url ->
     with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
@@ -253,6 +256,44 @@ let test_navigation_during_evaluate () =
       | Some (`String "second") -> Lwt.return_unit
       | _unexpected -> Alcotest.fail "the tab did not end on the second page"))
 
+(* crash 10: the page heads to a host that never answers; a new evaluate then waits until its own timeout fires, and
+   the browser keeps working. render_server added a 10s limit on reading the HTML for this. *)
+let test_stalled_navigation_times_out () =
+  let pages : Page_server.page list =
+    [ { path = "/first"; response = Html "<title>first</title>" }; { path = "/stall"; response = Never_answer } ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/first")
+      in
+      let started_loading =
+        Cdp_lwt.Connection.next_event connection ~session
+          (Cdp.Page.Frame_started_loading.event [@alert "-experimental"])
+      in
+      let%lwt (_leaving : Cdp.Runtime.Evaluate.result) =
+        evaluate connection ~session ~await_promise:false "location.href = '/stall'; 'leaving'"
+      in
+      let%lwt () =
+        Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the navigation to /stall never started"
+          (Lwt.map ignore started_loading)
+      in
+      let call_timeout = 2.0 in
+      let asked_at = Unix.gettimeofday () in
+      let%lwt evaluate_failure =
+        Browser_helpers.get_failure
+          (Cdp_lwt.Connection.call connection ~session ~timeout:call_timeout
+             (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression:"document.title" ())))
+      in
+      let waited = Unix.gettimeofday () -. asked_at in
+      (match evaluate_failure with
+      | Cdp_lwt.Connection.Call_timeout _command ->
+        Alcotest.(check bool) (Printf.sprintf "timed out on time (%.1fs)" waited) true (waited < call_timeout +. 1.0)
+      | other_failure -> Alcotest.fail ("expected Call_timeout, got " ^ Printexc.to_string other_failure));
+      let%lwt version = call connection Cdp.Browser.Get_version.command in
+      Alcotest.(check bool) "the browser still answers" true (String.length version.product > 0);
+      Lwt.return_unit))
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -269,6 +310,8 @@ let () =
                test_reload_during_evaluate;
              Browser_helpers.define_test "a navigation during an evaluate fails it typed, and the new page works"
                test_navigation_during_evaluate;
+             Browser_helpers.define_test "an evaluate during a stalled navigation times out on time, the browser lives"
+               test_stalled_navigation_times_out;
            ] );
          ( "browser",
            [

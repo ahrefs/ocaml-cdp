@@ -1,8 +1,12 @@
 (* A local HTTP server for the browser tests: it answers a fixed list of paths with HTML and 404 for anything else. *)
 
+type response =
+  | Html of string
+  | Never_answer
+
 type page = {
   path : string;
-  html : string;
+  response : response;
 }
 
 let respond output ~status ~body =
@@ -18,7 +22,7 @@ let rec skip_request_headers input =
   | "" | "\r" -> Lwt.return_unit
   | _header -> skip_request_headers input
 
-let serve_client ~pages client =
+let serve_client ~pages ~stopped client =
   let input = Lwt_io.of_fd ~mode:Lwt_io.input client in
   let output = Lwt_io.of_fd ~mode:Lwt_io.output client in
   let answer () =
@@ -29,15 +33,18 @@ let serve_client ~pages client =
       | _method :: path :: _version -> path
       | _malformed -> ""
     in
-    match List.find_opt (fun { path; html = _ } -> String.equal path requested_path) pages with
+    match List.find_opt (fun { path; response = _ } -> String.equal path requested_path) pages with
     | None -> respond output ~status:"404 Not Found" ~body:"not found"
-    | Some { path = _; html } -> respond output ~status:"200 OK" ~body:html
+    | Some { path = _; response = Never_answer } -> stopped
+    | Some { path = _; response = Html html } -> respond output ~status:"200 OK" ~body:html
   in
   Lwt.finalize
     (fun () -> try%lwt answer () with _client_gone -> Lwt.return_unit)
     (fun () -> try%lwt Lwt_unix.close client with _already_closed -> Lwt.return_unit)
 
 let with_server ~pages scenario =
+  (* a Never_answer request waits for this, so the server's end releases it *)
+  let stopped, stop = Lwt.wait () in
   let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   let%lwt () = Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
   Lwt_unix.listen socket 16;
@@ -48,12 +55,13 @@ let with_server ~pages scenario =
   in
   let rec accept_clients () =
     let%lwt client, _address = Lwt_unix.accept socket in
-    Lwt.async (fun () -> serve_client ~pages client);
+    Lwt.async (fun () -> serve_client ~pages ~stopped client);
     accept_clients ()
   in
   let accepting = accept_clients () in
   Lwt.finalize
     (fun () -> scenario (Printf.sprintf "http://127.0.0.1:%d" port))
     (fun () ->
+      Lwt.wakeup_later stop ();
       Lwt.cancel accepting;
       Lwt_unix.close socket)
