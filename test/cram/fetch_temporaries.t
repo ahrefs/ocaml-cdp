@@ -14,13 +14,7 @@ fetch with a fake curl that copies a local tarball instead of downloading.
   $ export REAL_TAR="$(command -v tar)"
   $ cat > bin/tar << 'EOF2'
   > #!/bin/sh
-  > case "$*" in *js_protocol*) [ -n "$FAKE_TAR_SENDS_TERM" ] && {
-  >   ancestor=$PPID
-  >   for _step in 1 2 3 4; do
-  >     [ "$(ps -o comm= -p "$ancestor" | tr -d ' ')" = cdp-gen ] && { kill -TERM "$ancestor"; break; }
-  >     ancestor=$(ps -o ppid= -p "$ancestor" | tr -d ' ')
-  >   done
-  > } ;; esac
+  > case "$*" in *js_protocol*) [ -n "$FAKE_TAR_SENDS_TERM" ] && kill -TERM "$(cat "$TESTCASE_ROOT/cdp-gen.pid")" ;; esac
   > exec "$REAL_TAR" "$@"
   > EOF2
   $ chmod +x bin/curl bin/tar
@@ -68,7 +62,7 @@ A tarball missing a file fails after the first extractions and leaves no tempora
 SIGTERM during extraction still removes the temporary files.
 
   $ echo '{"domains":[{"domain":"Beta","types":[]}]}' > package/json/js_protocol.json && tar -czf protocol.tgz package
-  $ FAKE_TAR_SENDS_TERM=1 cdp-gen fetch out 126
+  $ FAKE_TAR_SENDS_TERM=1 sh -c 'echo $$ > cdp-gen.pid; exec cdp-gen fetch out 126'
   cdp-gen: interrupted
   [130]
   $ ls out
@@ -76,7 +70,7 @@ SIGTERM during extraction still removes the temporary files.
 
 A SIGTERM the caller set to ignored stays ignored, and the fetch finishes.
 
-  $ (trap '' TERM; FAKE_TAR_SENDS_TERM=1 cdp-gen fetch out 127)
+  $ (trap '' TERM; FAKE_TAR_SENDS_TERM=1 sh -c 'echo $$ > cdp-gen.pid; exec cdp-gen fetch out 127')
   fetched protocol r127 into out/
   $ cat out/REVISION
   r127

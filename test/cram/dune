@@ -5,3 +5,8 @@
  (applies_to :whole_subtree)
  (package cdp-gen)
  (deps %{bin:cdp-gen}))
+
+(cram
+ (applies_to fetch_temporaries)
+ (enabled_if
+  (<> %{os_type} Win32)))
