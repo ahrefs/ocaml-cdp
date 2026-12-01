@@ -130,6 +130,12 @@ let expect_connection_lost ~context failure =
     Alcotest.fail
       (context ^ ": expected Connection_closed or Transport_failure, got " ^ Printexc.to_string other_failure)
 
+(* a wait on a tab: the tab detached, or the connection was lost *)
+let expect_tab_or_connection_lost ~session ~context failure =
+  match failure with
+  | Cdp_lwt.Connection.Session_detached detached when Cdp.Target.Session_id.equal detached session -> ()
+  | other_failure -> expect_connection_lost ~context other_failure
+
 (* crash 4: the whole browser crashes while a call and an event wait are in flight *)
 let test_browser_crash_fails_everything () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
@@ -183,12 +189,12 @@ let test_stopped_browser_fails_everything () =
       Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a stopped browser left a waiting call hanging"
         waiting_evaluate
     in
-    expect_connection_lost ~context:"the waiting evaluate" evaluate_failure;
+    expect_tab_or_connection_lost ~session ~context:"the waiting evaluate" evaluate_failure;
     let%lwt event_failure =
       Browser_helpers.wait_for_failure ~seconds:1.0 ~hang_message:"a stopped browser left an event wait hanging"
         waiting_event
     in
-    expect_connection_lost ~context:"the event wait" event_failure;
+    expect_tab_or_connection_lost ~session ~context:"the event wait" event_failure;
     let%lwt () =
       Browser_helpers.fail_after ~seconds:1.0 ~hang_message:"closed did not resolve after the browser stopped"
         (Cdp_lwt.Connection.closed connection)
