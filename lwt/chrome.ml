@@ -127,7 +127,7 @@ let launch ?(executable = default_executable) ?(no_sandbox = false) ?(headless =
     (* stdout is never used: drain it from the start. stderr is drained only
      after the announcement was read from it (below). *)
     Lwt.async (fun () -> drain process#stdout);
-    let kill () =
+    let stop_process_and_remove_profile () =
       process#kill Sys.sigterm;
       let exited =
         let%lwt (_status : Unix.process_status) = Lwt.protected process#status in
@@ -157,6 +157,10 @@ let launch ?(executable = default_executable) ?(no_sandbox = false) ?(headless =
       in
       remove_profile ~attempts_left:20
     in
+    (* a second kill, e.g. by with_launch after the callback already killed, waits for the first one *)
+    let stopping = lazy (stop_process_and_remove_profile ()) in
+    (* each caller gets its own protected promise, so cancelling one wait never stops the shared shutdown *)
+    let kill () = Lwt.protected (Lazy.force stopping) in
     let recent_stderr = ref [] in
     let announcement =
       let%lwt ws_url = read_announcement ~recent:recent_stderr process#stderr in

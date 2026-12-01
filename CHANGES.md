@@ -18,6 +18,9 @@
 
 ## Fixed
 
+- `cdp-lwt`: calling `Chrome.kill` a second time, e.g. by `with_launch` after
+  the callback already killed Chrome, waits for the first call. Before, it
+  tried to remove the already deleted profile 20 times and took 2 seconds.
 - `cdp-lwt`: a tab crash no longer leaves calls on that tab waiting until
   their timeout (180 seconds by default, forever with `Float.infinity`).
   Chrome sends `Inspector.targetCrashed` and never answers them. Now the
