@@ -224,6 +224,35 @@ let test_reload_during_evaluate () =
     | Some (`String "smoke") -> Lwt.return_unit
     | _unexpected -> Alcotest.fail "the reloaded page did not evaluate")
 
+(* crash 9: the page navigates itself away while an evaluate waits on it; Chrome fails the evaluate, the new page works *)
+let test_navigation_during_evaluate () =
+  let pages : Page_server.page list =
+    [ { path = "/first"; html = "<title>first</title>" }; { path = "/second"; html = "<title>second</title>" } ]
+  in
+  Page_server.with_server ~pages (fun base_url ->
+    with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+      let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.navigate_and_wait_for_load connection ~session ~url:(base_url ^ "/first")
+      in
+      let arrived = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+      let navigating_evaluate =
+        evaluate connection ~session ~await_promise:true ("location.href = '/second'; " ^ never_settling_promise)
+      in
+      let%lwt evaluate_failure =
+        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a navigation left the waiting evaluate hanging"
+          navigating_evaluate
+      in
+      (match evaluate_failure with
+      | Cdp_lwt.Connection.Protocol_error _context_destroyed -> ()
+      | other_failure -> Alcotest.fail ("expected Protocol_error, got " ^ Printexc.to_string other_failure));
+      let%lwt (_arrived : Cdp.Page.Load_event_fired.params) =
+        Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the second page did not load" arrived
+      in
+      let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+      match title.result.value with
+      | Some (`String "second") -> Lwt.return_unit
+      | _unexpected -> Alcotest.fail "the tab did not end on the second page"))
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -238,6 +267,8 @@ let () =
              Browser_helpers.define_test "a closed tab fails the call waiting on it" test_closed_tab_fails_waiting_call;
              Browser_helpers.define_test "a reload during an evaluate fails it typed, and the tab keeps working"
                test_reload_during_evaluate;
+             Browser_helpers.define_test "a navigation during an evaluate fails it typed, and the new page works"
+               test_navigation_during_evaluate;
            ] );
          ( "browser",
            [

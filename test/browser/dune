@@ -4,7 +4,13 @@
 
 (executables
  (names test_calls test_launch test_connect test_crash)
- (modules browser_helpers test_calls test_launch test_connect test_crash)
+ (modules
+  browser_helpers
+  page_server
+  test_calls
+  test_launch
+  test_connect
+  test_crash)
  (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
