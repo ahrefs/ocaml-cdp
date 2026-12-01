@@ -1,16 +1,10 @@
-(* The production transport: a libcurl WebSocket driven through Curl_lwt,
-   receive frames in the write callback, reassemble fragmented messages.
-   Use Curl.ws_send for the outgoing direction. *)
+(* frames arrive in the write callback and are reassembled; Curl.ws_send sends *)
 
 let default_max_message_size = 256 * 1024 * 1024
 let default_max_retained_buffer = 50 * 1024 * 1024
 
-(** One incoming message passed [max_message_size]; carries the cap in bytes. In-flight calls fail with this and the
-    connection closes. *)
 exception Message_too_large of int
 
-(** WebSocket transfer failed: unreachable server, refused upgrade, or a mid-session network error. [connect] fails with
-    this when the handshake cannot complete; in-flight calls fail with it when an established connection dies. *)
 exception
   Transport_failure of {
     code : Curl.curlCode;
@@ -38,12 +32,12 @@ let default_stall_budget = 50
 (* libcurl may accept only PART of a large frame per ws_send call ("short
    send"); the remainder must be re-offered from the returned offset or the
    frame is silently truncated on the wire.
-   
+
    stalls (pre-handshake, full socket) are retried briefly;
    the budget resets whenever bytes are accepted.
    [alive] is re-checked on every attempt — the transfer can end
    during a sleep, and touching the handle after Curl.cleanup segfaults.
-   
+
    a send that gives up leaves its frame half-started inside libcurl, even
    with 0 bytes reported, so it kills the whole transport via [abort].
    [ws_send] is injected so tests can drive short sends and stalls deterministically. *)
@@ -106,15 +100,6 @@ let accumulate ~max_retained ~message_buffer ~chunk ~is_payload ~is_final =
       | false -> Buffer.clear message_buffer);
       Complete message)
 
-(** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for
-    {!Connection.create}. Fails with {!Transport_failure} when the server cannot be reached or refuses the upgrade.
-
-    - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch}'s [ws_url].
-    - [connect_timeout]: seconds to wait for the server to accept the upgrade (default 30) — a server that opens the
-      socket but never answers must not hang the connect forever.
-    - [max_message_size]: cap for one incoming message.
-    - [max_retained_buffer]: reassembly memory kept between messages (default 50 MB); after delivering a message larger
-      than this, the buffer is released instead of holding peak capacity for the connection's life. *)
 let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_message_size)
   ?(max_retained_buffer = default_max_retained_buffer) () : Transport.t Lwt.t =
   let handle = configure ~url in
@@ -275,3 +260,15 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
     abort failure;
     cancel_transfer ();
     Lwt.fail failure
+
+module For_testing = struct
+  let send_all = send_all
+  let send_whole_frame = send_whole_frame
+
+  type nonrec accumulation = accumulation =
+    | Ignored
+    | Accumulating
+    | Complete of string
+
+  let accumulate = accumulate
+end

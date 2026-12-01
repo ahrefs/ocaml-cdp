@@ -238,7 +238,7 @@ let tests =
       let cancelled = Cdp_lwt.Connection.call connection get_version in
       let%lwt () = settle () in
       Lwt.cancel cancelled;
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       fake.inject
         {|{"id":1,"result":{"protocolVersion":"1.3","product":"late","revision":"r","userAgent":"u","jsVersion":"14"}}|};
       let survivor = Cdp_lwt.Connection.call connection enable_security in
@@ -346,7 +346,7 @@ let tests =
         {|{"id":2,"result":{"protocolVersion":"1.3","product":"alive","revision":"r","userAgent":"u","jsVersion":"14"}}|};
       let%lwt version = root_call in
       assert (version.product = "alive");
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "on_event with a session filters to that session until unsubscribed" (fun () ->
       (* on_event ~session sees only its session's events, and only until
@@ -452,7 +452,7 @@ let tests =
         | exception _other -> assert false
         | () -> assert false
       in
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "on_event on a closed connection is a harmless no-op" (fun () ->
       (* on_event on a closed connection is a silent no-op: no exception,
@@ -537,7 +537,7 @@ let tests =
       let%lwt () = expect_refused Float.neg_infinity in
       let%lwt () = expect_refused Float.nan in
       assert (!(fake.sent) = []);
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       (* the 3 refused calls used ids 1 to 3 *)
       let survivor = Cdp_lwt.Connection.call connection ~timeout:1. enable_security in
       fake.inject {|{"id":4,"result":{}}|};
@@ -567,7 +567,7 @@ let tests =
       let%lwt () = expect_rejected (-1.) in
       let%lwt () = expect_rejected Float.neg_infinity in
       assert (!(fake.sent) = []);
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       let waiting_forever = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
       (* the rejected calls took no id *)
       assert (
@@ -597,7 +597,7 @@ let tests =
              failwith "the timeout did not cover the send");
           ]
       in
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       assert (Lwt.state stuck_send = Lwt.Fail Lwt.Canceled);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "a detach while the send still waits fails the call at once" (fun () ->
@@ -617,7 +617,7 @@ let tests =
       assert (
         Lwt.state (Lwt.map ignore doomed)
         = Lwt.Fail (Cdp_lwt.Connection.Session_detached (Cdp.Target.Session_id.of_string "doomed")));
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "a send that fails at once leaves no timer behind" (fun () ->
       (* a send that fails at once disarms the timer instead of leaving it to fire later *)
@@ -660,7 +660,7 @@ let tests =
       let endless = Cdp_lwt.Connection.call connection ~timeout:Float.infinity enable_security in
       Lwt.cancel endless;
       assert (Lwt.state endless = Lwt.Fail Lwt.Canceled);
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "a call that times out while queued is never sent, and the next call still goes out"
       (fun () ->
@@ -670,7 +670,7 @@ let tests =
       let wire = ref [] in
       let slow_send_done, finish_slow_send = Lwt.wait () in
       let locking_send payload =
-        Cdp_lwt.Curl_transport.send_whole_frame ~send_lock (fun () ->
+        Cdp_lwt.Curl_transport.For_testing.send_whole_frame ~send_lock (fun () ->
           let%lwt () =
             match !wire with
             | [] -> slow_send_done
@@ -729,18 +729,18 @@ let tests =
       assert (List.length !(fake.sent) = 2);
       fake.inject {|{"id":2,"result":{}}|};
       let%lwt () = healthy_call in
-      assert (Hashtbl.length connection.pending = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
 
       (* a subscription on a crashed tab does nothing, like one on a closed connection *)
       let (_unsubscribe : unit -> unit) =
         Cdp_lwt.Connection.on_event connection ~session:crashed target_crashed (fun _params -> ())
       in
-      assert (Hashtbl.find_all connection.event_waiters target_crashed.name = []);
+      assert (Cdp_lwt.Connection.For_testing.count_event_waiters connection ~event_name:target_crashed.name = 0);
 
       (* once Chrome reports the crashed tab detached, the connection forgets it *)
       fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"crashed-session"}}|};
       let%lwt () = settle () in
-      assert (Hashtbl.length connection.crashed_sessions = 0);
+      assert (Cdp_lwt.Connection.For_testing.count_crashed_sessions connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "a reload subscriber's call on the reloaded tab goes out" (fun () ->
       (* a subscriber to the reload hears it with the crash already cleared, so its call on that tab goes out *)

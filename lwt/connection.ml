@@ -1,28 +1,13 @@
-(* The connection: owns a transport, numbers outgoing commands, remembers
-   which parser belongs to which id, and routes incoming messages — answers
-   to their waiting callers, events to their subscribers. *)
-
-(** Chrome answered the command with an error. *)
 exception Protocol_error of Cdp.Envelope.error
 
-(** Chrome answered the command, but its error could not be read; carries the raw error. *)
 exception Malformed_reply of Cdp.Envelope.malformed_response
 
-(** The transport closed; in-flight calls and event waits fail with this. A transport that died with its own error (like
-    [Curl_transport.Message_too_large]) delivers that error instead. *)
 exception Connection_closed
 
-(** [call ~timeout] gave up waiting; carries the command name. *)
 exception Call_timeout of string
 
-(** The session's target detached — its tab closed; carries the session. In-flight calls and event waits on that
-    session fail with this instead of hanging. *)
 exception Session_detached of Cdp.Target.Session_id.t
 
-(** The session's tab crashed; carries the session, or [None] for a connection made straight to a page. In-flight
-    calls and event waits on that session fail with this, and so does every later call on it, until Chrome reports the
-    tab reloaded (e.g. from its window) or detached: open a new tab instead. That reload,
-    [Cdp.Inspector.Target_reloaded_after_crash], reaches only an {!on_event} without [~session]. *)
 exception Target_crashed of Cdp.Target.Session_id.t option
 
 let () =
@@ -232,7 +217,6 @@ let rec read_loop connection =
      with _one_bad_message -> ());
     read_loop connection
 
-(** [create transport] starts the read loop on [transport] and returns a connection ready for {!call}. *)
 let create transport =
   let closed, set_closed = Lwt.wait () in
   let connection =
@@ -249,10 +233,8 @@ let create transport =
   Lwt.async (fun () -> read_loop connection);
   connection
 
-(** A promise that resolves once the connection is closed — by {!close}, by the peer, or by a transport failure. *)
 let closed connection = connection.closed
 
-(** Close the transport. Every in-flight call and event wait fails with {!Connection_closed}, and {!closed} resolves. *)
 let close connection =
   (* the transport signals the read loop with a final None, which fails the
      in-flight calls and event waits and resolves [closed] *)
@@ -298,19 +280,6 @@ let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
   | parsed -> Lwt.wakeup_later resolve_result parsed
   | exception parse_failure -> Lwt.wakeup_later_exn resolve_result parse_failure
 
-(** [call connection command] sends [command] and waits for its typed result.
-    - [session]: target one attached session.
-    - [timeout]: seconds above 0 to wait for the send and the reply together, 180 by default; [Float.infinity] waits
-      forever. On expiry raises {!Call_timeout} and drops the late response; like a cancel, a command still waiting for
-      its turn to send is dropped, one already being sent still reaches Chrome.
-
-    Failures: {!Protocol_error} — Chrome answered with an error; {!Malformed_reply} — Chrome answered with an error that
-    could not be read; [Invalid_argument] — [timeout] is not above 0, or the command holds a number JSON cannot write
-    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Target_crashed} — the
-    session's tab crashed, before or during the call; {!Connection_closed} —
-    the connection closed cleanly; the transport's own error (like [Curl_transport.Transport_failure]) — it died of
-    one. Cancelling the returned promise stops the wait: a command still waiting for its turn to send is dropped, one
-    already being sent still reaches Chrome. *)
 let call connection ?session ?(timeout = default_call_timeout) (command : 'result Cdp.Command.t) : 'result Lwt.t =
   (* seconds above 0, or Float.infinity; NaN fails the comparison *)
   match timeout > 0. with
@@ -349,9 +318,6 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
          Hashtbl.remove connection.pending id;
          Lwt.fail failure))
 
-(** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
-    then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. Fails with
-    {!Target_crashed} or {!Session_detached} when that session's tab crashes or closes first. *)
 let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t =
   match find_refusal connection ~session with
   | Some refusal -> Lwt.fail refusal
@@ -373,10 +339,6 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     Lwt.on_cancel params_promise (fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter);
     params_promise
 
-(** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
-    the connection closes, or [session]'s tab closes or crashes. Payloads that fail to parse are skipped. On a closed connection this is a no-op — the
-    handler never runs and the returned unsubscribe does nothing (like event listeners in every CDP client; unlike
-    {!next_event}, whose promise would hang and therefore raises). *)
 let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'params -> unit) : unit -> unit =
   match find_refusal connection ~session with
   | Some _refusal -> fun () -> ()
@@ -396,7 +358,12 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
     Hashtbl.add connection.event_waiters event.Cdp.Event.name waiter;
     fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter
 
-(** [with_connection transport f] runs [f] with a fresh connection and always closes it — also when [f] raises. *)
 let with_connection transport callback =
   let connection = create transport in
   Lwt.finalize (fun () -> callback connection) (fun () -> close connection)
+
+module For_testing = struct
+  let count_pending_calls connection = Hashtbl.length connection.pending
+  let count_event_waiters connection ~event_name = Hashtbl.find_all connection.event_waiters event_name |> List.length
+  let count_crashed_sessions connection = Hashtbl.length connection.crashed_sessions
+end

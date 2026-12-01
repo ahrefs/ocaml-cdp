@@ -2,15 +2,11 @@
    Chrome announces "DevTools listening on ws://..." on stderr; we start it
    with --remote-debugging-port=0 (pick any free port) and read that line. *)
 
-(** A launched Chrome: [ws_url] is the DevTools WebSocket address to connect a transport to; [kill] terminates the
-    process (SIGTERM first, then SIGKILL) and removes its temporary profile directory — best effort, retried briefly
-    while Chrome's helpers finish dying. *)
 type t = {
   ws_url : string;
   kill : unit -> unit Lwt.t;
 }
 
-(** Why {!launch} failed. [stderr] is the tail of what Chrome wrote before dying *)
 type launch_error =
   | Executable_not_found of string
   | Announce_timeout of {
@@ -103,17 +99,6 @@ let rec read_announcement ~recent stderr_channel =
     recent := line :: List.filteri (fun index _kept -> index < stderr_tail_limit - 1) !recent;
     read_announcement ~recent stderr_channel
 
-(** [launch ()] starts a headless Chrome with a fresh private profile and returns its DevTools WebSocket address.
-
-    - [executable]: the Chrome binary; defaults to [$CDP_CHROME] or ["google-chrome"].
-    - [timeout]: seconds to wait for the DevTools address.
-    - [no_sandbox]: turn off Chrome's sandbox.
-    - [headless]: [true] (the default) runs without a window; [false] opens a visible browser.
-    - [port]: DevTools port; [0] (the default) picks any free port.
-    - [extra_args]: appended to the Chrome command line.
-
-    Fails with {!Launch_failed}, whose {!launch_error} says why: the executable is missing, the announcement timed out,
-    or Chrome exited early *)
 let launch ?(executable = default_executable) ?(no_sandbox = false) ?(headless = true) ?(timeout = 15.0) ?(port = 0)
   ?(extra_args = []) () : t Lwt.t =
   match executable_exists executable with
@@ -195,8 +180,6 @@ let launch ?(executable = default_executable) ?(no_sandbox = false) ?(headless =
       let%lwt () = kill () in
       Lwt.fail failure)
 
-(** [with_launch f] launches like {!launch}, runs [f], and always kills the Chrome — the process is reaped and its
-    profile removed also when [f] raises. *)
 let with_launch ?executable ?no_sandbox ?headless ?timeout ?port ?extra_args callback =
   let%lwt chrome = launch ?executable ?no_sandbox ?headless ?timeout ?port ?extra_args () in
   Lwt.finalize (fun () -> callback chrome) (fun () -> chrome.kill ())
