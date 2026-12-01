@@ -366,4 +366,5 @@ module For_testing = struct
   let count_pending_calls connection = Hashtbl.length connection.pending
   let count_event_waiters connection ~event_name = Hashtbl.find_all connection.event_waiters event_name |> List.length
   let count_crashed_sessions connection = Hashtbl.length connection.crashed_sessions
+  let count_all_event_waiters connection = Hashtbl.length connection.event_waiters
 end

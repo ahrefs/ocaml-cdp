@@ -1,8 +1,11 @@
 (** Launching a local Chrome and finding its DevTools WebSocket address. *)
 
-(** A launched Chrome: [ws_url] is the DevTools WebSocket address to connect a transport to; [kill] terminates the
-    process (SIGTERM first, then SIGKILL) and removes its temporary profile directory — best effort, retried briefly
-    while Chrome's helpers finish dying. Calling [kill] again waits for the first call instead of stopping twice. Only {!launch} and {!with_launch} make one. *)
+(** A launched Chrome: [ws_url] is the DevTools WebSocket address to connect a transport to; [kill] stops Chrome (SIGTERM,
+    SIGKILL after 2s), then kills any helper process still using its profile, then removes the temporary profile
+    directory, retried briefly. Calling [kill] again waits for the first call instead of stopping twice, and a child
+    the program forks never stops its parent's Chrome. Chrome stays in the program's process group, so Ctrl-C reaches
+    it as usual; a Chrome still running when the program exits normally is killed then. Crash dumps go into the
+    profile, unless the program set [BREAKPAD_DUMP_LOCATION]. Only {!launch} and {!with_launch} make one. *)
 type t = private {
   ws_url : string;
   kill : unit -> unit Lwt.t;

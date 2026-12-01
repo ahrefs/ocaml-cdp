@@ -4,8 +4,7 @@ let call = Browser_helpers.call
 let with_page = Browser_helpers.with_page
 let evaluate = Browser_helpers.evaluate
 
-(* only a crash or a close can end this call; kept on window so V8 never collects it *)
-let never_settling_promise = "window.neverSettles = new Promise(() => {})"
+let never_settling_promise = Browser_helpers.never_settling_promise
 
 (* Chrome announces a closed tab with Target.detachedFromTarget *)
 let test_closed_tab_fails_event_wait () =
