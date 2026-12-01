@@ -199,6 +199,31 @@ let test_stopped_browser_fails_everything () =
     expect_connection_lost ~context:"a call after the browser stopped" later_failure;
     Lwt.return_unit)
 
+(* crash 8: the page reloads while an evaluate waits on it; Chrome fails the evaluate, the tab keeps working *)
+let test_reload_during_evaluate () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let reloaded = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+    let reloading_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    (* Page.reload, not location.reload(): Chrome blocks a data: page from reloading itself *)
+    let%lwt () = call connection ~session (Cdp.Page.Reload.command (Cdp.Page.Reload.make_params ())) in
+    let%lwt evaluate_failure =
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a reload left the waiting evaluate hanging"
+        reloading_evaluate
+    in
+    (match evaluate_failure with
+    | Cdp_lwt.Connection.Protocol_error _context_destroyed -> ()
+    | other_failure -> Alcotest.fail ("expected Protocol_error, got " ^ Printexc.to_string other_failure));
+    let%lwt (_reloaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the page did not finish reloading" reloaded
+    in
+    let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
+    match title.result.value with
+    | Some (`String "smoke") -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "the reloaded page did not evaluate")
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -211,6 +236,8 @@ let () =
              Browser_helpers.define_test "a crashed tab refuses Page.reload, closes cleanly, and a new tab works"
                test_crashed_tab_is_replaced;
              Browser_helpers.define_test "a closed tab fails the call waiting on it" test_closed_tab_fails_waiting_call;
+             Browser_helpers.define_test "a reload during an evaluate fails it typed, and the tab keeps working"
+               test_reload_during_evaluate;
            ] );
          ( "browser",
            [
