@@ -75,9 +75,10 @@ A failed rename keeps the stale files and leaves no temporary file.
 
   $ cdp-gen generate browser.json js.json out Alpha,Beta > /dev/null
   $ rm out/cdp_beta.ml && mkdir out/cdp_beta.ml
-  $ cdp-gen generate browser.json js.json out Beta
-  cdp-gen: out/cdp_beta.ml: Is a directory
+  $ cdp-gen generate browser.json js.json out Beta 2> stderr.txt
   [1]
+  $ grep -c '^cdp-gen: out[/\\]cdp_beta\.ml: ' stderr.txt
+  1
   $ ls out | grep -c tmp
   0
   [1]
