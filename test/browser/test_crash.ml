@@ -25,9 +25,35 @@ let expect_target_crashed ~session ~context failure =
   | Cdp_lwt.Connection.Target_crashed (Some crashed) when Cdp.Target.Session_id.equal crashed session -> ()
   | other_failure -> Alcotest.fail (context ^ ": expected Target_crashed, got " ^ Printexc.to_string other_failure)
 
+let tab_lifecycle_events =
+  [
+    "Inspector.targetCrashed";
+    "Inspector.detached";
+    "Inspector.targetReloadedAfterCrash";
+    "Target.targetCrashed";
+    "Target.detachedFromTarget";
+    "Target.targetDestroyed";
+  ]
+
+(* records which tab lifecycle events arrive, e.g. ["Inspector.detached {\"reason\":...}"], newest first *)
+let record_tab_lifecycle_events connection =
+  let seen_events = ref [] in
+  List.iter
+    (fun name ->
+      let raw_event : Cdp_json.t Cdp.Event.t = { Cdp.Event.name; parse = Fun.id } in
+      let (_unsubscribe : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection raw_event (fun params ->
+          seen_events := (name ^ " " ^ Cdp.Json.show params) :: !seen_events)
+      in
+      ())
+    tab_lifecycle_events;
+  seen_events
+
 (* crash 1: a tab crashes while a call waits *)
 let test_tab_crash_fails_waiting_call () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt version = call connection Cdp.Browser.Get_version.command in
+    let seen_events = record_tab_lifecycle_events connection in
     (* Chrome refuses Page.crash while the new tab's first navigation is still pending *)
     let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
       Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
@@ -35,7 +61,10 @@ let test_tab_crash_fails_waiting_call () =
     let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
     let crash = call connection ~session (Cdp.Page.Crash.command [@alert "-experimental"]) in
     let%lwt crash_failure =
-      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"Page.crash got no answer and no crash" crash
+      try%lwt Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"Page.crash got no answer and no crash" crash
+      with Failure reason ->
+        let events = !seen_events |> List.rev |> String.concat "; " in
+        Alcotest.fail (Printf.sprintf "%s (%s). Tab events seen: [%s]" reason version.product events)
     in
     expect_target_crashed ~session ~context:"Page.crash" crash_failure;
     let%lwt evaluate_failure =
