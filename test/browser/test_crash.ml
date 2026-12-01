@@ -104,6 +104,23 @@ let test_crashed_tab_is_replaced () =
     | Some (`Int 2) -> Lwt.return_unit
     | _unexpected -> Alcotest.fail "the new tab did not evaluate 1 + 1")
 
+(* crash 3: a tab is closed while a call waits on it *)
+let test_closed_tab_fails_waiting_call () =
+  with_page ~extra_args:[] (fun connection { session; target_id } ->
+    let%lwt (_loaded : Cdp.Page.Load_event_fired.params) =
+      Browser_helpers.navigate_and_wait_for_load connection ~session ~url:Browser_helpers.page_url
+    in
+    let waiting_evaluate = evaluate connection ~session ~await_promise:true never_settling_promise in
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+    in
+    match%lwt
+      Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a closed tab left its waiting call hanging"
+        waiting_evaluate
+    with
+    | Cdp_lwt.Connection.Session_detached detached when Cdp.Target.Session_id.equal detached session -> Lwt.return_unit
+    | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
+
 let () =
   Lwt_main.run
     (Alcotest_lwt.run "browser crash"
@@ -115,5 +132,6 @@ let () =
                test_tab_crash_fails_waiting_call;
              Browser_helpers.define_test "a crashed tab refuses Page.reload, closes cleanly, and a new tab works"
                test_crashed_tab_is_replaced;
+             Browser_helpers.define_test "a closed tab fails the call waiting on it" test_closed_tab_fails_waiting_call;
            ] );
        ])
