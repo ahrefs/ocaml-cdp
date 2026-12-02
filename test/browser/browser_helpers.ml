@@ -53,18 +53,64 @@ let count_profile_dirs () =
     && String.for_all is_hex (String.sub entry (String.length prefix) 8))
   |> List.length
 
-(* command lines of the running Chrome processes whose profile is in the temp dir, the crash reporter included; from ps
-   so it works on macOS too *)
-let find_chrome_command_lines () =
-  let profile_prefix = Filename.concat (Filename.get_temp_dir_name ()) "cdp-chrome-" in
-  let profile_flags = [ "--user-data-dir=" ^ profile_prefix; "--database=" ^ profile_prefix ] in
+let read_to_end descriptor =
+  let contents = Buffer.create 256 in
+  let chunk = Bytes.create 4096 in
+  let rec read_chunks () =
+    match Unix.read descriptor chunk 0 (Bytes.length chunk) with
+    | 0 -> Buffer.contents contents
+    | count ->
+      Buffer.add_subbytes contents chunk 0 count;
+      read_chunks ()
+  in
+  read_chunks ()
+
+(* the arguments of process [pid] joined with spaces; None once it exited or when /proc refuses it, as ps skips it *)
+let read_proc_command_line pid =
+  let cmdline_path = Printf.sprintf "/proc/%s/cmdline" pid in
+  let read_command_line () =
+    let descriptor = Unix.openfile cmdline_path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close descriptor) (fun () -> read_to_end descriptor)
+  in
+  match read_command_line () with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ESRCH | Unix.EACCES | Unix.EPERM), _call, _path) -> None
+  | command_line ->
+    command_line
+    |> String.map (fun character ->
+      match character with
+      | '\000' -> ' '
+      | other -> other)
+    |> String.trim
+    |> Option.some
+
+(* command lines of the running processes on Linux that [keep] accepts *)
+let list_command_lines_from_proc ~keep =
+  let entries =
+    match Sys.readdir "/proc" with
+    | entries -> entries
+    | exception Sys_error reason -> failwith ("cannot list /proc, so the Chrome processes are unknown: " ^ reason)
+  in
+  entries
+  |> Array.to_list
+  |> List.filter (fun entry ->
+    entry <> "" && String.for_all (fun character -> character >= '0' && character <= '9') entry)
+  |> List.filter_map (fun pid ->
+    match read_proc_command_line pid with
+    | None -> None
+    | Some command_line ->
+    match keep command_line with
+    | false -> None
+    | true -> Some command_line)
+
+(* command lines of the running processes that [keep] accepts, from ps, where there is no /proc, e.g. macOS *)
+let list_command_lines_from_ps ~keep =
   (* ww: no width limit, macOS cuts piped lines at 80 columns otherwise *)
   let output = Unix.open_process_in "ps -axww -o args" in
   let rec collect found =
     match input_line output with
     | exception End_of_file -> found
     | line ->
-    match List.exists (fun needle -> contains ~needle line) profile_flags with
+    match keep line with
     | false -> collect found
     | true -> collect (line :: found)
   in
@@ -72,6 +118,15 @@ let find_chrome_command_lines () =
   match Unix.close_process_in output with
   | Unix.WEXITED 0 -> found
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failwith "ps failed, so the Chrome processes are unknown"
+
+(* command lines of the running Chrome processes whose profile is in the temp dir, the crash reporter included *)
+let find_chrome_command_lines () =
+  let profile_prefix = Filename.concat (Filename.get_temp_dir_name ()) "cdp-chrome-" in
+  let profile_flags = [ "--user-data-dir=" ^ profile_prefix; "--database=" ^ profile_prefix ] in
+  let is_chrome_command_line command_line = List.exists (fun needle -> contains ~needle command_line) profile_flags in
+  match Sys.file_exists "/proc/self/cmdline" with
+  | false -> list_command_lines_from_ps ~keep:is_chrome_command_line
+  | true -> list_command_lines_from_proc ~keep:is_chrome_command_line
 
 let call connection ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:call_timeout command
 
