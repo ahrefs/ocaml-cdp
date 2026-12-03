@@ -1,0 +1,48 @@
+# temporary: why cdp-lwt's test programs fail to start on opam CI's Cygwin runner (0xc0000139); not for main
+name: windows-cygwin-probe
+
+on:
+  push:
+    branches: [windows-cygwin-probe]
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        windows-environment: [cygwin, msys2]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Use OCaml 4.14
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "4.14"
+          windows-environment: ${{ matrix.windows-environment }}
+
+      - name: Install dependencies
+        run: opam install ./cdp.opam ./cdp-lwt.opam --deps-only --with-test --yes
+
+      - name: Build and run the cdp-lwt tests
+        continue-on-error: true
+        run: opam exec -- dune build @test/lwt/runtest --profile release
+
+      - name: PATH as the tests see it, and every libcurl-4.dll on it
+        if: always()
+        run: |
+          opam exec -- pwsh -NoProfile -Command '$env:PATH -split ";" | ForEach-Object { $_ }'
+          opam exec -- where.exe libcurl-4.dll
+          opam exec -- where.exe libcrypto-3-x64.dll libssl-3-x64.dll zlib1.dll libzstd.dll libnghttp2-14.dll libwinpthread-1.dll libgcc_s_seh-1.dll
+          exit 0
+
+      - name: Run one test program directly
+        if: always()
+        run: |
+          opam exec -- pwsh -NoProfile -Command '& .\_build\default\test\lwt\test_reassembly.exe; "exit code: 0x{0:x}" -f $LASTEXITCODE'
+          exit 0
+
+      - name: Which DLL copy lacks which function
+        if: always()
+        run: opam exec -- pwsh -NoProfile -File .github/probe/find-missing-imports.ps1 -Program _build/default/test/lwt/test_reassembly.exe
