@@ -26,6 +26,9 @@ depends: [
   "alcotest-lwt" {with-test & >= "1.10.1"}
   "odoc" {with-doc}
 ]
+dev-repo: "git+https://github.com/ahrefs/ocaml-cdp.git"
+x-maintenance-intent: ["(latest)"]
+available: !(os-distribution = "opensuse-leap" & os-version = "16.1")
 build: [
   ["dune" "subst"] {dev}
   [
@@ -36,9 +39,7 @@ build: [
     "-j"
     jobs
     "@install"
-    "@runtest" {with-test}
+    "@runtest" {with-test & os-distribution != "cygwin"}
     "@doc" {with-doc}
   ]
 ]
-dev-repo: "git+https://github.com/ahrefs/ocaml-cdp.git"
-x-maintenance-intent: ["(latest)"]

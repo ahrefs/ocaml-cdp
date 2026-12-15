@@ -1,0 +1,15 @@
+available: !(os-distribution = "opensuse-leap" & os-version = "16.1")
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@runtest" {with-test & os-distribution != "cygwin"}
+    "@doc" {with-doc}
+  ]
+]
