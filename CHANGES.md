@@ -53,6 +53,15 @@
   alcotest files, and each test launches its own Chrome, so one failure no
   longer stops the rest. `alcotest-lwt` is a new test-only dependency.
 
+## Packaging
+
+- `cdp-lwt`: not available on openSUSE Leap 16.1, and its tests are skipped
+  where opam reports `os-distribution` `cygwin`, which includes Windows opam
+  with its own Cygwin. Both match the `cdp-lwt.0.2.1` file in opam-repository.
+  On openSUSE 16.1 the `libcurl-devel` that `conf-libcurl` installs conflicts
+  with the image's own `libcurl-mini4`. On opam CI's Cygwin runner the test
+  programs fail to start (0xc0000139), while they pass on a fresh Cygwin.
+
 # 0.2.1 (2026-12-01)
 
 Packaging only: no change to the libraries.
