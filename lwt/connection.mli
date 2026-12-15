@@ -68,9 +68,9 @@ val next_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t ->
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
     the connection closes, or [session]'s tab closes or crashes (on a connection made straight to a page, a crash of
-    that page ends subscriptions without [~session] too). Payloads that fail to parse are skipped. On a closed
-    connection or an already crashed tab this is a no-op: the handler never runs and the returned unsubscribe does
-    nothing. *)
+    that page ends subscriptions without [~session] too). Handlers of one event run in the order they subscribed, with
+    or without [~session]. Payloads that fail to parse are skipped. On a closed connection or an already crashed tab
+    this is a no-op: the handler never runs and the returned unsubscribe does nothing. *)
 val on_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> ('params -> unit) -> unit -> unit
 
 (**/**)
@@ -81,4 +81,5 @@ module For_testing : sig
   val count_event_waiters : t -> event_name:string -> int
   val count_crashed_sessions : t -> int
   val count_all_event_waiters : t -> int
+  val count_sessions_with_waiters : t -> int
 end
