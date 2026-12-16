@@ -19,6 +19,116 @@ let test_closed_tab_fails_event_wait () =
     | Cdp_lwt.Connection.Session_detached _gone -> Lwt.return_unit
     | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
 
+(* a session the case names in its log, e.g. { name = "iframe"; session_id } *)
+type named_session = {
+  name : string;
+  session_id : Cdp.Target.Session_id.t;
+}
+
+(* a parent page whose script adds an iframe from iframe.test, on the page server's own port *)
+let cross_site_iframe_pages : Page_server.page list =
+  [
+    {
+      path = "/parent";
+      response =
+        Html
+          "<title>parent</title><p>parent</p><script>const iframe = document.createElement('iframe'); iframe.src = \
+           'http://iframe.test:' + location.port + '/child'; document.body.appendChild(iframe);</script>";
+    };
+    { path = "/child"; response = Html "<title>child</title>" };
+  ]
+
+(* Chrome runs the iframe from iframe.test in its own process and attaches it as its own session *)
+let test_closed_tab_detaches_iframe_session () =
+  Page_server.with_server ~pages:cross_site_iframe_pages (fun base_url ->
+    Browser_helpers.with_connection
+      ~extra_args:[ "--site-per-process"; "--host-resolver-rules=MAP iframe.test 127.0.0.1" ] (fun connection ->
+      let waiters_before_tab = Cdp_lwt.Connection.For_testing.count_all_event_waiters connection in
+      let%lwt { target_id; session } = Browser_helpers.open_page connection in
+      let iframe_attached, notify_iframe_attached = Lwt.wait () in
+      let (_unsubscribe_attach_handler : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection ~session Cdp.Target.Attached_to_target.event (fun attached ->
+          match String.equal attached.target_info.type_ "iframe" && Lwt.is_sleeping iframe_attached with
+          | false -> ()
+          | true -> Lwt.wakeup_later notify_iframe_attached attached.session_id)
+      in
+      let%lwt () =
+        call connection ~session
+          (Cdp.Target.Set_auto_attach.command
+             (Cdp.Target.Set_auto_attach.make_params ~auto_attach:true ~wait_for_debugger_on_start:false ~flatten:true
+                ()))
+      in
+      let navigated_at = Unix.gettimeofday () in
+      let%lwt (_navigated : Cdp.Page.Navigate.result) =
+        call connection ~session
+          (Cdp.Page.Navigate.command (Cdp.Page.Navigate.make_params ~url:(base_url ^ "/parent") ()))
+      in
+      let%lwt iframe_session =
+        Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"no iframe session was attached" iframe_attached
+      in
+      let attach_seconds = Unix.gettimeofday () -. navigated_at in
+      (* the iframe's detach must remove this handler, so it is never unsubscribed *)
+      let (_unsubscribe_iframe_handler : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection ~session:iframe_session Cdp.Page.Load_event_fired.event ignore
+      in
+      let detached_sessions = ref [] in
+      let detach_seen = Lwt_condition.create () in
+      let unsubscribe_detach_recorder =
+        Cdp_lwt.Connection.on_event connection Cdp.Target.Detached_from_target.event (fun detached ->
+          detached_sessions := detached.session_id :: !detached_sessions;
+          Lwt_condition.broadcast detach_seen ())
+      in
+      let named_sessions =
+        [ { name = "iframe"; session_id = iframe_session }; { name = "page"; session_id = session } ]
+      in
+      let has_session_detached { name = _; session_id } =
+        List.exists (Cdp.Target.Session_id.equal session_id) !detached_sessions
+      in
+      let rec wait_for_named_detaches () =
+        match List.for_all has_session_detached named_sessions with
+        | true -> Lwt.return_unit
+        | false ->
+          let%lwt () = Lwt_condition.wait detach_seen in
+          wait_for_named_detaches ()
+      in
+      let%lwt (_closed : Cdp.Target.Close_target.result) =
+        call connection (Cdp.Target.Close_target.command (Cdp.Target.Close_target.make_params ~target_id))
+      in
+      let%lwt () = Lwt.pick [ wait_for_named_detaches (); Lwt_unix.sleep 10.0 ] in
+      let get_session_name detached_session =
+        match
+          List.find_opt
+            (fun { name = _; session_id } -> Cdp.Target.Session_id.equal session_id detached_session)
+            named_sessions
+        with
+        | None -> Cdp.Target.Session_id.to_string detached_session
+        | Some { name; session_id = _ } -> name
+      in
+      let detach_order = !detached_sessions |> List.rev |> List.map get_session_name |> String.concat ", " in
+      Printf.printf "iframe attached %.2fs after the navigation started; detach order: %s\n%!" attach_seconds
+        detach_order;
+      let missing_detaches =
+        named_sessions
+        |> List.filter_map (fun ({ name; session_id = _ } as named) ->
+          match has_session_detached named with
+          | true -> None
+          | false -> Some name)
+      in
+      let%lwt () =
+        match missing_detaches with
+        | [] -> Lwt.return_unit
+        | missing ->
+          Alcotest.fail
+            (Printf.sprintf "no Target.detachedFromTarget within 10s for: %s (seen: %s)" (String.concat ", " missing)
+               detach_order)
+      in
+      unsubscribe_detach_recorder ();
+      Alcotest.(check int)
+        "the waiter count is back to its value before the tab opened" waiters_before_tab
+        (Cdp_lwt.Connection.For_testing.count_all_event_waiters connection);
+      Lwt.return_unit))
+[@@alert "-experimental"]
+
 let expect_target_crashed ~session ~context failure =
   match failure with
   | Cdp_lwt.Connection.Target_crashed (Some crashed) when Cdp.Target.Session_id.equal crashed session -> ()
@@ -385,6 +495,8 @@ let () =
          ( "tab",
            [
              Browser_helpers.define_test "a closed tab fails its event wait typed" test_closed_tab_fails_event_wait;
+             Browser_helpers.define_test "a closed tab's iframe session gets its own detach, and no waiter is left"
+               test_closed_tab_detaches_iframe_session;
              Browser_helpers.define_test "a tab crash fails the call waiting on that tab"
                test_tab_crash_fails_waiting_call;
              Browser_helpers.define_test "later calls on a crashed tab are refused, it closes, and a new tab works"
