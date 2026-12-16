@@ -31,13 +31,20 @@ type outcome =
   | Malformed_failure of Cdp.Envelope.malformed_response
   | Died of exn
 
+module Waiters_by_order = Map.Make (Int)
+
 type event_waiter = {
+  (* registration number: next_event waits run first, then on_event handlers, each from the lowest *)
+  order : int;
   wanted_session : string option;
   deliver : Cdp_json.t -> unit;
   abandon : exn -> unit;
   (* persistent waiters (on_event) survive delivery; one-shot (next_event) do not *)
   persistent : bool;
 }
+
+(* event name -> the waiters of one session for that event *)
+type session_waiters = (string, event_waiter Waiters_by_order.t) Hashtbl.t
 
 (* a command waiting for its reply, already sent or still queued to send *)
 type pending_call = {
@@ -50,8 +57,9 @@ type t = {
   next_id : int ref;
   (* id -> the call waiting for that reply *)
   pending : (int, pending_call) Hashtbl.t;
-  (* event name -> everyone waiting for its next occurrence *)
-  event_waiters : (string, event_waiter) Hashtbl.t;
+  (* session -> its waiters; None holds the waiters without ~session *)
+  event_waiters : (string option, session_waiters) Hashtbl.t;
+  next_waiter_order : int ref;
   (* sessions whose tab crashed, until Chrome reports them reloaded or detached; None is a connection made straight to a page *)
   crashed_sessions : (string option, unit) Hashtbl.t;
   closed : unit Lwt.t;
@@ -61,9 +69,21 @@ type t = {
 let session_to_string session = Option.map Cdp.Target.Session_id.to_string session
 let session_of_string session = Option.map Cdp.Target.Session_id.of_string session
 
+(* every waiter of one session, put in front of [accumulated] *)
+let collect_session_waiters session_waiters accumulated =
+  Hashtbl.fold
+    (fun _name waiters_by_order accumulated ->
+      Waiters_by_order.fold (fun _order waiter accumulated -> waiter :: accumulated) waiters_by_order accumulated)
+    session_waiters accumulated
+
+let list_all_waiters connection =
+  Hashtbl.fold
+    (fun _session session_waiters accumulated -> collect_session_waiters session_waiters accumulated)
+    connection.event_waiters []
+
 let fail_everything connection ~failure =
   let calls = Hashtbl.fold (fun _id pending_call accumulated -> pending_call :: accumulated) connection.pending [] in
-  let waiters = Hashtbl.fold (fun _name waiter accumulated -> waiter :: accumulated) connection.event_waiters [] in
+  let waiters = list_all_waiters connection in
   Hashtbl.reset connection.pending;
   Hashtbl.reset connection.event_waiters;
   List.iter (fun { session = _; deliver_outcome } -> deliver_outcome (Died failure)) calls;
@@ -76,77 +96,104 @@ let handle_response connection ~id ~outcome =
     Hashtbl.remove connection.pending id;
     deliver_outcome outcome
 
+(* the next registration number, e.g. 1 for the connection's first waiter *)
+let take_next_waiter_order connection =
+  incr connection.next_waiter_order;
+  !(connection.next_waiter_order)
+
+let find_waiters_for_event session_waiters ~name =
+  Hashtbl.find_opt session_waiters name |> Option.value ~default:Waiters_by_order.empty
+
+(* files the waiter under its session and the event name *)
+let add_waiter connection ~name waiter =
+  let session_waiters =
+    match Hashtbl.find_opt connection.event_waiters waiter.wanted_session with
+    | Some session_waiters -> session_waiters
+    | None ->
+      let session_waiters = Hashtbl.create 4 in
+      Hashtbl.replace connection.event_waiters waiter.wanted_session session_waiters;
+      session_waiters
+  in
+  let waiters_by_order = find_waiters_for_event session_waiters ~name in
+  Hashtbl.replace session_waiters name (Waiters_by_order.add waiter.order waiter waiters_by_order)
+
+(* removes one waiter; drops the name when it has no waiter left, and the session when it has no name left *)
 let remove_waiter connection ~name waiter =
-  let remaining =
-    Hashtbl.find_all connection.event_waiters name |> List.filter (fun candidate -> not (candidate == waiter))
-  in
-  while Hashtbl.mem connection.event_waiters name do
-    Hashtbl.remove connection.event_waiters name
-  done;
-  List.iter (fun kept -> Hashtbl.add connection.event_waiters name kept) (List.rev remaining)
+  match Hashtbl.find_opt connection.event_waiters waiter.wanted_session with
+  | None -> ()
+  | Some session_waiters ->
+  match Hashtbl.find_opt session_waiters name with
+  | None -> ()
+  | Some waiters_by_order ->
+    let remaining = Waiters_by_order.remove waiter.order waiters_by_order in
+    (match Waiters_by_order.is_empty remaining with
+    | false -> Hashtbl.replace session_waiters name remaining
+    | true -> Hashtbl.remove session_waiters name);
+    (match Hashtbl.length session_waiters with
+    | 0 -> Hashtbl.remove connection.event_waiters waiter.wanted_session
+    | _names_left -> ())
 
+let find_waiters_by_order connection ~session ~name =
+  match Hashtbl.find_opt connection.event_waiters session with
+  | None -> Waiters_by_order.empty
+  | Some session_waiters -> find_waiters_for_event session_waiters ~name
+
+(* the waiters an event reaches, oldest first: the event's session and the waiters without a session, or only the
+   waiters without a session when the event has none *)
+let find_delivered_waiters connection ~session ~name =
+  let waiters_without_session = find_waiters_by_order connection ~session:None ~name in
+  let delivered_waiters =
+    match session with
+    | None -> waiters_without_session
+    | Some _session_name ->
+      Waiters_by_order.union
+        (fun _order session_waiter _same_order_never_happens -> Some session_waiter)
+        (find_waiters_by_order connection ~session ~name)
+        waiters_without_session
+  in
+  Waiters_by_order.fold (fun _order waiter accumulated -> waiter :: accumulated) delivered_waiters [] |> List.rev
+
+(* next_event waits get the event before on_event handlers run, so a handler cannot cancel a wait the event reached *)
 let handle_event connection ~name ~params ~session =
-  let matches waiter =
-    match waiter.wanted_session with
-    | None -> true
-    | Some wanted -> Option.equal String.equal (Some wanted) session
+  let persistent_waiters, one_shot_waiters =
+    find_delivered_waiters connection ~session ~name |> List.partition (fun waiter -> waiter.persistent)
   in
-  let all_waiters = Hashtbl.find_all connection.event_waiters name in
-  match List.exists matches all_waiters with
-  | false -> ()
-  | true ->
-    (* deliver to every match; one-shot waiters are then removed, persistent
-       ones stay. find_all returns newest first; re-adding the reverse
-       preserves order. *)
-    let delivered = List.filter matches all_waiters in
-    let remaining = List.filter (fun waiter -> (not (matches waiter)) || waiter.persistent) all_waiters in
-    while Hashtbl.mem connection.event_waiters name do
-      Hashtbl.remove connection.event_waiters name
-    done;
-    List.iter (fun waiter -> Hashtbl.add connection.event_waiters name waiter) (List.rev remaining);
-    List.iter (fun waiter -> waiter.deliver params) delivered
+  List.iter (remove_waiter connection ~name) one_shot_waiters;
+  List.iter (fun waiter -> waiter.deliver params) one_shot_waiters;
+  List.iter (fun waiter -> waiter.deliver params) persistent_waiters
 
-(* an event waiter together with the event name it is filed under *)
-type named_waiter = {
-  name : string;
-  waiter : event_waiter;
-}
+(* removes the session's whole table and returns its waiters *)
+let take_session_waiters connection ~session =
+  match Hashtbl.find_opt connection.event_waiters session with
+  | None -> []
+  | Some session_waiters ->
+    Hashtbl.remove connection.event_waiters session;
+    collect_session_waiters session_waiters []
 
 (* fails the session's in-flight calls and removes its event waiters, e.g. every call waiting on "session-a" *)
 let fail_session connection ~session ~failure =
-  let is_failed_session owner = Option.equal String.equal owner session in
   let session_call_ids =
     Hashtbl.fold
       (fun id { session = owner; deliver_outcome = _ } accumulated ->
-        match is_failed_session owner with
+        match Option.equal String.equal owner session with
         | false -> accumulated
         | true -> id :: accumulated)
       connection.pending []
   in
   List.iter (fun id -> handle_response connection ~id ~outcome:(Died failure)) session_call_ids;
-  let session_waiters =
-    Hashtbl.fold
-      (fun name waiter accumulated ->
-        match is_failed_session waiter.wanted_session with
-        | false -> accumulated
-        | true -> { name; waiter } :: accumulated)
-      connection.event_waiters []
-  in
-  List.iter
-    (fun { name; waiter } ->
-      remove_waiter connection ~name waiter;
-      waiter.abandon failure)
-    session_waiters
+  take_session_waiters connection ~session |> List.iter (fun waiter -> waiter.abandon failure)
+
+(* clears the session's crash mark and fails its calls and waiters, e.g. when Chrome reports "session-a" detached *)
+let drop_session connection ~session =
+  Hashtbl.remove connection.crashed_sessions (Some session);
+  fail_session connection ~session:(Some session) ~failure:(Session_detached (Cdp.Target.Session_id.of_string session))
 
 (* a detached session never answers again: fail its in-flight calls and
    event waits now instead of letting them hang *)
 let handle_detach connection ~params =
   match Yojson.Basic.Util.member "sessionId" params with
   | exception _params_not_an_object -> ()
-  | `String detached ->
-    Hashtbl.remove connection.crashed_sessions (Some detached);
-    fail_session connection ~session:(Some detached)
-      ~failure:(Session_detached (Cdp.Target.Session_id.of_string detached))
+  | `String detached -> drop_session connection ~session:detached
   | _no_session_field -> ()
 
 (* the events that change a session's state, e.g. "Inspector.targetCrashed" is Target_crashed_event *)
@@ -225,6 +272,7 @@ let create transport =
       next_id = ref 0;
       pending = Hashtbl.create 32;
       event_waiters = Hashtbl.create 16;
+      next_waiter_order = ref 0;
       crashed_sessions = Hashtbl.create 4;
       closed;
       set_closed;
@@ -325,6 +373,7 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     let params_promise, resolve_params = Lwt.task () in
     let waiter =
       {
+        order = take_next_waiter_order connection;
         wanted_session = session_to_string session;
         deliver =
           (fun params ->
@@ -335,7 +384,7 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
         persistent = false;
       }
     in
-    Hashtbl.add connection.event_waiters event.Cdp.Event.name waiter;
+    add_waiter connection ~name:event.Cdp.Event.name waiter;
     Lwt.on_cancel params_promise (fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter);
     params_promise
 
@@ -345,6 +394,7 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
   | None ->
     let waiter =
       {
+        order = take_next_waiter_order connection;
         wanted_session = session_to_string session;
         deliver =
           (fun params ->
@@ -355,8 +405,14 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
         persistent = true;
       }
     in
-    Hashtbl.add connection.event_waiters event.Cdp.Event.name waiter;
+    add_waiter connection ~name:event.Cdp.Event.name waiter;
     fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter
+
+(* runs the cleanup inside an Lwt callback, so failed calls' and waits' handlers run after it, as on Chrome's detach *)
+let forget_session connection session =
+  let forget_started, start_forget = Lwt.wait () in
+  Lwt.on_success forget_started (fun () -> drop_session connection ~session:(Cdp.Target.Session_id.to_string session));
+  Lwt.wakeup start_forget ()
 
 let with_connection transport callback =
   let connection = create transport in
@@ -364,7 +420,13 @@ let with_connection transport callback =
 
 module For_testing = struct
   let count_pending_calls connection = Hashtbl.length connection.pending
-  let count_event_waiters connection ~event_name = Hashtbl.find_all connection.event_waiters event_name |> List.length
+  let count_event_waiters connection ~event_name =
+    Hashtbl.fold
+      (fun _session session_waiters count ->
+        count + (find_waiters_for_event session_waiters ~name:event_name |> Waiters_by_order.cardinal))
+      connection.event_waiters 0
+
   let count_crashed_sessions connection = Hashtbl.length connection.crashed_sessions
-  let count_all_event_waiters connection = Hashtbl.length connection.event_waiters
+  let count_all_event_waiters connection = list_all_waiters connection |> List.length
+  let count_sessions_with_waiters connection = Hashtbl.length connection.event_waiters
 end

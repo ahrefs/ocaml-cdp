@@ -63,15 +63,22 @@ val call : t -> ?session:Cdp.Target.Session_id.t -> ?timeout:float -> 'result Cd
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
     then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. Fails with
     {!Target_crashed} or {!Session_detached} when that session's tab crashes or closes first, and at once with
-    {!Connection_closed} or {!Target_crashed} when the connection is already closed or the tab already crashed. *)
+    {!Connection_closed} or {!Target_crashed} when the connection is already closed or the tab already crashed. An event
+    that reaches this wait resolves it before any on_event handler runs, so a handler cancelling the wait on that event
+    does not stop it. *)
 val next_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> 'params Lwt.t
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
     the connection closes, or [session]'s tab closes or crashes (on a connection made straight to a page, a crash of
-    that page ends subscriptions without [~session] too). Payloads that fail to parse are skipped. On a closed
-    connection or an already crashed tab this is a no-op: the handler never runs and the returned unsubscribe does
-    nothing. *)
+    that page ends subscriptions without [~session] too). Handlers of one event run in the order they subscribed, with
+    or without [~session]. Payloads that fail to parse are skipped. On a closed connection or an already crashed tab
+    this is a no-op: the handler never runs and the returned unsubscribe does nothing. *)
 val on_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> ('params -> unit) -> unit -> unit
+
+(** [forget_session connection session] drops what the connection holds for [session], as when Chrome reports it
+    detached: its in-flight calls and {!next_event} waits fail with {!Session_detached}, its {!on_event} handlers stop,
+    and a crash mark on it is cleared. It sends nothing to Chrome. A later call or wait on [session] is not refused. *)
+val forget_session : t -> Cdp.Target.Session_id.t -> unit
 
 (**/**)
 
@@ -81,4 +88,5 @@ module For_testing : sig
   val count_event_waiters : t -> event_name:string -> int
   val count_crashed_sessions : t -> int
   val count_all_event_waiters : t -> int
+  val count_sessions_with_waiters : t -> int
 end
