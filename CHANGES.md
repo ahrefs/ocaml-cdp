@@ -15,6 +15,12 @@
   files, so their internal helpers (for example `Connection.read_loop`,
   `Chrome.remove_tree`, `Curl_transport.configure`,
   `Curl_transport.default_stall_budget`) are no longer exported.
+- `cdp-lwt`: `on_event` handlers of one event run in the order they
+  subscribed, oldest first, with or without `~session`. Before, the newest
+  ran first. Code that relied on that order must subscribe in the order it
+  wants the handlers to run. A `next_event` wait that the event reaches is
+  resolved before any handler runs, so a handler can no longer cancel it
+  during that delivery. (#41)
 
 ## Fixed
 
@@ -39,6 +45,15 @@
   calls and `next_event` waits in flight on that tab fail at once with the
   new `Connection.Target_crashed`, and so does every later call on it, like
   Playwright. Close the tab and open a new one.
+- `cdp-lwt`: an event, and a session's detach, no longer cost more as the
+  connection gains sessions with `on_event` handlers and `next_event` waits.
+  Each event used to check every `on_event` handler and `next_event` wait for
+  that event, on every session. Each detach checked every handler and wait of
+  the connection. With 1,000 sessions each listening for
+  `Page.loadEventFired`, one such event took about 65 times as long as with
+  one; now it takes about as long. An event now checks only its own session's
+  handlers and waits and those without `~session`, and a detach only its
+  session's. A detach still checks the calls in flight on every session. (#41)
 
 ## Added
 
@@ -46,6 +61,13 @@
   `Cdp.Inspector.Target_crashed.event` for a crashed tab. Chrome marks the
   domain experimental, so using it prints the `experimental` alert; silence it
   with `[@alert "-experimental"]`.
+- `cdp-lwt`: `Connection.forget_session connection session` drops what the
+  connection holds for `session`, as when Chrome reports it detached: its
+  in-flight calls and `next_event` waits fail with `Session_detached`, its
+  `on_event` handlers stop, and a crash mark on it is cleared. It sends
+  nothing to Chrome. Use it when the program closed the tab or detached the
+  session itself and does not want to wait for Chrome's report. A later call
+  or wait on that session is not refused. (#41)
 
 ## Changed
 
