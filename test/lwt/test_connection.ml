@@ -1339,6 +1339,41 @@ let tests =
       let%lwt (_fired : Cdp.Page.Load_event_fired.params) = kept_wait in
       let%lwt () = kept_call in
       Lwt.return_unit);
+    Lwt_test_helpers.define_test "an old unsubscribe after a detach or a forget leaves the session's new handler alone"
+      (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let session = Cdp.Target.Session_id.of_string "session-s" in
+      (* session-s gets a handler, [drop_session] drops it, a new handler comes, then the old one unsubscribes *)
+      let check_old_unsubscribe_after_drop ~drop_session =
+        let old_handler_runs = ref 0 in
+        let new_handler_runs = ref 0 in
+        let unsubscribe_old_handler =
+          Cdp_lwt.Connection.on_event connection ~session Cdp.Page.Load_event_fired.event (fun _fired ->
+            incr old_handler_runs)
+        in
+        let%lwt () = drop_session () in
+        let unsubscribe_new_handler =
+          Cdp_lwt.Connection.on_event connection ~session Cdp.Page.Load_event_fired.event (fun _fired ->
+            incr new_handler_runs)
+        in
+        unsubscribe_old_handler ();
+        fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"session-s"}|};
+        let%lwt () = settle () in
+        assert (!new_handler_runs = 1);
+        assert (!old_handler_runs = 0);
+        assert (Cdp_lwt.Connection.For_testing.count_all_event_waiters connection = 1);
+        unsubscribe_new_handler ();
+        Lwt.return_unit
+      in
+      let%lwt () =
+        check_old_unsubscribe_after_drop ~drop_session:(fun () ->
+          fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"session-s"}}|};
+          settle ())
+      in
+      check_old_unsubscribe_after_drop ~drop_session:(fun () ->
+        Cdp_lwt.Connection.forget_session connection session;
+        Lwt.return_unit));
   ]
 
 let () = Lwt_main.run (Alcotest_lwt.run "cdp-lwt connection" [ "connection", tests ])
