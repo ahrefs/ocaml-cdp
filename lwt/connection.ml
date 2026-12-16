@@ -151,7 +151,7 @@ let find_delivered_waiters connection ~session ~name =
         (find_waiters_by_order connection ~session ~name)
         waiters_without_session
   in
-  delivered_waiters |> Waiters_by_order.bindings |> List.map snd
+  Waiters_by_order.fold (fun _order waiter accumulated -> waiter :: accumulated) delivered_waiters [] |> List.rev
 
 (* next_event waits get the event before on_event handlers run, so a handler cannot cancel a wait the event reached *)
 let handle_event connection ~name ~params ~session =
@@ -159,7 +159,8 @@ let handle_event connection ~name ~params ~session =
     find_delivered_waiters connection ~session ~name |> List.partition (fun waiter -> waiter.persistent)
   in
   List.iter (remove_waiter connection ~name) one_shot_waiters;
-  one_shot_waiters @ persistent_waiters |> List.iter (fun waiter -> waiter.deliver params)
+  List.iter (fun waiter -> waiter.deliver params) one_shot_waiters;
+  List.iter (fun waiter -> waiter.deliver params) persistent_waiters
 
 (* removes the session's whole table and returns its waiters *)
 let take_session_waiters connection ~session =
@@ -406,6 +407,12 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
     in
     add_waiter connection ~name:event.Cdp.Event.name waiter;
     fun () -> remove_waiter connection ~name:event.Cdp.Event.name waiter
+
+(* runs the cleanup inside an Lwt callback, so failed calls' and waits' handlers run after it, as on Chrome's detach *)
+let forget_session connection session =
+  let forget_started, start_forget = Lwt.wait () in
+  Lwt.on_success forget_started (fun () -> drop_session connection ~session:(Cdp.Target.Session_id.to_string session));
+  Lwt.wakeup start_forget ()
 
 let with_connection transport callback =
   let connection = create transport in
