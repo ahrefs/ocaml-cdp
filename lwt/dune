@@ -2,5 +2,6 @@
  (name cdp_lwt)
  (public_name cdp-lwt)
  (libraries cdp curl curl_lwt lwt lwt.unix)
+ (private_modules event_waiters)
  (preprocess
   (pps lwt_ppx)))
