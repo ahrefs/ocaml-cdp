@@ -134,6 +134,12 @@ let evaluate connection ~session ~await_promise expression =
   call connection ~session
     (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression ~await_promise ()))
 
+(* "127.0.0.1:41234" for ws_url "ws://127.0.0.1:41234/devtools/browser/<id>"; fails the test when ws_url is not ws:// *)
+let get_devtools_authority (chrome : Cdp_lwt.Chrome.t) =
+  match String.split_on_char '/' chrome.ws_url with
+  | "ws:" :: "" :: authority :: _path_parts -> authority
+  | _other_parts -> Alcotest.failf "not a ws:// url: %s" chrome.ws_url
+
 let with_connection ~extra_args scenario =
   Cdp_lwt.Chrome.with_launch ~extra_args (fun chrome ->
     let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.ws_url () in
