@@ -315,19 +315,26 @@ let test_stopped_browser_fails_everything () =
     expect_connection_lost ~context:"a call after the browser stopped" later_failure;
     Lwt.return_unit)
 
-(* the error Chrome gives an evaluate whose page or frame went away, e.g. "Inspected target navigated or closed" *)
-let expect_context_gone ~context failure =
+(* fails the test unless failure is Chrome refusing Runtime.evaluate on session because the page or frame went away *)
+let expect_context_gone ~session ~context failure =
+  let is_context_gone_message message =
+    List.exists
+      (fun known -> String.equal message known)
+      [ "Inspected target navigated or closed"; "Execution context was destroyed." ]
+  in
   match failure with
-  | Cdp_lwt.Connection.Protocol_error { code = _; message; data = _ } ->
-    let is_context_gone_message =
-      List.exists
-        (fun known -> String.equal message known)
-        [ "Inspected target navigated or closed"; "Execution context was destroyed." ]
-    in
-    (match is_context_gone_message with
-    | true -> ()
-    | false -> Alcotest.fail (Printf.sprintf "%s: Chrome's error was not about the page going away: %S" context message))
-  | other_failure -> Alcotest.fail (context ^ ": expected Protocol_error, got " ^ Printexc.to_string other_failure)
+  | Cdp_lwt.Connection.Protocol_error
+      { command_name; session = Some failed_session; error = { code = _; message; data = _ } }
+    when String.equal command_name Cdp.Runtime.Evaluate.name
+         && Cdp.Target.Session_id.equal failed_session session
+         && is_context_gone_message message ->
+    ()
+  | other_failure ->
+    Alcotest.fail
+      (Printf.sprintf "%s: expected Chrome to refuse %s on session %s because the page went away, got %s" context
+         Cdp.Runtime.Evaluate.name
+         (Cdp.Target.Session_id.to_string session)
+         (Printexc.to_string other_failure))
 
 (* crash 8: the page reloads while an evaluate waits on it; Chrome fails the evaluate, the tab keeps working *)
 let test_reload_during_evaluate () =
@@ -343,7 +350,7 @@ let test_reload_during_evaluate () =
       Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a reload left the waiting evaluate hanging"
         reloading_evaluate
     in
-    expect_context_gone ~context:"the evaluate during the reload" evaluate_failure;
+    expect_context_gone ~session ~context:"the evaluate during the reload" evaluate_failure;
     let%lwt (_reloaded : Cdp.Page.Load_event_fired.params) =
       Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the page did not finish reloading" reloaded
     in
@@ -373,7 +380,7 @@ let test_navigation_during_evaluate () =
         Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a navigation left the waiting evaluate hanging"
           navigating_evaluate
       in
-      expect_context_gone ~context:"the evaluate during the navigation" evaluate_failure;
+      expect_context_gone ~session ~context:"the evaluate during the navigation" evaluate_failure;
       let%lwt (_arrived : Cdp.Page.Load_event_fired.params) =
         Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"the second page did not load" arrived
       in
@@ -482,7 +489,7 @@ let test_removed_iframe_fails_waiting_evaluate () =
         Browser_helpers.wait_for_failure ~seconds:10.0
           ~hang_message:"a removed iframe left its waiting evaluate hanging" waiting_in_iframe
       in
-      expect_context_gone ~context:"the evaluate in the removed iframe" evaluate_failure;
+      expect_context_gone ~session ~context:"the evaluate in the removed iframe" evaluate_failure;
       let%lwt title = evaluate connection ~session ~await_promise:false "document.title" in
       match title.result.value with
       | Some (`String "parent") -> Lwt.return_unit

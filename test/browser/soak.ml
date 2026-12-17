@@ -194,7 +194,7 @@ let reload_during_evaluate stats connection ~session =
     evaluate stats connection ~session ~timeout:call_timeout ~await_promise:true
       ("location.reload(); " ^ Browser_helpers.never_settling_promise)
   with
-  | Error (Cdp_lwt.Connection.Protocol_error { code = _; message; data = _ })
+  | Error (Cdp_lwt.Connection.Protocol_error { command_name = _; session = _; error = { code = _; message; data = _ } })
     when List.exists (String.equal message)
            [ "Inspected target navigated or closed"; "Execution context was destroyed." ] ->
     Lwt.return_unit

@@ -1,4 +1,10 @@
-exception Protocol_error of Cdp.Envelope.error
+type protocol_error = {
+  command_name : string;
+  session : Cdp.Target.Session_id.t option;
+  error : Cdp.Envelope.error;
+}
+
+exception Protocol_error of protocol_error
 
 exception Malformed_reply of Cdp.Envelope.malformed_response
 
@@ -10,11 +16,25 @@ exception Session_detached of Cdp.Target.Session_id.t
 
 exception Target_crashed of Cdp.Target.Session_id.t option
 
+(* " on session 8E2C5D1A", or "" for no session *)
+let format_session_part session =
+  match session with
+  | None -> ""
+  | Some session_id -> " on session " ^ Cdp.Target.Session_id.to_string session_id
+
+(* "; data: \"Failed to deserialize params.url\"" with the data as JSON, or "" when Chrome sent no data *)
+let format_data_part data =
+  match data with
+  | None -> ""
+  | Some chrome_data -> "; data: " ^ Cdp.Json.show chrome_data
+
 let () =
   Printexc.register_printer (function
     | Call_timeout command_name -> Some ("Cdp_lwt.Connection.Call_timeout: " ^ command_name)
-    | Protocol_error { code; message; data = _extra } ->
-      Some (Printf.sprintf "Cdp_lwt.Connection.Protocol_error: %d %s" code message)
+    | Protocol_error { command_name; session; error = { code; message; data } } ->
+      Some
+        (Printf.sprintf "Cdp_lwt.Connection.Protocol_error: %s%s: %d %s%s" command_name (format_session_part session)
+           code message (format_data_part data))
     | Malformed_reply { id; session = _; reason; raw_error } ->
       Some (Printf.sprintf "Cdp_lwt.Connection.Malformed_reply: call %d: %s: %s" id reason (Cdp.Json.show raw_error))
     | Session_detached session ->
@@ -222,10 +242,12 @@ let find_refusal connection ~session =
   | false -> None
 
 (* turns what happened to a sent command into the caller's typed result or error *)
-let resolve_call (command : 'result Cdp.Command.t) resolve_result outcome =
+let resolve_call (command : 'result Cdp.Command.t) ~session resolve_result outcome =
   match outcome with
   | Died failure -> Lwt.wakeup_later_exn resolve_result failure
-  | Protocol_failure protocol_error -> Lwt.wakeup_later_exn resolve_result (Protocol_error protocol_error)
+  | Protocol_failure protocol_error ->
+    Lwt.wakeup_later_exn resolve_result
+      (Protocol_error { command_name = command.Cdp.Command.name; session; error = protocol_error })
   | Malformed_failure malformed -> Lwt.wakeup_later_exn resolve_result (Malformed_reply malformed)
   | Result result_json ->
   match command.Cdp.Command.parse result_json with
@@ -254,7 +276,7 @@ let call connection ?session ?(timeout = default_call_timeout) (command : 'resul
       (* Lwt.task, not Lwt.wait: callers may Lwt.cancel the returned promise *)
       let result_promise, resolve_result = Lwt.task () in
       Hashtbl.replace connection.pending id
-        { session = session_name; deliver_outcome = resolve_call command resolve_result };
+        { session = session_name; deliver_outcome = resolve_call command ~session resolve_result };
       (* any failure, including a failed send, a timeout or a cancel, removes the pending entry *)
       (try%lwt
          with_timeout ~timeout ~command_name:command.Cdp.Command.name (fun () ->

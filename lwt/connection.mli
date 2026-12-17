@@ -1,8 +1,16 @@
 (** A CDP connection over a {!Transport.t}: numbers outgoing commands, hands each answer to its caller and each event to
     its subscribers. Make one with {!create} or {!with_connection}. *)
 
+(** A command Chrome refused: its name (e.g. ["Page.navigate"]), the session it was sent on ([None] for the
+    connection's own target), and Chrome's error. *)
+type protocol_error = {
+  command_name : string;
+  session : Cdp.Target.Session_id.t option;
+  error : Cdp.Envelope.error;
+}
+
 (** Chrome answered the command with an error. *)
-exception Protocol_error of Cdp.Envelope.error
+exception Protocol_error of protocol_error
 
 (** Chrome answered the command, but its error could not be read; carries the raw error. *)
 exception Malformed_reply of Cdp.Envelope.malformed_response
