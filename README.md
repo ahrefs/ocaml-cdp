@@ -16,8 +16,9 @@ Chrome (see the demo below); the API may still change.
 | `cdp-lwt` | The connection: WebSocket transport, typed `call` and `next_event` |
 | `cdp-gen` | The generator CLI: protocol JSON in, OCaml out |
 
-`cdp` ships 11 domains: Browser, DOM, Debugger, Emulation, IO, Inspector,
-Network, Page, Runtime, Security, and Target. The generator covers all 58 — see
+`cdp` ships 15 domains: Browser, DOM, Debugger, Emulation, Fetch, IO, Input,
+Inspector, Log, Network, Page, Performance, Runtime, Security, and Target. The
+generator covers all 58 — see
 [How generation works](#how-generation-works) to build your own selection.
 
 ## Install

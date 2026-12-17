@@ -147,6 +147,34 @@ module Emulation = struct
   [@@alert experimental "experimental in CDP, may change with Chrome"]
 end
 
+module Fetch = struct
+  module Request_id : sig
+    type t
+    val of_string : string -> t
+    val to_string : t -> string
+    val equal : t -> t -> bool
+    val compare : t -> t -> int
+    val pp : Format.formatter -> t -> unit
+    val show : t -> string
+    val of_json : Jsonkit.t -> t
+    val to_json : t -> Jsonkit.t
+  end = struct
+    type t = string
+    let of_string value = value
+    let to_string value = value
+    let equal = String.equal
+    let compare = String.compare
+    let show (value : t) = Printf.sprintf "%S" value
+    let pp fmt value = Format.pp_print_string fmt (show value)
+    let of_json = Jsonkit.Primitives.string_of_json
+    let to_json = Jsonkit.Primitives.string_to_json
+  end
+  [@@ocaml.doc
+    "Unique request identifier.\n\
+     Note that this does not identify individual HTTP requests that are part of\n\
+     a network request."]
+end
+
 module Io = struct
   module Stream_handle : sig
     type t
@@ -171,6 +199,31 @@ module Io = struct
   end
   [@@ocaml.doc
     "This is either obtained from another method or specified as `blob:<uuid>` where\n`<uuid>` is an UUID of a Blob."]
+end
+
+module Input = struct
+  module Time_since_epoch : sig
+    type t
+    val of_float : float -> t
+    val to_float : t -> float
+    val equal : t -> t -> bool
+    val compare : t -> t -> int
+    val pp : Format.formatter -> t -> unit
+    val show : t -> string
+    val of_json : Jsonkit.t -> t
+    val to_json : t -> Jsonkit.t
+  end = struct
+    type t = float
+    let of_float value = value
+    let to_float value = value
+    let equal = Float.equal
+    let compare = Float.compare
+    let show (value : t) = Cdp_json.show_number value
+    let pp fmt value = Format.pp_print_string fmt (show value)
+    let of_json = Cdp_json.number_of_json
+    let to_json = Cdp_json.number_to_json
+  end
+  [@@ocaml.doc "UTC time in seconds, counted from January 1, 1970."]
 end
 
 module Network = struct

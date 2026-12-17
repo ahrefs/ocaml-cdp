@@ -37,12 +37,24 @@ module Emulation = Cdp_emulation [@@ocaml.doc "This domain emulates different en
 
 module Emulation_types = Cdp_emulation_types [@@ocaml.doc "This domain emulates different environments for the page."]
 
+module Fetch = Cdp_fetch
+[@@ocaml.doc "A domain for letting clients substitute browser's network layer with client code."]
+
+module Fetch_types = Cdp_fetch_types
+[@@ocaml.doc "A domain for letting clients substitute browser's network layer with client code."]
+
 module Io = Cdp_io [@@ocaml.doc "Input/Output operations for streams produced by DevTools."]
 
 module Io_types = Cdp_io_types [@@ocaml.doc "Input/Output operations for streams produced by DevTools."]
 
+module Input = Cdp_input
+module Input_types = Cdp_input_types
 module Inspector = Cdp_inspector [@@alert experimental "experimental in CDP, may change with Chrome"]
 module Inspector_types = Cdp_inspector_types [@@alert experimental "experimental in CDP, may change with Chrome"]
+
+module Log = Cdp_log [@@ocaml.doc "Provides access to log entries."]
+
+module Log_types = Cdp_log_types [@@ocaml.doc "Provides access to log entries."]
 
 module Network = Cdp_network
 [@@ocaml.doc
@@ -59,6 +71,8 @@ module Page = Cdp_page [@@ocaml.doc "Actions and events related to the inspected
 module Page_types = Cdp_page_types
 [@@ocaml.doc "Actions and events related to the inspected page belong to the page domain."]
 
+module Performance = Cdp_performance
+module Performance_types = Cdp_performance_types
 module Security = Cdp_security
 module Security_types = Cdp_security_types
 

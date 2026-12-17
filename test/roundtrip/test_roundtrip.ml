@@ -391,6 +391,142 @@ let () =
       | _known -> false)
     ~values:[ "unknown"; "low"; "mid"; "high"; "ultra" ]
 let () =
+  check_enum ~name:"Fetch.RequestStage" ~of_json:Cdp.Fetch.request_stage_of_json
+    ~to_json:Cdp.Fetch.request_stage_to_json
+    ~is_other:(fun (value : Cdp.Fetch.request_stage) ->
+      match value with
+      | Cdp.Fetch.Other _ -> true
+      | _known -> false)
+    ~values:[ "Request"; "Response" ]
+let () =
+  check_enum ~name:"Fetch.AuthChallenge.source" ~of_json:Cdp.Fetch.auth_challenge_source_of_json
+    ~to_json:Cdp.Fetch.auth_challenge_source_to_json
+    ~is_other:(fun (value : Cdp.Fetch.auth_challenge_source) ->
+      match value with
+      | Cdp.Fetch.Other _ -> true
+      | _known -> false)
+    ~values:[ "Server"; "Proxy" ]
+let () =
+  check_enum ~name:"Fetch.AuthChallengeResponse.response" ~of_json:Cdp.Fetch.auth_challenge_response_response_of_json
+    ~to_json:Cdp.Fetch.auth_challenge_response_response_to_json
+    ~is_other:(fun (value : Cdp.Fetch.auth_challenge_response_response) ->
+      match value with
+      | Cdp.Fetch.Other _ -> true
+      | _known -> false)
+    ~values:[ "Default"; "CancelAuth"; "ProvideCredentials" ]
+let () =
+  check_enum ~name:"Input.GestureSourceType" ~of_json:Cdp.Input.gesture_source_type_of_json
+    ~to_json:Cdp.Input.gesture_source_type_to_json
+    ~is_other:(fun (value : Cdp.Input.gesture_source_type) ->
+      match value with
+      | Cdp.Input.Other _ -> true
+      | _known -> false)
+    ~values:[ "default"; "touch"; "mouse" ]
+let () =
+  check_enum ~name:"Input.MouseButton" ~of_json:Cdp.Input.mouse_button_of_json ~to_json:Cdp.Input.mouse_button_to_json
+    ~is_other:(fun (value : Cdp.Input.mouse_button) ->
+      match value with
+      | Cdp.Input.Other _ -> true
+      | _known -> false)
+    ~values:[ "none"; "left"; "middle"; "right"; "back"; "forward" ]
+let () =
+  check_enum ~name:"Input.Dispatch_drag_event.type" ~of_json:Cdp.Input.Dispatch_drag_event.type__of_json
+    ~to_json:Cdp.Input.Dispatch_drag_event.type__to_json
+    ~is_other:(fun (value : Cdp.Input.Dispatch_drag_event.type_) ->
+      match value with
+      | Cdp.Input.Dispatch_drag_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "dragEnter"; "dragOver"; "drop"; "dragCancel" ]
+let () =
+  check_enum ~name:"Input.Dispatch_key_event.type" ~of_json:Cdp.Input.Dispatch_key_event.type__of_json
+    ~to_json:Cdp.Input.Dispatch_key_event.type__to_json
+    ~is_other:(fun (value : Cdp.Input.Dispatch_key_event.type_) ->
+      match value with
+      | Cdp.Input.Dispatch_key_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "keyDown"; "keyUp"; "rawKeyDown"; "char" ]
+let () =
+  check_enum ~name:"Input.Dispatch_mouse_event.type" ~of_json:Cdp.Input.Dispatch_mouse_event.type__of_json
+    ~to_json:Cdp.Input.Dispatch_mouse_event.type__to_json
+    ~is_other:(fun (value : Cdp.Input.Dispatch_mouse_event.type_) ->
+      match value with
+      | Cdp.Input.Dispatch_mouse_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "mousePressed"; "mouseReleased"; "mouseMoved"; "mouseWheel" ]
+let () =
+  check_enum ~name:"Input.Dispatch_mouse_event.pointerType" ~of_json:Cdp.Input.Dispatch_mouse_event.pointer_type_of_json
+    ~to_json:Cdp.Input.Dispatch_mouse_event.pointer_type_to_json
+    ~is_other:(fun (value : Cdp.Input.Dispatch_mouse_event.pointer_type) ->
+      match value with
+      | Cdp.Input.Dispatch_mouse_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "mouse"; "pen" ]
+let () =
+  check_enum ~name:"Input.Dispatch_touch_event.type" ~of_json:Cdp.Input.Dispatch_touch_event.type__of_json
+    ~to_json:Cdp.Input.Dispatch_touch_event.type__to_json
+    ~is_other:(fun (value : Cdp.Input.Dispatch_touch_event.type_) ->
+      match value with
+      | Cdp.Input.Dispatch_touch_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "touchStart"; "touchEnd"; "touchMove"; "touchCancel" ]
+let () =
+  check_enum ~name:"Input.Emulate_touch_from_mouse_event.type"
+    ~of_json:Cdp.Input.Emulate_touch_from_mouse_event.type__of_json
+    ~to_json:Cdp.Input.Emulate_touch_from_mouse_event.type__to_json
+    ~is_other:(fun (value : Cdp.Input.Emulate_touch_from_mouse_event.type_) ->
+      match value with
+      | Cdp.Input.Emulate_touch_from_mouse_event.Other _ -> true
+      | _known -> false)
+    ~values:[ "mousePressed"; "mouseReleased"; "mouseMoved"; "mouseWheel" ]
+let () =
+  check_enum ~name:"Log.LogEntry.source" ~of_json:Cdp.Log.log_entry_source_of_json
+    ~to_json:Cdp.Log.log_entry_source_to_json
+    ~is_other:(fun (value : Cdp.Log.log_entry_source) ->
+      match value with
+      | Cdp.Log.Other _ -> true
+      | _known -> false)
+    ~values:
+      [
+        "xml";
+        "javascript";
+        "network";
+        "storage";
+        "appcache";
+        "rendering";
+        "security";
+        "deprecation";
+        "worker";
+        "violation";
+        "intervention";
+        "recommendation";
+        "other";
+      ]
+let () =
+  check_enum ~name:"Log.LogEntry.level" ~of_json:Cdp.Log.log_entry_level_of_json
+    ~to_json:Cdp.Log.log_entry_level_to_json
+    ~is_other:(fun (value : Cdp.Log.log_entry_level) ->
+      match value with
+      | Cdp.Log.Other _ -> true
+      | _known -> false)
+    ~values:[ "verbose"; "info"; "warning"; "error" ]
+let () =
+  check_enum ~name:"Log.LogEntry.category" ~of_json:Cdp.Log.log_entry_category_of_json
+    ~to_json:Cdp.Log.log_entry_category_to_json
+    ~is_other:(fun (value : Cdp.Log.log_entry_category) ->
+      match value with
+      | Cdp.Log.Other _ -> true
+      | _known -> false)
+    ~values:[ "cors" ]
+let () =
+  check_enum ~name:"Log.ViolationSetting.name" ~of_json:Cdp.Log.violation_setting_name_of_json
+    ~to_json:Cdp.Log.violation_setting_name_to_json
+    ~is_other:(fun (value : Cdp.Log.violation_setting_name) ->
+      match value with
+      | Cdp.Log.Other _ -> true
+      | _known -> false)
+    ~values:
+      [ "longTask"; "longLayout"; "blockedEvent"; "blockedParser"; "discouragedAPIUse"; "handler"; "recurringHandler" ]
+let () =
   check_enum ~name:"Network.ResourceType" ~of_json:Cdp.Network.resource_type_of_json
     ~to_json:Cdp.Network.resource_type_to_json
     ~is_other:(fun (value : Cdp.Network.resource_type) ->
@@ -1622,6 +1758,22 @@ let () =
       | Cdp.Page.Navigated_within_document.Other _ -> true
       | _known -> false)
     ~values:[ "fragment"; "historyApi"; "other" ]
+let () =
+  check_enum ~name:"Performance.Enable.timeDomain" ~of_json:Cdp.Performance.Enable.time_domain_of_json
+    ~to_json:Cdp.Performance.Enable.time_domain_to_json
+    ~is_other:(fun (value : Cdp.Performance.Enable.time_domain) ->
+      match value with
+      | Cdp.Performance.Enable.Other _ -> true
+      | _known -> false)
+    ~values:[ "timeTicks"; "threadTicks" ]
+let () =
+  check_enum ~name:"Performance.Set_time_domain.timeDomain" ~of_json:Cdp.Performance.Set_time_domain.time_domain_of_json
+    ~to_json:Cdp.Performance.Set_time_domain.time_domain_to_json
+    ~is_other:(fun (value : Cdp.Performance.Set_time_domain.time_domain) ->
+      match value with
+      | Cdp.Performance.Set_time_domain.Other _ -> true
+      | _known -> false)
+    ~values:[ "timeTicks"; "threadTicks" ]
 let () =
   check_enum ~name:"Security.MixedContentType" ~of_json:Cdp.Security.mixed_content_type_of_json
     ~to_json:Cdp.Security.mixed_content_type_to_json
@@ -2871,6 +3023,82 @@ let () =
     ~equal:Cdp.Emulation.Screen_orientation_lock_changed.equal_params
     ~raw:"{\"locked\":true,\"orientation\":{\"type\":\"portraitPrimary\",\"angle\":7}}"
 let () =
+  check ~name:"Fetch.RequestId" ~of_json:Cdp.Base.Fetch.Request_id.of_json ~to_json:Cdp.Base.Fetch.Request_id.to_json
+    ~equal:Cdp.Base.Fetch.Request_id.equal ~raw:"\"sample\""
+let () =
+  check ~name:"Fetch.RequestStage" ~of_json:Cdp.Fetch.request_stage_of_json ~to_json:Cdp.Fetch.request_stage_to_json
+    ~equal:Cdp.Fetch.equal_request_stage ~raw:"\"Request\""
+let () =
+  check ~name:"Fetch.RequestPattern" ~of_json:Cdp.Fetch.request_pattern_of_json
+    ~to_json:Cdp.Fetch.request_pattern_to_json ~equal:Cdp.Fetch.equal_request_pattern
+    ~raw:"{\"urlPattern\":\"sample\",\"resourceType\":\"Document\",\"requestStage\":\"Request\"}"
+let () =
+  check ~name:"Fetch.HeaderEntry" ~of_json:Cdp.Fetch.header_entry_of_json ~to_json:Cdp.Fetch.header_entry_to_json
+    ~equal:Cdp.Fetch.equal_header_entry ~raw:"{\"name\":\"sample\",\"value\":\"sample\"}"
+let () =
+  check ~name:"Fetch.AuthChallenge" ~of_json:Cdp.Fetch.auth_challenge_of_json ~to_json:Cdp.Fetch.auth_challenge_to_json
+    ~equal:Cdp.Fetch.equal_auth_challenge
+    ~raw:"{\"source\":\"Server\",\"origin\":\"sample\",\"scheme\":\"sample\",\"realm\":\"sample\"}"
+let () =
+  check ~name:"Fetch.AuthChallengeResponse" ~of_json:Cdp.Fetch.auth_challenge_response_of_json
+    ~to_json:Cdp.Fetch.auth_challenge_response_to_json ~equal:Cdp.Fetch.equal_auth_challenge_response
+    ~raw:"{\"response\":\"Default\",\"username\":\"sample\",\"password\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Enable.params" ~of_json:Cdp.Fetch.Enable.params_of_json ~to_json:Cdp.Fetch.Enable.params_to_json
+    ~equal:Cdp.Fetch.Enable.equal_params
+    ~raw:
+      "{\"patterns\":[{\"urlPattern\":\"sample\",\"resourceType\":\"Document\",\"requestStage\":\"Request\"}],\"handleAuthRequests\":true}"
+let () =
+  check ~name:"Fetch.Fail_request.params" ~of_json:Cdp.Fetch.Fail_request.params_of_json
+    ~to_json:Cdp.Fetch.Fail_request.params_to_json ~equal:Cdp.Fetch.Fail_request.equal_params
+    ~raw:"{\"requestId\":\"sample\",\"errorReason\":\"Failed\"}"
+let () =
+  check ~name:"Fetch.Fulfill_request.params" ~of_json:Cdp.Fetch.Fulfill_request.params_of_json
+    ~to_json:Cdp.Fetch.Fulfill_request.params_to_json ~equal:Cdp.Fetch.Fulfill_request.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"responseCode\":7,\"responseHeaders\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"binaryResponseHeaders\":\"sample\",\"body\":\"sample\",\"responsePhrase\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Continue_request.params" ~of_json:Cdp.Fetch.Continue_request.params_of_json
+    ~to_json:Cdp.Fetch.Continue_request.params_to_json ~equal:Cdp.Fetch.Continue_request.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"url\":\"sample\",\"method\":\"sample\",\"postData\":\"sample\",\"headers\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"interceptResponse\":true}"
+let () =
+  check ~name:"Fetch.Continue_with_auth.params" ~of_json:Cdp.Fetch.Continue_with_auth.params_of_json
+    ~to_json:Cdp.Fetch.Continue_with_auth.params_to_json ~equal:Cdp.Fetch.Continue_with_auth.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"authChallengeResponse\":{\"response\":\"Default\",\"username\":\"sample\",\"password\":\"sample\"}}"
+let () =
+  check ~name:"Fetch.Continue_response.params" ~of_json:Cdp.Fetch.Continue_response.params_of_json
+    ~to_json:Cdp.Fetch.Continue_response.params_to_json ~equal:Cdp.Fetch.Continue_response.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"responseCode\":7,\"responsePhrase\":\"sample\",\"responseHeaders\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"binaryResponseHeaders\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Get_response_body.params" ~of_json:Cdp.Fetch.Get_response_body.params_of_json
+    ~to_json:Cdp.Fetch.Get_response_body.params_to_json ~equal:Cdp.Fetch.Get_response_body.equal_params
+    ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Get_response_body.result" ~of_json:Cdp.Fetch.Get_response_body.result_of_json
+    ~to_json:Cdp.Fetch.Get_response_body.result_to_json ~equal:Cdp.Fetch.Get_response_body.equal_result
+    ~raw:"{\"body\":\"sample\",\"base64Encoded\":true}"
+let () =
+  check ~name:"Fetch.Take_response_body_as_stream.params" ~of_json:Cdp.Fetch.Take_response_body_as_stream.params_of_json
+    ~to_json:Cdp.Fetch.Take_response_body_as_stream.params_to_json
+    ~equal:Cdp.Fetch.Take_response_body_as_stream.equal_params ~raw:"{\"requestId\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Take_response_body_as_stream.result" ~of_json:Cdp.Fetch.Take_response_body_as_stream.result_of_json
+    ~to_json:Cdp.Fetch.Take_response_body_as_stream.result_to_json
+    ~equal:Cdp.Fetch.Take_response_body_as_stream.equal_result ~raw:"{\"stream\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Request_paused.params" ~of_json:Cdp.Fetch.Request_paused.params_of_json
+    ~to_json:Cdp.Fetch.Request_paused.params_to_json ~equal:Cdp.Fetch.Request_paused.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"request\":{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true,\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"frameId\":\"sample\",\"resourceType\":\"Document\",\"responseErrorReason\":\"Failed\",\"responseStatusCode\":7,\"responseStatusText\":\"sample\",\"responseHeaders\":[{\"name\":\"sample\",\"value\":\"sample\"}],\"networkId\":\"sample\",\"redirectedRequestId\":\"sample\"}"
+let () =
+  check ~name:"Fetch.Auth_required.params" ~of_json:Cdp.Fetch.Auth_required.params_of_json
+    ~to_json:Cdp.Fetch.Auth_required.params_to_json ~equal:Cdp.Fetch.Auth_required.equal_params
+    ~raw:
+      "{\"requestId\":\"sample\",\"request\":{\"url\":\"sample\",\"urlFragment\":\"sample\",\"method\":\"sample\",\"headers\":{},\"postData\":\"sample\",\"hasPostData\":true,\"postDataEntries\":[{\"bytes\":\"sample\"}],\"mixedContentType\":\"blockable\",\"initialPriority\":\"VeryLow\",\"referrerPolicy\":\"unsafe-url\",\"isLinkPreload\":true,\"trustTokenParams\":{\"operation\":\"Issuance\",\"refreshPolicy\":\"UseCached\",\"issuers\":[\"sample\"]},\"isSameSite\":true,\"isAdRelated\":true,\"adProvenance\":{\"filterlistRule\":\"sample\",\"adScriptAncestry\":{\"ancestryChain\":[{\"scriptId\":\"sample\",\"debuggerId\":\"sample\",\"name\":\"sample\"}],\"rootScriptFilterlistRule\":\"sample\"}}},\"frameId\":\"sample\",\"resourceType\":\"Document\",\"authChallenge\":{\"source\":\"Server\",\"origin\":\"sample\",\"scheme\":\"sample\",\"realm\":\"sample\"}}"
+let () =
   check ~name:"IO.StreamHandle" ~of_json:Cdp.Base.Io.Stream_handle.of_json ~to_json:Cdp.Base.Io.Stream_handle.to_json
     ~equal:Cdp.Base.Io.Stream_handle.equal ~raw:"\"sample\""
 let () =
@@ -2889,9 +3117,110 @@ let () =
   check ~name:"IO.Resolve_blob.result" ~of_json:Cdp.Io.Resolve_blob.result_of_json
     ~to_json:Cdp.Io.Resolve_blob.result_to_json ~equal:Cdp.Io.Resolve_blob.equal_result ~raw:"{\"uuid\":\"sample\"}"
 let () =
+  check ~name:"Input.TouchPoint" ~of_json:Cdp.Input.touch_point_of_json ~to_json:Cdp.Input.touch_point_to_json
+    ~equal:Cdp.Input.equal_touch_point
+    ~raw:
+      "{\"x\":1.5,\"y\":1.5,\"radiusX\":1.5,\"radiusY\":1.5,\"rotationAngle\":1.5,\"force\":1.5,\"tangentialPressure\":1.5,\"tiltX\":1.5,\"tiltY\":1.5,\"twist\":7,\"id\":1.5}"
+let () =
+  check ~name:"Input.GestureSourceType" ~of_json:Cdp.Input.gesture_source_type_of_json
+    ~to_json:Cdp.Input.gesture_source_type_to_json ~equal:Cdp.Input.equal_gesture_source_type ~raw:"\"default\""
+let () =
+  check ~name:"Input.MouseButton" ~of_json:Cdp.Input.mouse_button_of_json ~to_json:Cdp.Input.mouse_button_to_json
+    ~equal:Cdp.Input.equal_mouse_button ~raw:"\"none\""
+let () =
+  check ~name:"Input.TimeSinceEpoch" ~of_json:Cdp.Base.Input.Time_since_epoch.of_json
+    ~to_json:Cdp.Base.Input.Time_since_epoch.to_json ~equal:Cdp.Base.Input.Time_since_epoch.equal ~raw:"1.5"
+let () =
+  check ~name:"Input.DragDataItem" ~of_json:Cdp.Input.drag_data_item_of_json ~to_json:Cdp.Input.drag_data_item_to_json
+    ~equal:Cdp.Input.equal_drag_data_item
+    ~raw:"{\"mimeType\":\"sample\",\"data\":\"sample\",\"title\":\"sample\",\"baseURL\":\"sample\"}"
+let () =
+  check ~name:"Input.DragData" ~of_json:Cdp.Input.drag_data_of_json ~to_json:Cdp.Input.drag_data_to_json
+    ~equal:Cdp.Input.equal_drag_data
+    ~raw:
+      "{\"items\":[{\"mimeType\":\"sample\",\"data\":\"sample\",\"title\":\"sample\",\"baseURL\":\"sample\"}],\"files\":[\"sample\"],\"dragOperationsMask\":7}"
+let () =
+  check ~name:"Input.Dispatch_drag_event.params" ~of_json:Cdp.Input.Dispatch_drag_event.params_of_json
+    ~to_json:Cdp.Input.Dispatch_drag_event.params_to_json ~equal:Cdp.Input.Dispatch_drag_event.equal_params
+    ~raw:
+      "{\"type\":\"dragEnter\",\"x\":1.5,\"y\":1.5,\"data\":{\"items\":[{\"mimeType\":\"sample\",\"data\":\"sample\",\"title\":\"sample\",\"baseURL\":\"sample\"}],\"files\":[\"sample\"],\"dragOperationsMask\":7},\"modifiers\":7}"
+let () =
+  check ~name:"Input.Dispatch_key_event.params" ~of_json:Cdp.Input.Dispatch_key_event.params_of_json
+    ~to_json:Cdp.Input.Dispatch_key_event.params_to_json ~equal:Cdp.Input.Dispatch_key_event.equal_params
+    ~raw:
+      "{\"type\":\"keyDown\",\"modifiers\":7,\"timestamp\":1.5,\"text\":\"sample\",\"unmodifiedText\":\"sample\",\"keyIdentifier\":\"sample\",\"code\":\"sample\",\"key\":\"sample\",\"windowsVirtualKeyCode\":7,\"nativeVirtualKeyCode\":7,\"autoRepeat\":true,\"isKeypad\":true,\"isSystemKey\":true,\"location\":7,\"commands\":[\"sample\"]}"
+let () =
+  check ~name:"Input.Insert_text.params" ~of_json:Cdp.Input.Insert_text.params_of_json
+    ~to_json:Cdp.Input.Insert_text.params_to_json ~equal:Cdp.Input.Insert_text.equal_params ~raw:"{\"text\":\"sample\"}"
+let () =
+  check ~name:"Input.Ime_set_composition.params" ~of_json:Cdp.Input.Ime_set_composition.params_of_json
+    ~to_json:Cdp.Input.Ime_set_composition.params_to_json ~equal:Cdp.Input.Ime_set_composition.equal_params
+    ~raw:"{\"text\":\"sample\",\"selectionStart\":7,\"selectionEnd\":7,\"replacementStart\":7,\"replacementEnd\":7}"
+let () =
+  check ~name:"Input.Dispatch_mouse_event.params" ~of_json:Cdp.Input.Dispatch_mouse_event.params_of_json
+    ~to_json:Cdp.Input.Dispatch_mouse_event.params_to_json ~equal:Cdp.Input.Dispatch_mouse_event.equal_params
+    ~raw:
+      "{\"type\":\"mousePressed\",\"x\":1.5,\"y\":1.5,\"modifiers\":7,\"timestamp\":1.5,\"button\":\"none\",\"buttons\":7,\"clickCount\":7,\"force\":1.5,\"tangentialPressure\":1.5,\"tiltX\":1.5,\"tiltY\":1.5,\"twist\":7,\"deltaX\":1.5,\"deltaY\":1.5,\"pointerType\":\"mouse\"}"
+let () =
+  check ~name:"Input.Dispatch_touch_event.params" ~of_json:Cdp.Input.Dispatch_touch_event.params_of_json
+    ~to_json:Cdp.Input.Dispatch_touch_event.params_to_json ~equal:Cdp.Input.Dispatch_touch_event.equal_params
+    ~raw:
+      "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":1.5,\"y\":1.5,\"radiusX\":1.5,\"radiusY\":1.5,\"rotationAngle\":1.5,\"force\":1.5,\"tangentialPressure\":1.5,\"tiltX\":1.5,\"tiltY\":1.5,\"twist\":7,\"id\":1.5}],\"modifiers\":7,\"timestamp\":1.5}"
+let () =
+  check ~name:"Input.Emulate_touch_from_mouse_event.params"
+    ~of_json:Cdp.Input.Emulate_touch_from_mouse_event.params_of_json
+    ~to_json:Cdp.Input.Emulate_touch_from_mouse_event.params_to_json
+    ~equal:Cdp.Input.Emulate_touch_from_mouse_event.equal_params
+    ~raw:
+      "{\"type\":\"mousePressed\",\"x\":7,\"y\":7,\"button\":\"none\",\"timestamp\":1.5,\"deltaX\":1.5,\"deltaY\":1.5,\"modifiers\":7,\"clickCount\":7}"
+let () =
+  check ~name:"Input.Set_ignore_input_events.params" ~of_json:Cdp.Input.Set_ignore_input_events.params_of_json
+    ~to_json:Cdp.Input.Set_ignore_input_events.params_to_json ~equal:Cdp.Input.Set_ignore_input_events.equal_params
+    ~raw:"{\"ignore\":true}"
+let () =
+  check ~name:"Input.Set_intercept_drags.params" ~of_json:Cdp.Input.Set_intercept_drags.params_of_json
+    ~to_json:Cdp.Input.Set_intercept_drags.params_to_json ~equal:Cdp.Input.Set_intercept_drags.equal_params
+    ~raw:"{\"enabled\":true}"
+let () =
+  check ~name:"Input.Synthesize_pinch_gesture.params" ~of_json:Cdp.Input.Synthesize_pinch_gesture.params_of_json
+    ~to_json:Cdp.Input.Synthesize_pinch_gesture.params_to_json ~equal:Cdp.Input.Synthesize_pinch_gesture.equal_params
+    ~raw:"{\"x\":1.5,\"y\":1.5,\"scaleFactor\":1.5,\"relativeSpeed\":7,\"gestureSourceType\":\"default\"}"
+let () =
+  check ~name:"Input.Synthesize_scroll_gesture.params" ~of_json:Cdp.Input.Synthesize_scroll_gesture.params_of_json
+    ~to_json:Cdp.Input.Synthesize_scroll_gesture.params_to_json ~equal:Cdp.Input.Synthesize_scroll_gesture.equal_params
+    ~raw:
+      "{\"x\":1.5,\"y\":1.5,\"xDistance\":1.5,\"yDistance\":1.5,\"xOverscroll\":1.5,\"yOverscroll\":1.5,\"preventFling\":true,\"speed\":7,\"gestureSourceType\":\"default\",\"repeatCount\":7,\"repeatDelayMs\":7,\"interactionMarkerName\":\"sample\"}"
+let () =
+  check ~name:"Input.Synthesize_tap_gesture.params" ~of_json:Cdp.Input.Synthesize_tap_gesture.params_of_json
+    ~to_json:Cdp.Input.Synthesize_tap_gesture.params_to_json ~equal:Cdp.Input.Synthesize_tap_gesture.equal_params
+    ~raw:"{\"x\":1.5,\"y\":1.5,\"duration\":7,\"tapCount\":7,\"gestureSourceType\":\"default\"}"
+let () =
+  check ~name:"Input.Drag_intercepted.params" ~of_json:Cdp.Input.Drag_intercepted.params_of_json
+    ~to_json:Cdp.Input.Drag_intercepted.params_to_json ~equal:Cdp.Input.Drag_intercepted.equal_params
+    ~raw:
+      "{\"data\":{\"items\":[{\"mimeType\":\"sample\",\"data\":\"sample\",\"title\":\"sample\",\"baseURL\":\"sample\"}],\"files\":[\"sample\"],\"dragOperationsMask\":7}}"
+let () =
   check ~name:"Inspector.Detached.params" ~of_json:Cdp.Inspector.Detached.params_of_json
     ~to_json:Cdp.Inspector.Detached.params_to_json ~equal:Cdp.Inspector.Detached.equal_params
     ~raw:"{\"reason\":\"sample\"}"
+let () =
+  check ~name:"Log.LogEntry" ~of_json:Cdp.Log.log_entry_of_json ~to_json:Cdp.Log.log_entry_to_json
+    ~equal:Cdp.Log.equal_log_entry
+    ~raw:
+      "{\"source\":\"xml\",\"level\":\"verbose\",\"text\":\"sample\",\"category\":\"cors\",\"timestamp\":1.5,\"url\":\"sample\",\"lineNumber\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"networkRequestId\":\"sample\",\"workerId\":\"sample\",\"args\":[{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}]}"
+let () =
+  check ~name:"Log.ViolationSetting" ~of_json:Cdp.Log.violation_setting_of_json
+    ~to_json:Cdp.Log.violation_setting_to_json ~equal:Cdp.Log.equal_violation_setting
+    ~raw:"{\"name\":\"longTask\",\"threshold\":1.5}"
+let () =
+  check ~name:"Log.Start_violations_report.params" ~of_json:Cdp.Log.Start_violations_report.params_of_json
+    ~to_json:Cdp.Log.Start_violations_report.params_to_json ~equal:Cdp.Log.Start_violations_report.equal_params
+    ~raw:"{\"config\":[{\"name\":\"longTask\",\"threshold\":1.5}]}"
+let () =
+  check ~name:"Log.Entry_added.params" ~of_json:Cdp.Log.Entry_added.params_of_json
+    ~to_json:Cdp.Log.Entry_added.params_to_json ~equal:Cdp.Log.Entry_added.equal_params
+    ~raw:
+      "{\"entry\":{\"source\":\"xml\",\"level\":\"verbose\",\"text\":\"sample\",\"category\":\"cors\",\"timestamp\":1.5,\"url\":\"sample\",\"lineNumber\":7,\"stackTrace\":{\"description\":\"sample\",\"callFrames\":[{\"functionName\":\"sample\",\"scriptId\":\"sample\",\"url\":\"sample\",\"lineNumber\":7,\"columnNumber\":7}],\"parentId\":{\"id\":\"sample\",\"debuggerId\":\"sample\"}},\"networkRequestId\":\"sample\",\"workerId\":\"sample\",\"args\":[{\"type\":\"object\",\"subtype\":\"array\",\"className\":\"sample\",\"value\":{},\"unserializableValue\":\"sample\",\"description\":\"sample\",\"deepSerializedValue\":{\"type\":\"undefined\",\"value\":{},\"objectId\":\"sample\",\"weakLocalObjectReference\":7},\"objectId\":\"sample\",\"preview\":{\"type\":\"object\",\"subtype\":\"array\",\"description\":\"sample\",\"overflow\":true,\"properties\":[{\"name\":\"sample\",\"type\":\"object\",\"value\":\"sample\",\"subtype\":\"array\"}]},\"customPreview\":{\"header\":\"sample\",\"bodyGetterId\":\"sample\"}}]}}"
 let () =
   check ~name:"Network.ResourceType" ~of_json:Cdp.Network.resource_type_of_json
     ~to_json:Cdp.Network.resource_type_to_json ~equal:Cdp.Network.equal_resource_type ~raw:"\"Document\""
@@ -4366,6 +4695,25 @@ let () =
   check ~name:"Page.Compilation_cache_produced.params" ~of_json:Cdp.Page.Compilation_cache_produced.params_of_json
     ~to_json:Cdp.Page.Compilation_cache_produced.params_to_json ~equal:Cdp.Page.Compilation_cache_produced.equal_params
     ~raw:"{\"url\":\"sample\",\"data\":\"sample\"}"
+let () =
+  check ~name:"Performance.Metric" ~of_json:Cdp.Performance.metric_of_json ~to_json:Cdp.Performance.metric_to_json
+    ~equal:Cdp.Performance.equal_metric ~raw:"{\"name\":\"sample\",\"value\":1.5}"
+let () =
+  check ~name:"Performance.Enable.params" ~of_json:Cdp.Performance.Enable.params_of_json
+    ~to_json:Cdp.Performance.Enable.params_to_json ~equal:Cdp.Performance.Enable.equal_params
+    ~raw:"{\"timeDomain\":\"timeTicks\"}"
+let () =
+  check ~name:"Performance.Set_time_domain.params" ~of_json:Cdp.Performance.Set_time_domain.params_of_json
+    ~to_json:Cdp.Performance.Set_time_domain.params_to_json ~equal:Cdp.Performance.Set_time_domain.equal_params
+    ~raw:"{\"timeDomain\":\"timeTicks\"}"
+let () =
+  check ~name:"Performance.Get_metrics.result" ~of_json:Cdp.Performance.Get_metrics.result_of_json
+    ~to_json:Cdp.Performance.Get_metrics.result_to_json ~equal:Cdp.Performance.Get_metrics.equal_result
+    ~raw:"{\"metrics\":[{\"name\":\"sample\",\"value\":1.5}]}"
+let () =
+  check ~name:"Performance.Metrics.params" ~of_json:Cdp.Performance.Metrics.params_of_json
+    ~to_json:Cdp.Performance.Metrics.params_to_json ~equal:Cdp.Performance.Metrics.equal_params
+    ~raw:"{\"metrics\":[{\"name\":\"sample\",\"value\":1.5}],\"title\":\"sample\"}"
 let () =
   check ~name:"Security.CertificateId" ~of_json:Cdp.Base.Security.Certificate_id.of_json
     ~to_json:Cdp.Base.Security.Certificate_id.to_json ~equal:Cdp.Base.Security.Certificate_id.equal ~raw:"7"
