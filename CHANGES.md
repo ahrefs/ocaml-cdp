@@ -61,6 +61,13 @@
   8.13.0 or newer, a send started there to a Chrome that stopped reading no
   longer freezes the process: timers keep running, and the call fails with
   `Connection.Call_timeout` or with the send's error. (#40)
+- `cdp-lwt`: cancelling `Curl_transport.connect` before the server accepted
+  the websocket upgrade left the connection open until the server answered or
+  closed it. Now the cancel closes the connection, as `connect_timeout` does,
+  and `connect` fails with `Lwt.Canceled`. A cancel that landed on the tick
+  right after the handshake was ignored, so the caller still got the
+  transport and the code after `connect` ran. Now it fails and closes the
+  same way. (#48)
 
 ## Added
 

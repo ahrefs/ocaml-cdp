@@ -680,20 +680,34 @@ type pause_watch = {
 }
 
 type cancel_outcome =
-  | Receive_ended_before_cancel
+  | Ended_before_cancel
   | Cancelled_in_turn of int
 
-(* wakes first in each turn's pause phase and cancels [receive] in the first turn where another pause was taken *)
-let rec cancel_in_pause_turn watch receive =
+(* runs [scenario] with a watch that notes every pause but the canceller's own *)
+let with_pause_watch scenario =
+  Turn_recorder.with_loop_turn_counter (fun current_turn ->
+    let watch = { current_turn; is_canceller_pausing = false; has_other_pause = false } in
+    Lwt.register_pause_notifier (fun _paused_count ->
+      match watch.is_canceller_pausing with
+      | true -> ()
+      | false -> watch.has_other_pause <- true);
+    Lwt.finalize
+      (fun () -> scenario watch)
+      (fun () ->
+        Lwt.register_pause_notifier ignore;
+        Lwt.return_unit))
+
+(* wakes first in each turn's pause phase and cancels [waiting] in the first turn where another pause was taken *)
+let rec cancel_in_pause_turn watch waiting =
   watch.is_canceller_pausing <- true;
   let paused = Lwt.pause () in
   watch.is_canceller_pausing <- false;
   let%lwt () = paused in
-  match Lwt.state receive, watch.has_other_pause with
-  | (Lwt.Return _ | Lwt.Fail _), _any_pause -> Lwt.return Receive_ended_before_cancel
-  | Lwt.Sleep, false -> cancel_in_pause_turn watch receive
+  match Lwt.state waiting, watch.has_other_pause with
+  | (Lwt.Return _ | Lwt.Fail _), _any_pause -> Lwt.return Ended_before_cancel
+  | Lwt.Sleep, false -> cancel_in_pause_turn watch waiting
   | Lwt.Sleep, true ->
-    Lwt.cancel receive;
+    Lwt.cancel waiting;
     Lwt.return (Cancelled_in_turn !(watch.current_turn))
 
 let check_cancel_while_waiting ~current_turn (transport : Cdp_lwt.Transport.t) =
@@ -731,7 +745,7 @@ let try_cancel_during_pause watch (transport : Cdp_lwt.Transport.t) ~id =
       ~hang_message:(Printf.sprintf "case 2, id %d: no pause and no reply within 5 s" id)
       canceller
   with
-  | Receive_ended_before_cancel ->
+  | Ended_before_cancel ->
     let%lwt received = describe_receive_result waiting_receive in
     Alcotest.(check string) (Printf.sprintf "case 2, id %d, the receive that ended before the cancel" id) reply received;
     Lwt.return (Not_reached "the receive ended before the cancel")
@@ -769,23 +783,44 @@ let rec check_cancel_during_pause watch transport ~ids ~reasons_newest_first =
     check_cancel_during_pause watch transport ~ids:later_ids ~reasons_newest_first
 
 let test_cancelled_receive () =
-  Turn_recorder.with_loop_turn_counter (fun current_turn ->
-    let watch = { current_turn; is_canceller_pausing = false; has_other_pause = false } in
-    Lwt.register_pause_notifier (fun _paused_count ->
-      match watch.is_canceller_pausing with
-      | true -> ()
-      | false -> watch.has_other_pause <- true);
-    Lwt.finalize
-      (fun () ->
-        Cdp_lwt.Chrome.with_launch (fun chrome ->
-          let%lwt transport = connect_to_chrome chrome in
-          Lwt.finalize
-            (fun () ->
-              let%lwt () = check_cancel_while_waiting ~current_turn transport in
-              check_cancel_during_pause watch transport ~ids:[ 2; 3; 4; 5; 6; 7; 8; 9; 10; 11 ] ~reasons_newest_first:[])
-            (fun () -> transport.Cdp_lwt.Transport.close ())))
-      (fun () ->
-        Lwt.register_pause_notifier ignore;
+  with_pause_watch (fun watch ->
+    Cdp_lwt.Chrome.with_launch (fun chrome ->
+      let%lwt transport = connect_to_chrome chrome in
+      Lwt.finalize
+        (fun () ->
+          let%lwt () = check_cancel_while_waiting ~current_turn:watch.current_turn transport in
+          check_cancel_during_pause watch transport ~ids:[ 2; 3; 4; 5; 6; 7; 8; 9; 10; 11 ] ~reasons_newest_first:[])
+        (fun () -> transport.Cdp_lwt.Transport.close ())))
+
+(* "Lwt.Canceled", the exception connect failed with, or "the transport" *)
+let describe_connect_result attempt =
+  match%lwt attempt with
+  | exception Lwt.Canceled -> Lwt.return "Lwt.Canceled"
+  | exception failure -> failure |> Printexc.to_string |> Lwt.return
+  | (_transport : Cdp_lwt.Transport.t) -> Lwt.return "the transport"
+
+(* during the handshake connect takes no pause, so the first other pause is the one right after the handshake *)
+let test_cancelled_connect () =
+  with_pause_watch (fun watch ->
+    Cdp_lwt.Chrome.with_launch (fun chrome ->
+      let has_chained_code_run = ref false in
+      watch.has_other_pause <- false;
+      let attempt = connect_to_chrome chrome in
+      let chained =
+        let%lwt transport = attempt in
+        has_chained_code_run := true;
+        transport.Cdp_lwt.Transport.close ()
+      in
+      match%lwt
+        Browser_helpers.fail_after ~seconds:5.0 ~hang_message:"no handshake within 5 s"
+          (cancel_in_pause_turn watch attempt)
+      with
+      | Ended_before_cancel -> Alcotest.fail "connect ended before the cancel"
+      | Cancelled_in_turn _cancel_turn ->
+        let%lwt cancelled = describe_connect_result attempt in
+        Alcotest.(check string) "the connect cancelled in the pause after the handshake" "Lwt.Canceled" cancelled;
+        let%lwt () = try%lwt chained with Lwt.Canceled -> Lwt.return_unit in
+        Alcotest.(check bool) "the code chained after connect ran" false !has_chained_code_run;
         Lwt.return_unit))
 
 let two_waits_round_count = 10
@@ -1329,6 +1364,13 @@ let run_tests () =
            [
              Browser_helpers.define_test "the next receive gets the item a cancelled receive did not take, once"
                test_cancelled_receive;
+           ] );
+         ( "cancelled connect",
+           [
+             Browser_helpers.define_test
+               "a connect cancelled in the pause after the handshake fails with Lwt.Canceled, and the code after it \
+                does not run"
+               test_cancelled_connect;
            ] );
          ( "second wait after the first event",
            [

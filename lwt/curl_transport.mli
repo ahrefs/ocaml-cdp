@@ -15,8 +15,9 @@
     [receive] hands over the next message. Code that this code wakes, for example through an [Lwt_mutex] or the
     program's own [Lwt_stream] or [Lwt_mvar], can run after the next message is handed over, so a wait it starts can
     miss the next event. {!Connection.next_event} says to start the next wait first. {!connect} returns, or fails, on
-    the next tick after the handshake ends or [connect_timeout] runs out. After the transport's [close], [receive]
-    returns the end of the stream, or the error the transport already died of, and drops what is still queued. *)
+    the next tick after the handshake ends or [connect_timeout] runs out, or at once when it is cancelled. After the
+    transport's [close], [receive] returns the end of the stream, or the error the transport already died of, and drops
+    what is still queued. *)
 
 (** One incoming message passed [max_message_size]; carries the cap in bytes. In-flight calls fail with this and the
     connection closes. *)
@@ -38,6 +39,7 @@ val default_max_retained_buffer : int
 
 (** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for
     {!Connection.create}. Fails with {!Transport_failure} when the server cannot be reached or refuses the upgrade.
+    Cancelling it closes the connection and fails it with [Lwt.Canceled] at once, where you cancel.
 
     - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch}'s [ws_url].
     - [connect_timeout]: seconds to wait for the server to accept the upgrade (default 30) — a server that opens the
