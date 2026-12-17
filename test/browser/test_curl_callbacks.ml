@@ -841,6 +841,8 @@ let run_two_waits_round connection ~session ~messages_newest_first round =
       |> Browser_helpers.evaluate connection ~session ~await_promise:false
       |> Lwt.map ignore)
     (fun _evaluate_failure -> ());
+  (* block so Chrome's messages pile up and arrive in one read *)
+  Unix.sleepf 0.3;
   let%lwt first_logged =
     Browser_helpers.fail_after ~seconds:5.0
       ~hang_message:(Printf.sprintf "round %d: the first wait got no console event within 5 s" round)
@@ -917,10 +919,13 @@ let listen_round_count = 20
 (* evaluates console.log("<round>"), 1 and looks, with no wait, whether the handler already has the round's event *)
 let run_listen_round connection ~session ~messages_newest_first ~handled_texts_newest_first round =
   let round_text = string_of_int round in
-  let%lwt (_evaluated : Cdp.Runtime.Evaluate.result) =
+  let evaluated =
     Printf.sprintf {|console.log("%s"), 1|} round_text
     |> Browser_helpers.evaluate connection ~session ~await_promise:false
   in
+  (* block so Chrome's messages pile up and arrive in one read *)
+  Unix.sleepf 0.3;
+  let%lwt (_evaluated : Cdp.Runtime.Evaluate.result) = evaluated in
   let is_event_handled_at_return = List.exists (String.equal round_text) !handled_texts_newest_first in
   let is_round_event raw = Option.equal String.equal (Console_log.get_text raw) (Some round_text) in
   let event_turn = Turn_recorder.find_newest_turn ~is_wanted:is_round_event !messages_newest_first in
