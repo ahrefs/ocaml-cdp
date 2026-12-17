@@ -3,7 +3,14 @@
 ; so no Chrome takes the port test_fixed_port just picked.
 
 (executables
- (names test_calls test_launch test_connect test_crash soak launch_and_wait)
+ (names
+  test_calls
+  test_launch
+  test_connect
+  test_crash
+  test_curl_callbacks
+  soak
+  launch_and_wait)
  (modules
   browser_helpers
   page_server
@@ -11,9 +18,19 @@
   test_launch
   test_connect
   test_crash
+  test_curl_callbacks
   soak
   launch_and_wait)
- (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
+ (libraries
+  cdp
+  cdp_lwt
+  curl
+  curl_lwt
+  lwt
+  lwt.unix
+  yojson
+  alcotest
+  alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
 
@@ -45,6 +62,13 @@
  (locks chrome)
  (action
   (run ./test_crash.exe)))
+
+(rule
+ (alias browser)
+ (package cdp-lwt)
+ (locks chrome)
+ (action
+  (run ./test_curl_callbacks.exe)))
 
 (executable
  (name fetch_headless_shell)

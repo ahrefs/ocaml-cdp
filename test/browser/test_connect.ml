@@ -70,12 +70,7 @@ let test_dead_address () =
 (* Chrome's own /json/version answers 200 instead of accepting the upgrade *)
 let test_refused_upgrade () =
   Cdp_lwt.Chrome.with_launch (fun chrome ->
-    let authority_end =
-      match String.index_from_opt chrome.ws_url (String.length "ws://") '/' with
-      | Some slash -> slash
-      | None -> String.length chrome.ws_url
-    in
-    let version_url = String.sub chrome.ws_url 0 authority_end ^ "/json/version" in
+    let version_url = "ws://" ^ Browser_helpers.get_devtools_authority chrome ^ "/json/version" in
     match%lwt Browser_helpers.get_failure (Cdp_lwt.Curl_transport.connect ~url:version_url ()) with
     | Cdp_lwt.Curl_transport.Transport_failure _not_an_upgrade -> Lwt.return_unit
     | other_failure -> Alcotest.fail ("unexpected failure: " ^ Printexc.to_string other_failure))

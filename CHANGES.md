@@ -54,6 +54,13 @@
   one; now it takes about as long. An event now checks only its own session's
   handlers and waits and those without `~session`, and a detach only its
   session's. A detach still checks the calls in flight on every session. (#41)
+- `cdp-lwt`: a `Curl_transport.connect` started right after another `connect`
+  returned, in the continuation of a reply, or in an `on_event` handler failed
+  with "API function called from within callback". So did any other Curl_lwt
+  request started there, such as a plain HTTP GET. Both now work. With libcurl
+  8.13.0 or newer, a send started there to a Chrome that stopped reading no
+  longer freezes the process: timers keep running, and the call fails with
+  `Connection.Call_timeout` or with the send's error. (#40)
 
 ## Added
 
@@ -74,6 +81,17 @@
 - `cdp-lwt`: the real-Chrome tests (`make test-browser`) are split into four
   alcotest files, and each test launches its own Chrome, so one failure no
   longer stops the rest. `alcotest-lwt` is a new test-only dependency.
+- `cdp-lwt`: when the program is waiting for Chrome, the first reply, event,
+  end of the stream or transport failure of a batch now arrives on Lwt's next
+  tick, as with `Lwt.pause ()`. A batch is every message that libcurl reads
+  before that tick, in one read or several. The rest of the batch follows on
+  that same tick. Each message is handed over after the code the previous one
+  itself woke, such as the continuation of the call it answered. Code that
+  this code wakes in turn, for example through an `Lwt_mutex`, can run after
+  the next message, so start a `next_event` wait before handing an event off.
+  The outcome of `Curl_transport.connect` also arrives on the next tick.
+  Messages keep their order. Code that times things in handlers sees the
+  difference. (#40)
 
 ## Packaging
 
@@ -83,6 +101,10 @@
   On openSUSE 16.1 the `libcurl-devel` that `conf-libcurl` installs conflicts
   with the image's own `libcurl-mini4`. On opam CI's Cygwin runner the test
   programs fail to start (0xc0000139), while they pass on a fresh Cygwin.
+- `cdp-lwt`: the system libcurl must be 8.13.0 or newer, built with
+  WebSockets. The README used to say 7.86. Nothing in the code checks the
+  version. With an older libcurl, a send to a Chrome that stopped reading
+  can still freeze the process. (#40)
 
 # 0.2.1 (2026-12-01)
 

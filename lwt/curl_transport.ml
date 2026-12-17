@@ -106,6 +106,8 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
   let incoming, push_incoming = Lwt_stream.create () in
   let message_buffer = Buffer.create 8192 in
   let closing = ref false in
+  (* after close, receive drops what is queued and returns the end of the stream *)
+  let is_close_called = ref false in
   let alive = ref true in
   let transport_failure = ref None in
   let death_error () =
@@ -153,7 +155,7 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
      The promise is kept: with an idle peer only a cancel can end it. *)
   let transfer = Curl_lwt.perform handle in
   (* libcurl forbids removing a transfer from inside its own callbacks, where
-     close/abort can run — defer the cancel by one loop tick *)
+     abort can run — defer the cancel by one loop tick *)
   let cancel_transfer () =
     Lwt.async (fun () ->
       let%lwt () = Lwt.pause () in
@@ -219,27 +221,60 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
                 payload));
       receive =
         (fun () ->
-          match%lwt Lwt_stream.get incoming with
-          | Some _ as message -> Lwt.return message
-          | None ->
-          match !transport_failure with
-          | Some died -> Lwt.fail died
-          | None -> Lwt.return_none);
+          (* None, or the error the transport died of *)
+          let return_end_of_stream () =
+            match !transport_failure with
+            | Some died -> Lwt.fail died
+            | None -> Lwt.return_none
+          in
+          let take_next_item () =
+            match !is_close_called with
+            | true -> return_end_of_stream ()
+            | false ->
+            match%lwt Lwt_stream.get incoming with
+            | Some _ as message -> Lwt.return message
+            | None -> return_end_of_stream ()
+          in
+          match !is_close_called with
+          | true -> return_end_of_stream ()
+          | false ->
+            let next_item = Lwt_stream.peek incoming in
+            (match Lwt.state next_item with
+            | Lwt.Sleep | Lwt.Fail _ ->
+              let%lwt (_arrived_item : string option) = next_item in
+              (* run the caller one loop turn later, outside libcurl's callbacks *)
+              let%lwt () = Lwt.pause () in
+              take_next_item ()
+            | Lwt.Return _queued_item ->
+              (* after the callbacks this turn already queued, e.g. the caller woken by the previous reply *)
+              let taken, resolve_taken = Lwt.task () in
+              let turn, resume = Lwt.wait () in
+              Lwt.on_success turn (fun () ->
+                match Lwt.is_sleeping taken with
+                | false -> () (* cancelled: the item stays queued *)
+                | true -> Lwt.on_any (take_next_item ()) (Lwt.wakeup resolve_taken) (Lwt.wakeup_exn resolve_taken));
+              Lwt.wakeup_later resume ();
+              taken));
       close =
         (fun () ->
-          closing := true;
-          (match !alive with
-          | false -> () (* the transfer is over and the handle is freed; nothing left to tell the server *)
-          | true ->
-            (* tell the server we are leaving (best effort — pre-handshake
-               this fails, and a send mid-frame must not be interleaved),
-               then end the transfer ourselves: an idle peer would never
-               send the frame that lets it end on its own *)
-            (match Lwt_mutex.is_locked send_lock with
-            | true -> () (* a frame is in flight; the cancel below ends the transfer anyway *)
-            | false -> try ignore (Curl.ws_send handle "" [ Curl.CURLWS_CLOSE ] : int) with _already_dead -> ());
-            cancel_transfer ());
-          Lwt.return_unit);
+          match !is_close_called with
+          | true -> Lwt.return_unit
+          | false ->
+            is_close_called := true;
+            closing := true;
+            Lwt_stream.junk_available incoming;
+            (match !alive with
+            | false -> () (* the transfer is over and the handle is freed; nothing left to tell the server *)
+            | true ->
+              (* tell the server we are leaving (best effort — pre-handshake
+                 this fails, and a send mid-frame must not be interleaved),
+                 then end the transfer ourselves: an idle peer would never
+                 send the frame that lets it end on its own *)
+              (match Lwt_mutex.is_locked send_lock with
+              | true -> () (* a frame is in flight; the cancel below ends the transfer anyway *)
+              | false -> try ignore (Curl.ws_send handle "" [ Curl.CURLWS_CLOSE ] : int) with _already_dead -> ());
+              cancel_transfer ());
+            Lwt.return_unit);
     }
   in
   let handshake_deadline =
@@ -252,14 +287,19 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
               message = Printf.sprintf "no websocket handshake within %gs" connect_timeout;
             }))
   in
-  match%lwt Lwt.pick [ connect_outcome; handshake_deadline ] with
-  | Ok () -> Lwt.return transport
+  let%lwt outcome = Lwt.pick [ connect_outcome; handshake_deadline ] in
+  (match outcome with
+  | Ok () -> ()
   | Error failure ->
     (* the transfer may still be running against a silent server: record the
        reason and end it, or the handle would linger forever *)
     abort failure;
-    cancel_transfer ();
-    Lwt.fail failure
+    cancel_transfer ());
+  (* run the caller one loop turn later, outside libcurl's callbacks *)
+  let%lwt () = Lwt.no_cancel (Lwt.pause ()) in
+  match outcome with
+  | Ok () -> Lwt.return transport
+  | Error failure -> Lwt.fail failure
 
 module For_testing = struct
   let send_all = send_all

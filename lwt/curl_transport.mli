@@ -1,4 +1,22 @@
-(** The production transport: a libcurl WebSocket driven through Curl_lwt. *)
+(** The production transport: a libcurl WebSocket driven through Curl_lwt.
+
+    The program gets each message, the end of the stream and the outcome of {!connect} outside libcurl's callbacks. So
+    code that runs on any of them can start another {!connect} or a Curl_lwt request: for example, an
+    {!Connection.on_event} handler can start a Curl_lwt GET. One exception: the transport's [receive], which
+    {!Connection} calls to read each message, moves out of libcurl's callbacks only the messages it had to wait for, and
+    the ones queued behind them. So if code calls [receive] while it is itself inside a libcurl callback of another
+    transfer, for example the write callback of a Curl_lwt request, a message that was already queued can be handed over
+    there. So can the end of the stream, or the error the transport died of, when the transport had already ended or
+    been closed.
+
+    When [receive] had to wait, it returns on Lwt's next tick after the next message or the end of the stream arrives,
+    as with [Lwt.pause ()], and the other messages that arrived with it follow on that same tick. Code that a message
+    itself wakes, such as the continuation of the call it answers or of a {!Connection.next_event} wait, runs before
+    [receive] hands over the next message. Code that this code wakes, for example through an [Lwt_mutex] or the
+    program's own [Lwt_stream] or [Lwt_mvar], can run after the next message is handed over, so a wait it starts can
+    miss the next event. {!Connection.next_event} says to start the next wait first. {!connect} returns, or fails, on
+    the next tick after the handshake ends or [connect_timeout] runs out. After the transport's [close], [receive]
+    returns the end of the stream, or the error the transport already died of, and drops what is still queued. *)
 
 (** One incoming message passed [max_message_size]; carries the cap in bytes. In-flight calls fail with this and the
     connection closes. *)
