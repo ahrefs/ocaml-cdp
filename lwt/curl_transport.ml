@@ -287,19 +287,26 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
               message = Printf.sprintf "no websocket handshake within %gs" connect_timeout;
             }))
   in
-  let%lwt outcome = Lwt.pick [ connect_outcome; handshake_deadline ] in
-  (match outcome with
-  | Ok () -> ()
-  | Error failure ->
-    (* the transfer may still be running against a silent server: record the
-       reason and end it, or the handle would linger forever *)
-    abort failure;
+  let handshake =
+    let%lwt outcome = Lwt.pick [ connect_outcome; handshake_deadline ] in
+    (match outcome with
+    | Ok () -> ()
+    | Error failure ->
+      (* the transfer may still be running against a silent server: record the
+         reason and end it, or the handle would linger forever *)
+      abort failure;
+      cancel_transfer ());
+    (* run the caller one loop turn later, outside libcurl's callbacks *)
+    let%lwt () = Lwt.pause () in
+    match outcome with
+    | Ok () -> Lwt.return transport
+    | Error failure -> Lwt.fail failure
+  in
+  (* a cancel during the handshake or the pause ends the transfer, as the timeout does *)
+  Lwt.on_cancel handshake (fun () ->
+    abort Lwt.Canceled;
     cancel_transfer ());
-  (* run the caller one loop turn later, outside libcurl's callbacks *)
-  let%lwt () = Lwt.no_cancel (Lwt.pause ()) in
-  match outcome with
-  | Ok () -> Lwt.return transport
-  | Error failure -> Lwt.fail failure
+  handshake
 
 module For_testing = struct
   let send_all = send_all
