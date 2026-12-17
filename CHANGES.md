@@ -21,6 +21,19 @@
   wants the handlers to run. A `next_event` wait that the event reaches is
   resolved before any handler runs, so a handler can no longer cancel it
   during that delivery. (#41)
+- `cdp-lwt`: a call that Chrome refuses fails with `Protocol_error`, which now
+  carries the command name and the session the call was sent on, next to
+  Chrome's error. The session is `None` for a call without `~session`. A match
+  on `Protocol_error { code; message; data }` becomes
+  `Protocol_error { command_name; session; error = { code; message; data } }`.
+  The printed text names the command and the session too. For example, a
+  refused `Page.navigate` on session `8E2C5D1A` used to print
+  `Cdp_lwt.Connection.Protocol_error: -32000 Not attached to an active page`
+  and now prints
+  `Cdp_lwt.Connection.Protocol_error: Page.navigate on session 8E2C5D1A: -32000 Not attached to an active page`.
+  A call without a session has no "on session" part. When Chrome sends
+  `data`, the text ends with it as JSON, for example
+  `; data: "Failed to deserialize params.url"`. (#43)
 
 ## Fixed
 

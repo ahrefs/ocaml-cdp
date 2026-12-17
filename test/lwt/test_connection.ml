@@ -310,6 +310,17 @@ let collect_connection_contents ~fake connection =
     sent_payloads = !(fake.sent);
   }
 
+(* calls Page.navigate on a fresh connection, answers it with [reply] and returns the exception the call fails with *)
+let get_refused_call_failure ~session ~reply =
+  let fake = make_fake () in
+  let connection = Cdp_lwt.Connection.create fake.transport in
+  let navigate = Cdp.Page.Navigate.make_params ~url:"https://example.com/" () |> Cdp.Page.Navigate.command in
+  let refused = Cdp_lwt.Connection.call connection ?session navigate in
+  fake.inject reply;
+  match%lwt refused with
+  | exception failure -> Lwt.return failure
+  | (_navigated : Cdp.Page.Navigate.result) -> assert false
+
 let tests =
   [
     (* first in the list: no case has paused yet, so forget_session runs outside any Lwt callback *)
@@ -397,10 +408,73 @@ let tests =
       fake.inject {|{"id":1,"error":{"code":-32601,"message":"Security.enable was not found"}}|};
       let%lwt () =
         match%lwt failing with
-        | exception Cdp_lwt.Connection.Protocol_error { code = -32601; _ } -> Lwt.return_unit
+        | exception
+            Cdp_lwt.Connection.Protocol_error
+              { command_name = _; session = _; error = { code = -32601; message = _; data = _ } } ->
+          Lwt.return_unit
         | exception _other -> assert false
         | () -> assert false
       in
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a refused call carries its command, its session and Chrome's error" (fun () ->
+      let session = Cdp.Target.Session_id.of_string "8E2C5D1A" in
+      let%lwt failure =
+        get_refused_call_failure ~session:(Some session)
+          ~reply:{|{"id":1,"sessionId":"8E2C5D1A","error":{"code":-32000,"message":"Not attached to an active page"}}|}
+      in
+      (match failure with
+      | Cdp_lwt.Connection.Protocol_error
+          {
+            command_name = "Page.navigate";
+            session = Some carried_session;
+            error = { code = -32000; message = "Not attached to an active page"; data = None };
+          }
+        when Cdp.Target.Session_id.equal carried_session session ->
+        ()
+      | _other_failure -> assert false);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a refused call without a session carries None and Chrome's data" (fun () ->
+      let%lwt failure =
+        get_refused_call_failure ~session:None
+          ~reply:
+            {|{"id":1,"error":{"code":-32602,"message":"Invalid parameters","data":"Failed to deserialize params.url"}}|}
+      in
+      (match failure with
+      | Cdp_lwt.Connection.Protocol_error
+          {
+            command_name = "Page.navigate";
+            session = None;
+            error =
+              {
+                code = -32602;
+                message = "Invalid parameters";
+                data = Some (`String "Failed to deserialize params.url");
+              };
+          } ->
+        ()
+      | _other_failure -> assert false);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "Protocol_error prints the command and the session" (fun () ->
+      let%lwt failure =
+        get_refused_call_failure
+          ~session:(Some (Cdp.Target.Session_id.of_string "8E2C5D1A"))
+          ~reply:{|{"id":1,"sessionId":"8E2C5D1A","error":{"code":-32000,"message":"Not attached to an active page"}}|}
+      in
+      Alcotest.(check string)
+        "printed failure"
+        "Cdp_lwt.Connection.Protocol_error: Page.navigate on session 8E2C5D1A: -32000 Not attached to an active page"
+        (Printexc.to_string failure);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "Protocol_error prints Chrome's data as JSON" (fun () ->
+      let%lwt failure =
+        get_refused_call_failure ~session:None
+          ~reply:
+            {|{"id":1,"error":{"code":-32602,"message":"Invalid parameters","data":"Failed to deserialize params.url"}}|}
+      in
+      Alcotest.(check string)
+        "printed failure"
+        {|Cdp_lwt.Connection.Protocol_error: Page.navigate: -32602 Invalid parameters; data: "Failed to deserialize params.url"|}
+        (Printexc.to_string failure);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "events are routed by session" (fun () ->
       (* events are routed by session *)
