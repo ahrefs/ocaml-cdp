@@ -45,8 +45,12 @@ The `opam pin` line gives all three packages the same `dev` version — without
 it, opam picks the released `0.1.0` for `cdp` but `dev` for `cdp-lwt`, and
 `cdp-lwt`'s exact-version dependency on `cdp` cannot be solved.
 
-Your system libcurl must be 8.13.0 or newer (check with
-`curl-config --version`) and built with WebSocket support. Chrome-launching code and examples need a Chrome:
+Your system libcurl must be 8.13.0 or newer and built with WebSocket support.
+`Curl_transport.connect` checks the libcurl the program loads and fails with
+`Unsupported_libcurl` when it is older or has no WebSockets.
+`Curl_transport.check_loaded_libcurl ()` does the same check, so a program can
+call it at startup and fail before it launches Chrome. Chrome-launching code
+and examples need a Chrome:
 by default the executable is `google-chrome` from `PATH`; set the
 `CDP_CHROME` environment variable (or pass `~executable` to `Chrome.launch`)
 to use another binary, e.g. `chromium` or

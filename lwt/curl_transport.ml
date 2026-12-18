@@ -11,10 +11,31 @@ exception
     message : string;
   }
 
+exception
+  Unsupported_libcurl of {
+    version : string;
+    has_websockets : bool;
+  }
+
+let minimum_libcurl = 8, 13, 0
+
+let format_libcurl_number (major, minor, patch) = Printf.sprintf "%d.%d.%d" major minor patch
+
 let () =
   Printexc.register_printer (function
     | Message_too_large cap -> Some (Printf.sprintf "Cdp_lwt.Curl_transport.Message_too_large: cap %d bytes" cap)
     | Transport_failure { code = _; message } -> Some ("Cdp_lwt.Curl_transport.Transport_failure: " ^ message)
+    | Unsupported_libcurl { version; has_websockets } ->
+      let websockets_word =
+        match has_websockets with
+        | false -> "without"
+        | true -> "with"
+      in
+      Some
+        (Printf.sprintf
+           "Cdp_lwt.Curl_transport.Unsupported_libcurl: cdp-lwt needs libcurl %s or newer, built with WebSockets. The \
+            loaded libcurl is %s, %s WebSockets."
+           (format_libcurl_number minimum_libcurl) version websockets_word)
     | _other_exception -> None)
 
 let configure ~url =
@@ -100,7 +121,7 @@ let accumulate ~max_retained ~message_buffer ~chunk ~is_payload ~is_final =
       | false -> Buffer.clear message_buffer);
       Complete message)
 
-let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_message_size)
+let open_connection ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_message_size)
   ?(max_retained_buffer = default_max_retained_buffer) () : Transport.t Lwt.t =
   let handle = configure ~url in
   let incoming, push_incoming = Lwt_stream.create () in
@@ -308,6 +329,22 @@ let connect ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_messa
     cancel_transfer ());
   handshake
 
+let check_libcurl (libcurl : Curl.version_info) =
+  let has_websockets = List.mem "ws" libcurl.protocols in
+  match compare libcurl.number minimum_libcurl >= 0 && has_websockets with
+  | true -> ()
+  | false -> raise (Unsupported_libcurl { version = libcurl.version; has_websockets })
+
+let check_loaded_libcurl () = Curl.version_info () |> check_libcurl
+
+let connect_after_check ~check ~url ?connect_timeout ?max_message_size ?max_retained_buffer () =
+  match check () with
+  | exception failure -> Lwt.fail failure
+  | () -> open_connection ~url ?connect_timeout ?max_message_size ?max_retained_buffer ()
+
+let connect ~url ?connect_timeout ?max_message_size ?max_retained_buffer () =
+  connect_after_check ~check:check_loaded_libcurl ~url ?connect_timeout ?max_message_size ?max_retained_buffer ()
+
 module For_testing = struct
   let send_all = send_all
   let send_whole_frame = send_whole_frame
@@ -318,4 +355,6 @@ module For_testing = struct
     | Complete of string
 
   let accumulate = accumulate
+  let check_libcurl = check_libcurl
+  let connect_after_check = connect_after_check
 end
