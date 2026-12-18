@@ -11,7 +11,7 @@ type waiter = private {
   wanted_session : string option;
   event_name : string;
   kind : kind;
-  deliver : Cdp_json.t -> unit;
+  deliver : event_session:string option -> Cdp_json.t -> unit;
   abandon : exn -> unit;
 }
 
@@ -28,7 +28,7 @@ val add :
   session:string option ->
   event_name:string ->
   kind:kind ->
-  deliver:(Cdp_json.t -> unit) ->
+  deliver:(event_session:string option -> Cdp_json.t -> unit) ->
   abandon:(exn -> unit) ->
   waiter
 

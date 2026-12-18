@@ -1,7 +1,7 @@
 (executables
  (names test_connection test_send_all test_reassembly)
  (modules lwt_test_helpers test_connection test_send_all test_reassembly)
- (libraries cdp cdp_lwt lwt lwt.unix yojson alcotest alcotest-lwt)
+ (libraries cdp cdp_lwt lwt lwt.unix unix yojson alcotest alcotest-lwt)
  (preprocess
   (pps lwt_ppx)))
 

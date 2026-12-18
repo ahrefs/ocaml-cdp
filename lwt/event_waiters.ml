@@ -9,7 +9,7 @@ type waiter = {
   event_name : string;
   (* Persistent waiters (on_event) survive delivery; One_shot (next_event) do not *)
   kind : kind;
-  deliver : Cdp_json.t -> unit;
+  deliver : event_session:string option -> Cdp_json.t -> unit;
   abandon : exn -> unit;
 }
 

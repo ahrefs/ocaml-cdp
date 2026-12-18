@@ -44,6 +44,79 @@ let () =
     | Target_crashed None -> Some "Cdp_lwt.Connection.Target_crashed: the page this connection is attached to"
     | _other_exception -> None)
 
+type dropped =
+  | Handler_raised of {
+      event_name : string;
+      session : Cdp.Target.Session_id.t option;
+      exn : exn;
+      backtrace : Printexc.raw_backtrace;
+    }
+  | Event_not_parsed of {
+      event_name : string;
+      session : Cdp.Target.Session_id.t option;
+      params : Cdp.Json.t;
+      exn : exn;
+    }
+  | Message_not_read of {
+      reason : string;
+      message : string;
+    }
+  | Message_not_handled of {
+      exn : exn;
+      backtrace : Printexc.raw_backtrace;
+      message : string;
+    }
+
+let max_shown_bytes = 200
+
+(* the first 200 bytes and "... (300 bytes)" for a text of 300 bytes; a text of 200 bytes or less stays whole *)
+let cut_text text =
+  match String.length text <= max_shown_bytes with
+  | true -> text
+  | false -> Printf.sprintf "%s... (%d bytes)" (String.sub text 0 max_shown_bytes) (String.length text)
+
+(* "\n", "\r", "\t", "\x1b" for ESC, "\x7f" for DEL, "\xc2\x9b" for the UTF-8 form of U+009B; other bytes as they are *)
+let escape_control_characters text =
+  let starts_c1_character index =
+    index >= 0
+    && index + 1 < String.length text
+    && Char.equal text.[index] '\xc2'
+    && Char.code text.[index + 1] >= 0x80
+    && Char.code text.[index + 1] <= 0x9f
+  in
+  let escaped = Buffer.create (String.length text) in
+  let add_hex_escape byte = Printf.bprintf escaped "\\x%02x" (Char.code byte) in
+  String.iteri
+    (fun index byte ->
+      match byte with
+      | '\n' -> Buffer.add_string escaped "\\n"
+      | '\r' -> Buffer.add_string escaped "\\r"
+      | '\t' -> Buffer.add_string escaped "\\t"
+      | '\x00' .. '\x1f' | '\x7f' -> add_hex_escape byte
+      | _printable_or_non_ascii ->
+      match starts_c1_character index || starts_c1_character (index - 1) with
+      | true -> add_hex_escape byte
+      | false -> Buffer.add_char escaped byte)
+    text;
+  Buffer.contents escaped
+
+(* one line per kind, texts of scenario 4; cut_text on each outside part, then escape_control_characters on the whole *)
+let dropped_to_string dropped =
+  let format_exception exn = exn |> Printexc.to_string |> cut_text in
+  (match dropped with
+    | Handler_raised { event_name; session; exn; backtrace = _ } ->
+      Printf.sprintf "Cdp_lwt.Connection: an on_event handler of %s%s raised %s" event_name
+        (format_session_part session) (format_exception exn)
+    | Event_not_parsed { event_name; session; params = _; exn } ->
+      Printf.sprintf "Cdp_lwt.Connection: %s%s did not parse for an on_event handler: %s" event_name
+        (format_session_part session) (format_exception exn)
+    | Message_not_read { reason; message } ->
+      Printf.sprintf "Cdp_lwt.Connection: dropped a message: %s; message: %s" (cut_text reason) (cut_text message)
+    | Message_not_handled { exn; backtrace = _; message } ->
+      Printf.sprintf "Cdp_lwt.Connection: handling a message raised %s; message: %s" (format_exception exn)
+        (cut_text message))
+  |> escape_control_characters
+
 (* what can happen to a command that was sent *)
 type outcome =
   | Result of Cdp_json.t
@@ -67,6 +140,8 @@ type t = {
   crashed_sessions : (string option, unit) Hashtbl.t;
   closed : unit Lwt.t;
   set_closed : unit Lwt.u;
+  (* the program's on_dropped, or the default when it passed none, behind guard_hook *)
+  report_dropped : dropped -> unit;
 }
 
 let session_to_string session = Option.map Cdp.Target.Session_id.to_string session
@@ -91,8 +166,9 @@ let handle_event connection ~name ~params ~session =
   let { Event_waiters.waits; handlers } =
     Event_waiters.take_delivered connection.event_waiters ~session ~event_name:name
   in
-  List.iter (fun waiter -> waiter.Event_waiters.deliver params) waits;
-  List.iter (fun waiter -> waiter.Event_waiters.deliver params) handlers
+  let deliver_params waiter = waiter.Event_waiters.deliver ~event_session:session params in
+  List.iter deliver_params waits;
+  List.iter deliver_params handlers
 
 (* fails the session's in-flight calls and removes its event waiters, e.g. every call waiting on "session-a" *)
 let fail_session connection ~session ~failure =
@@ -165,7 +241,7 @@ let rec read_loop connection =
   | Some raw ->
     (try
        match Cdp.Envelope.parse_string raw with
-       | Error _not_a_cdp_message -> () (* not JSON or an unknown shape: ignore, keep the connection alive *)
+       | Error reason -> connection.report_dropped (Message_not_read { reason; message = raw })
        | Ok (Response { id; outcome = Ok result_json; session = _ignored }) ->
          handle_response connection ~id ~outcome:(Result result_json)
        | Ok (Response { id; outcome = Error protocol_error; session = _ignored }) ->
@@ -186,11 +262,55 @@ let rec read_loop connection =
          | Detached_from_target_event | Target_reloaded_after_crash_event | Other_event -> ()
          | Target_crashed_event ->
            fail_session connection ~session ~failure:(Target_crashed (session_of_string session)))
-     with _one_bad_message -> ());
+     with handling_failure ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       connection.report_dropped (Message_not_handled { exn = handling_failure; backtrace; message = raw }));
     read_loop connection
 
-let create transport =
+(* what the default printer remembers it printed on one connection; the session does not count *)
+type printed_drop =
+  | Printed_handler_raised of string (* the event name *)
+  | Printed_event_not_parsed of string
+  | Printed_message_not_read
+  | Printed_message_not_handled
+
+let find_printed_drop dropped =
+  match dropped with
+  | Handler_raised { event_name; session = _; exn = _; backtrace = _ } -> Printed_handler_raised event_name
+  | Event_not_parsed { event_name; session = _; params = _; exn = _ } -> Printed_event_not_parsed event_name
+  | Message_not_read { reason = _; message = _ } -> Printed_message_not_read
+  | Message_not_handled { exn = _; backtrace = _; message = _ } -> Printed_message_not_handled
+
+(* a new printer for one connection: the first drop of each printed_drop goes to stderr with
+   "; later drops like this one on this connection are not printed", through prerr_endline, which writes and flushes
+   at once; the catch around it ignores a Sys_error or a Sys_blocked_io from the write or the flush *)
+let make_default_printer () =
+  let printed_drops = Hashtbl.create 8 in
+  fun dropped ->
+    let printed_drop = find_printed_drop dropped in
+    match Hashtbl.mem printed_drops printed_drop with
+    | true -> ()
+    | false ->
+      Hashtbl.replace printed_drops printed_drop ();
+      let printed_line = dropped_to_string dropped ^ "; later drops like this one on this connection are not printed" in
+      (match prerr_endline printed_line with
+      | () -> ()
+      | exception (Sys_error _ | Sys_blocked_io) -> ())
+
+(* calls on_dropped; an exception from it goes to !Lwt.async_exception_hook, whose default exits the program *)
+let guard_hook on_dropped dropped =
+  match on_dropped dropped with
+  | () -> ()
+  | exception hook_failure -> !Lwt.async_exception_hook hook_failure
+
+let create ?on_dropped transport =
   let closed, set_closed = Lwt.wait () in
+  let report_dropped =
+    (match on_dropped with
+      | None -> make_default_printer ()
+      | Some program_on_dropped -> program_on_dropped)
+    |> guard_hook
+  in
   let connection =
     {
       transport;
@@ -200,6 +320,7 @@ let create transport =
       crashed_sessions = Hashtbl.create 4;
       closed;
       set_closed;
+      report_dropped;
     }
   in
   Lwt.async (fun () -> read_loop connection);
@@ -300,7 +421,7 @@ let next_event connection ?session (event : 'params Cdp.Event.t) : 'params Lwt.t
     let waiter =
       Event_waiters.add connection.event_waiters ~session:(session_to_string session) ~event_name:event.Cdp.Event.name
         ~kind:Event_waiters.One_shot
-        ~deliver:(fun params ->
+        ~deliver:(fun ~event_session:_ params ->
           match event.Cdp.Event.parse params with
           | parsed -> Lwt.wakeup_later resolve_params parsed
           | exception parse_failure -> Lwt.wakeup_later_exn resolve_params parse_failure)
@@ -316,10 +437,30 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
     let waiter =
       Event_waiters.add connection.event_waiters ~session:(session_to_string session) ~event_name:event.Cdp.Event.name
         ~kind:Event_waiters.Persistent
-        ~deliver:(fun params ->
+        ~deliver:(fun ~event_session params ->
           match event.Cdp.Event.parse params with
-          | exception _unparseable_payload -> ()
-          | parsed -> try handler parsed with _handler_failed -> ())
+          | exception parse_failure ->
+            connection.report_dropped
+              (Event_not_parsed
+                 {
+                   event_name = event.Cdp.Event.name;
+                   session = session_of_string event_session;
+                   params;
+                   exn = parse_failure;
+                 })
+          | parsed ->
+          match handler parsed with
+          | () -> ()
+          | exception handler_failure ->
+            let backtrace = Printexc.get_raw_backtrace () in
+            connection.report_dropped
+              (Handler_raised
+                 {
+                   event_name = event.Cdp.Event.name;
+                   session = session_of_string event_session;
+                   exn = handler_failure;
+                   backtrace;
+                 }))
         ~abandon:(fun _connection_closed -> ())
     in
     fun () -> Event_waiters.remove connection.event_waiters waiter
@@ -330,8 +471,8 @@ let forget_session connection session =
   Lwt.on_success forget_started (fun () -> drop_session connection ~session:(Cdp.Target.Session_id.to_string session));
   Lwt.wakeup start_forget ()
 
-let with_connection transport callback =
-  let connection = create transport in
+let with_connection ?on_dropped transport callback =
+  let connection = create ?on_dropped transport in
   Lwt.finalize (fun () -> callback connection) (fun () -> close connection)
 
 module For_testing = struct
