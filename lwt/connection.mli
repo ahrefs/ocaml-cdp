@@ -35,11 +35,49 @@ exception Target_crashed of Cdp.Target.Session_id.t option
 
 type t
 
-(** [create transport] starts the read loop on [transport] and returns a connection ready for {!call}. *)
-val create : Transport.t -> t
+(** Something the connection dropped instead of delivering. The read loop goes on after each. *)
+type dropped =
+  | Handler_raised of {
+      event_name : string;
+      session : Cdp.Target.Session_id.t option;
+      exn : exn;
+      backtrace : Printexc.raw_backtrace;
+    }
+    (** An {!on_event} handler raised. It stays subscribed, and the next handlers of the event still run. The
+        backtrace is empty unless the program called [Printexc.record_backtrace true]. *)
+  | Event_not_parsed of {
+      event_name : string;
+      session : Cdp.Target.Session_id.t option;
+      params : Cdp.Json.t;
+      exn : exn;
+    }  (** The event's params did not parse for one {!on_event} handler, which did not run. One value per handler. *)
+  | Message_not_read of {
+      reason : string;
+      message : string;
+    }
+    (** A message that is not JSON, is nested too deeply, or is neither a reply nor an event; [message] is all of it. *)
+  | Message_not_handled of {
+      exn : exn;
+      backtrace : Printexc.raw_backtrace;
+      message : string;
+    }  (** Handling a readable message raised. Only a bug in cdp-lwt does this. *)
 
-(** [with_connection transport f] runs [f] with a fresh connection and always closes it — also when [f] raises. *)
-val with_connection : Transport.t -> (t -> 'result Lwt.t) -> 'result Lwt.t
+(** One line about [dropped], e.g.
+    ["Cdp_lwt.Connection: an on_event handler of Page.loadEventFired on session 8E2C5D1A raised Not_found"]. The
+    reason, the raw message and an exception's text are each cut to 200 bytes, and control characters are escaped,
+    C1 ones in UTF-8 too. *)
+val dropped_to_string : dropped -> string
+
+(** [create transport] starts the read loop on [transport] and returns a connection ready for {!call}.
+    [on_dropped] gets each {!dropped} value. Without it, the connection writes [dropped_to_string] of the first drop of
+    each kind and event name to stderr, and says that later ones are not printed; a failed write is ignored. Pass
+    [ignore] for silence. An exception from [on_dropped] goes to [Lwt.async_exception_hook]: Lwt's default hook prints
+    it and exits the program, so the read loop goes on only when the program has set its own hook. *)
+val create : ?on_dropped:(dropped -> unit) -> Transport.t -> t
+
+(** [with_connection transport f] runs [f] with a fresh connection and always closes it, also when [f] raises.
+    [on_dropped] is as in {!create}. *)
+val with_connection : ?on_dropped:(dropped -> unit) -> Transport.t -> (t -> 'result Lwt.t) -> 'result Lwt.t
 
 (** A promise that resolves once the connection is closed — by {!close}, by the peer, or by a transport failure. *)
 val closed : t -> unit Lwt.t
@@ -80,8 +118,9 @@ val next_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t ->
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
     the connection closes, or [session]'s tab closes or crashes (on a connection made straight to a page, a crash of
     that page ends subscriptions without [~session] too). Handlers of one event run in the order they subscribed, with
-    or without [~session]. Payloads that fail to parse are skipped. On a closed connection or an already crashed tab
-    this is a no-op: the handler never runs and the returned unsubscribe does nothing. *)
+    or without [~session]. A payload that fails to parse, or a handler that raises, is reported to the connection's
+    [on_dropped]; the handler stays subscribed. On a closed connection or an already crashed tab this is a no-op: the
+    handler never runs and the returned unsubscribe does nothing. *)
 val on_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> ('params -> unit) -> unit -> unit
 
 (** [forget_session connection session] drops what the connection holds for [session], as when Chrome reports it

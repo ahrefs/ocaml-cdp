@@ -1450,4 +1450,405 @@ let tests =
         Lwt.return_unit));
   ]
 
-let () = Lwt_main.run (Alcotest_lwt.run "cdp-lwt connection" [ "connection", tests ])
+(* the reason Cdp.Envelope.parse_string gives for [raw], e.g. "cdp: message is not JSON: ..." *)
+let get_parse_error raw =
+  match Cdp.Envelope.parse_string raw with
+  | Error reason -> reason
+  | Ok (_message : Cdp.Envelope.incoming) -> Alcotest.fail ("Cdp.Envelope.parse_string read " ^ raw)
+
+module Recorded_drops = struct
+  (* the values a connection gave its on_dropped, e.g. two Handler_raised for scenario 1 *)
+  type t = { drops_newest_first : Cdp_lwt.Connection.dropped list ref }
+
+  let create () = { drops_newest_first = ref [] }
+
+  (* the on_dropped to pass to create or with_connection *)
+  let record_drop recorded dropped = recorded.drops_newest_first := dropped :: !(recorded.drops_newest_first)
+
+  (* the recorded values, oldest first *)
+  let get_drops recorded = List.rev !(recorded.drops_newest_first)
+end
+
+module Recorded_async_exceptions = struct
+  (* the exceptions that reached Lwt.async_exception_hook while a scenario ran *)
+  type t = { exceptions_newest_first : exn list ref }
+
+  (* runs [scenario] with Lwt.async_exception_hook recording into a fresh t, then restores the old hook,
+     also when [scenario] fails *)
+  let record scenario =
+    let recorded = { exceptions_newest_first = ref [] } in
+    let old_hook = !Lwt.async_exception_hook in
+    Lwt.finalize
+      (fun () ->
+        (Lwt.async_exception_hook :=
+           fun async_exception ->
+             recorded.exceptions_newest_first := async_exception :: !(recorded.exceptions_newest_first));
+        scenario recorded)
+      (fun () ->
+        Lwt.async_exception_hook := old_hook;
+        Lwt.return_unit)
+
+  (* the recorded exceptions, oldest first, e.g. [Exit; Exit] for scenario 8 *)
+  let get_exceptions recorded = List.rev !(recorded.exceptions_newest_first)
+end
+
+module Captured_stderr = struct
+  (* what descriptor 2 got while a scenario ran, e.g. the three lines of scenario 6 *)
+  type t = { lines : string list }
+
+  let read_lines file_name =
+    In_channel.with_open_bin file_name (fun channel ->
+      let rec read_next_line lines_newest_first =
+        match In_channel.input_line channel with
+        | None -> List.rev lines_newest_first
+        | Some line -> read_next_line (line :: lines_newest_first)
+      in
+      read_next_line [])
+
+  (* runs [scenario] with descriptor 2 sent to a temporary file, then returns the file's lines; flushes stderr before
+     it moves descriptor 2 and after it puts it back, never in between, so a line the printer did not flush itself is
+     missing from t; restores descriptor 2 and removes the file also when [scenario] fails *)
+  let capture scenario =
+    let file_name = Filename.temp_file "cdp_lwt_stderr" ".txt" in
+    Lwt.finalize
+      (fun () ->
+        flush stderr;
+        let saved_stderr = Unix.dup Unix.stderr in
+        let%lwt () =
+          Lwt.finalize
+            (fun () ->
+              let file_descriptor = Unix.openfile file_name [ Unix.O_WRONLY ] 0 in
+              Unix.dup2 file_descriptor Unix.stderr;
+              Unix.close file_descriptor;
+              scenario ())
+            (fun () ->
+              Unix.dup2 saved_stderr Unix.stderr;
+              Unix.close saved_stderr;
+              flush stderr;
+              Lwt.return_unit)
+        in
+        Lwt.return { lines = read_lines file_name })
+      (fun () ->
+        Sys.remove file_name;
+        Lwt.return_unit)
+end
+
+module Refusing_stderr = struct
+  (* runs [scenario] with descriptor 2 pointed at an unconnected UDP socket, so every write fails with Sys_error and
+     keeps its bytes in stderr's buffer, then restores descriptor 2 and flushes what the failed write left, also when
+     [scenario] fails; no type t, it keeps nothing the test reads *)
+  let run_scenario scenario =
+    flush stderr;
+    let saved_stderr = Unix.dup Unix.stderr in
+    let socket = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
+    Lwt.finalize
+      (fun () ->
+        Unix.dup2 socket Unix.stderr;
+        scenario ())
+      (fun () ->
+        Unix.dup2 saved_stderr Unix.stderr;
+        Unix.close saved_stderr;
+        Unix.close socket;
+        flush stderr;
+        Lwt.return_unit)
+end
+
+(* fails the case with the line of each drop, e.g. "expected 2 Handler_raised, got: ..." *)
+let fail_with_drops ~expected drops =
+  drops
+  |> List.map Cdp_lwt.Connection.dropped_to_string
+  |> String.concat "\n"
+  |> Printf.sprintf "expected %s, got:\n%s" expected
+  |> Alcotest.fail
+
+(* checks that a drop came on session 8E2C5D1A *)
+let check_session session =
+  Alcotest.(check (option string)) "session" (Some "8E2C5D1A") (Option.map Cdp.Target.Session_id.to_string session)
+
+(* checks one Handler_raised of a Page.loadEventFired handler that raised Not_found on session 8E2C5D1A *)
+let check_handler_raised dropped =
+  match dropped with
+  | Cdp_lwt.Connection.Event_not_parsed _ | Message_not_read _ | Message_not_handled _ ->
+    fail_with_drops ~expected:"Handler_raised" [ dropped ]
+  | Handler_raised { event_name; session; exn; backtrace = _ } ->
+    Alcotest.(check string) "event name" "Page.loadEventFired" event_name;
+    check_session session;
+    Alcotest.(check string) "exception" "Not_found" (Printexc.to_string exn)
+
+(* the exception Page.loadEventFired's parse raises on [params], e.g. on {"timestamp":"soon"} *)
+let get_load_event_parse_failure params =
+  match Cdp.Page.Load_event_fired.event.Cdp.Event.parse params with
+  | exception parse_failure -> parse_failure
+  | (_fired : Cdp.Page.Load_event_fired.params) -> Alcotest.fail (Yojson.Basic.to_string params ^ " parsed")
+
+(* checks one Event_not_parsed of Page.loadEventFired on session 8E2C5D1A, e.g. for {"timestamp":"soon"} *)
+let check_load_event_not_parsed ~params_text dropped =
+  let expected_failure = params_text |> Yojson.Basic.from_string |> get_load_event_parse_failure in
+  match dropped with
+  | Cdp_lwt.Connection.Handler_raised _ | Message_not_read _ | Message_not_handled _ ->
+    fail_with_drops ~expected:"Event_not_parsed" [ dropped ]
+  | Event_not_parsed { event_name; session; params; exn } ->
+    Alcotest.(check string) "event name" "Page.loadEventFired" event_name;
+    check_session session;
+    Alcotest.(check string) "params" params_text (Yojson.Basic.to_string params);
+    Alcotest.(check string) "exception" (Printexc.to_string expected_failure) (Printexc.to_string exn)
+
+let check_message_not_read ~reason ~message dropped =
+  match dropped with
+  | Cdp_lwt.Connection.Handler_raised _ | Event_not_parsed _ | Message_not_handled _ ->
+    fail_with_drops ~expected:"Message_not_read" [ dropped ]
+  | Message_not_read { reason = dropped_reason; message = dropped_message } ->
+    Alcotest.(check string) "reason" reason dropped_reason;
+    Alcotest.(check string) "message" message dropped_message
+
+(* scenario 6's input on a connection from [create_connection], then a call that must get its reply *)
+let run_drops_of_each_kind ~(create_connection : Cdp_lwt.Transport.t -> Cdp_lwt.Connection.t) =
+  let fake = make_fake () in
+  let connection = create_connection fake.transport in
+  let (_unsubscribe_load : unit -> unit) =
+    Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> raise Not_found)
+  in
+  let (_unsubscribe_dom_content : unit -> unit) =
+    Cdp_lwt.Connection.on_event connection Cdp.Page.Dom_content_event_fired.event (fun _fired -> raise Not_found)
+  in
+  fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"8E2C5D1A"}|};
+  fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0}}|};
+  fake.inject {|{"method":"Page.domContentEventFired","params":{"timestamp":3.0},"sessionId":"8E2C5D1A"}|};
+  fake.inject "this is not even json";
+  fake.inject "this is not even json";
+  let%lwt () = settle () in
+  let after_drops = Cdp_lwt.Connection.call connection enable_security in
+  fake.inject {|{"id":1,"result":{}}|};
+  after_drops
+
+(* a raising and a counting Page.loadEventFired handler, two events on 8E2C5D1A, a call; the counting handler's runs *)
+let run_raising_and_counting_handlers ~(fake : fake) connection =
+  let counting_handler_runs = ref 0 in
+  let (_unsubscribe_raising : unit -> unit) =
+    Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> raise Not_found)
+  in
+  let (_unsubscribe_counting : unit -> unit) =
+    Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> incr counting_handler_runs)
+  in
+  fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"8E2C5D1A"}|};
+  fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0},"sessionId":"8E2C5D1A"}|};
+  let%lwt () = settle () in
+  let after_drops = Cdp_lwt.Connection.call connection enable_security in
+  fake.inject {|{"id":1,"result":{}}|};
+  let%lwt () = after_drops in
+  Lwt.return !counting_handler_runs
+
+(* checks that there are exactly two drops and runs [check_drop] on each *)
+let check_two_drops ~expected check_drop drops =
+  match drops with
+  | [ first_drop; second_drop ] ->
+    check_drop first_drop;
+    check_drop second_drop
+  | other_drops -> fail_with_drops ~expected other_drops
+
+(* fails the case with the exceptions, e.g. "expected [Exit; Exit] in Lwt.async_exception_hook, got [Not_found]" *)
+let fail_with_async_exceptions ~expected async_exceptions =
+  async_exceptions
+  |> List.map Printexc.to_string
+  |> String.concat "; "
+  |> Printf.sprintf "expected %s in Lwt.async_exception_hook, got [%s]" expected
+  |> Alcotest.fail
+
+let dropped_tests =
+  [
+    Lwt_test_helpers.define_test
+      "a raising handler is reported with its event and session, and the next handler still runs" (fun () ->
+      let fake = make_fake () in
+      let recorded = Recorded_drops.create () in
+      let connection = Cdp_lwt.Connection.create ~on_dropped:(Recorded_drops.record_drop recorded) fake.transport in
+      let%lwt counting_handler_runs = run_raising_and_counting_handlers ~fake connection in
+      recorded |> Recorded_drops.get_drops |> check_two_drops ~expected:"2 Handler_raised" check_handler_raised;
+      Alcotest.(check int) "runs of the counting handler" 2 counting_handler_runs;
+      Alcotest.(check int)
+        "handlers still subscribed" 2
+        (Cdp_lwt.Connection.For_testing.count_event_waiters connection ~event_name:"Page.loadEventFired");
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "params that do not parse are reported once per handler, and not when no handler wants the event" (fun () ->
+      let fake = make_fake () in
+      let recorded = Recorded_drops.create () in
+      let connection = Cdp_lwt.Connection.create ~on_dropped:(Recorded_drops.record_drop recorded) fake.transport in
+      let first_handler_runs = ref 0 in
+      let second_handler_runs = ref 0 in
+      let (_unsubscribe_first : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> incr first_handler_runs)
+      in
+      let (_unsubscribe_second : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> incr second_handler_runs)
+      in
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":"soon"},"sessionId":"8E2C5D1A"}|};
+      fake.inject {|{"method":"Page.domContentEventFired","params":{"timestamp":"soon"},"sessionId":"8E2C5D1A"}|};
+      let%lwt () = settle () in
+      recorded
+      |> Recorded_drops.get_drops
+      |> check_two_drops ~expected:"2 Event_not_parsed"
+           (check_load_event_not_parsed ~params_text:{|{"timestamp":"soon"}|});
+      Alcotest.(check int) "runs of the first handler" 0 !first_handler_runs;
+      Alcotest.(check int) "runs of the second handler" 0 !second_handler_runs;
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0},"sessionId":"8E2C5D1A"}|};
+      let%lwt () = settle () in
+      Alcotest.(check int) "runs of the first handler after a good event" 1 !first_handler_runs;
+      Alcotest.(check int) "runs of the second handler after a good event" 1 !second_handler_runs;
+      Alcotest.(check int) "drops after a good event" 2 (recorded |> Recorded_drops.get_drops |> List.length);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test
+      "a message that is not CDP is reported with the parser's reason, and the call still gets its reply" (fun () ->
+      let fake = make_fake () in
+      let recorded = Recorded_drops.create () in
+      let connection = Cdp_lwt.Connection.create ~on_dropped:(Recorded_drops.record_drop recorded) fake.transport in
+      let in_flight = Cdp_lwt.Connection.call connection enable_security in
+      fake.inject "this is not even json";
+      fake.inject {|{"neither":"response","nor":"event"}|};
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt () = in_flight in
+      (match Recorded_drops.get_drops recorded with
+      | [ not_json_drop; not_cdp_drop ] ->
+        check_message_not_read
+          ~reason:"cdp: message is not JSON: Line 1, bytes 0-21:\nInvalid token 'this is not even json'"
+          ~message:"this is not even json" not_json_drop;
+        check_message_not_read
+          ~reason:{|cdp: message is not a valid response or event: {"neither":"response","nor":"event"}|}
+          ~message:{|{"neither":"response","nor":"event"}|} not_cdp_drop
+      | drops -> fail_with_drops ~expected:"2 Message_not_read" drops);
+      Lwt.return_unit);
+    Alcotest_lwt.test_case_sync "dropped_to_string gives one fixed line per kind" `Quick (fun () ->
+      let session = Some (Cdp.Target.Session_id.of_string "8E2C5D1A") in
+      let backtrace = Printexc.get_callstack 0 in
+      let unparsed_params = Yojson.Basic.from_string {|{"timestamp":"soon"}|} in
+      let parse_failure = get_load_event_parse_failure unparsed_params in
+      let not_json = "this is not even json" in
+      let not_cdp = {|{"neither":"response","nor":"event"}|} in
+      let check_line label expected dropped =
+        Alcotest.(check string) label expected (Cdp_lwt.Connection.dropped_to_string dropped)
+      in
+      check_line "Handler_raised"
+        "Cdp_lwt.Connection: an on_event handler of Page.loadEventFired on session 8E2C5D1A raised Not_found"
+        (Cdp_lwt.Connection.Handler_raised { event_name = "Page.loadEventFired"; session; exn = Not_found; backtrace });
+      check_line "Event_not_parsed"
+        {expected|Cdp_lwt.Connection: Page.loadEventFired on session 8E2C5D1A did not parse for an on_event handler: Jsonkit.Of_json_error(Json_error {|expected float but got string: "soon"|})|expected}
+        (Cdp_lwt.Connection.Event_not_parsed
+           { event_name = "Page.loadEventFired"; session; params = unparsed_params; exn = parse_failure });
+      check_line "Message_not_read, not JSON"
+        {|Cdp_lwt.Connection: dropped a message: cdp: message is not JSON: Line 1, bytes 0-21:\nInvalid token 'this is not even json'; message: this is not even json|}
+        (Cdp_lwt.Connection.Message_not_read { reason = get_parse_error not_json; message = not_json });
+      check_line "Message_not_read, neither a reply nor an event"
+        {|Cdp_lwt.Connection: dropped a message: cdp: message is not a valid response or event: {"neither":"response","nor":"event"}; message: {"neither":"response","nor":"event"}|}
+        (Cdp_lwt.Connection.Message_not_read { reason = get_parse_error not_cdp; message = not_cdp });
+      check_line "Message_not_handled"
+        {|Cdp_lwt.Connection: handling a message raised Not_found; message: {"method":"Page.loadEventFired","params":{"timestamp":1.0}}|}
+        (Cdp_lwt.Connection.Message_not_handled
+           { exn = Not_found; backtrace; message = {|{"method":"Page.loadEventFired","params":{"timestamp":1.0}}|} });
+      check_line "Handler_raised without a session"
+        "Cdp_lwt.Connection: an on_event handler of Page.loadEventFired raised Not_found"
+        (Cdp_lwt.Connection.Handler_raised
+           { event_name = "Page.loadEventFired"; session = None; exn = Not_found; backtrace }));
+    Alcotest_lwt.test_case_sync
+      "dropped_to_string cuts each part to 200 bytes and escapes control characters, C1 ones too" `Quick (fun () ->
+      (* ESC, then U+009B in UTF-8, then 297 letters: 300 bytes *)
+      let message = "\x1b\xc2\x9b" ^ String.make 297 'a' in
+      Alcotest.(check string)
+        "an ESC and a C1 character are escaped, and the message is cut to 200 bytes"
+        ({|Cdp_lwt.Connection: dropped a message: cdp: test; message: \x1b\xc2\x9b|}
+        ^ String.make 197 'a'
+        ^ "... (300 bytes)")
+        (Cdp_lwt.Connection.dropped_to_string (Cdp_lwt.Connection.Message_not_read { reason = "cdp: test"; message }));
+      Alcotest.(check string)
+        "newline, return, tab, NUL and DEL are escaped, é and £ stay"
+        {|Cdp_lwt.Connection: dropped a message: cdp: a\nb\rc\td\x00e\x7f; message: café £5|}
+        (Cdp_lwt.Connection.dropped_to_string
+           (Cdp_lwt.Connection.Message_not_read { reason = "cdp: a\nb\rc\td\x00e\x7f"; message = "café £5" })));
+    Lwt_test_helpers.define_test
+      "without a hook, stderr gets the first drop of each kind and event name, once per connection" (fun () ->
+      let%lwt { Captured_stderr.lines } =
+        Captured_stderr.capture (fun () ->
+          let%lwt () = run_drops_of_each_kind ~create_connection:Cdp_lwt.Connection.create in
+          run_drops_of_each_kind ~create_connection:Cdp_lwt.Connection.create)
+      in
+      let lines_of_one_connection =
+        [
+          "Cdp_lwt.Connection: an on_event handler of Page.loadEventFired on session 8E2C5D1A raised Not_found; later \
+           drops like this one on this connection are not printed";
+          "Cdp_lwt.Connection: an on_event handler of Page.domContentEventFired on session 8E2C5D1A raised Not_found; \
+           later drops like this one on this connection are not printed";
+          {|Cdp_lwt.Connection: dropped a message: cdp: message is not JSON: Line 1, bytes 0-21:\nInvalid token 'this is not even json'; message: this is not even json; later drops like this one on this connection are not printed|};
+        ]
+      in
+      Alcotest.(check (list string))
+        "stderr of two connections"
+        (lines_of_one_connection @ lines_of_one_connection)
+        lines;
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "without a hook, a failed write to stderr is ignored" (fun () ->
+      Recorded_async_exceptions.record (fun recorded_exceptions ->
+        let%lwt is_own_flush_refused =
+          Refusing_stderr.run_scenario (fun () ->
+            let fake = make_fake () in
+            let connection = Cdp_lwt.Connection.create fake.transport in
+            let (_unsubscribe_raising : unit -> unit) =
+              Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> raise Not_found)
+            in
+            fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"8E2C5D1A"}|};
+            let%lwt () = settle () in
+            let after_drop = Cdp_lwt.Connection.call connection enable_security in
+            fake.inject {|{"id":1,"result":{}}|};
+            let%lwt () = after_drop in
+            (* fails only while the printer's line is still in stderr's buffer *)
+            match flush stderr with
+            | () -> Lwt.return false
+            | exception Sys_error _refused_write -> Lwt.return true)
+        in
+        Alcotest.(check bool) "flush stderr on the socket raised Sys_error" true is_own_flush_refused;
+        (match Recorded_async_exceptions.get_exceptions recorded_exceptions with
+        | [] -> ()
+        | async_exceptions -> fail_with_async_exceptions ~expected:"nothing" async_exceptions);
+        Lwt.return_unit));
+    (* with Lwt's default Lwt.async_exception_hook, this input ends the program *)
+    Lwt_test_helpers.define_test "a hook that raises goes to Lwt.async_exception_hook, once per drop" (fun () ->
+      Recorded_async_exceptions.record (fun recorded_exceptions ->
+        let fake = make_fake () in
+        let recorded_drops = Recorded_drops.create () in
+        let record_drop_then_raise dropped =
+          Recorded_drops.record_drop recorded_drops dropped;
+          raise Exit
+        in
+        let connection = Cdp_lwt.Connection.create ~on_dropped:record_drop_then_raise fake.transport in
+        let%lwt counting_handler_runs = run_raising_and_counting_handlers ~fake connection in
+        (match Recorded_async_exceptions.get_exceptions recorded_exceptions with
+        | [ Exit; Exit ] -> ()
+        | async_exceptions -> fail_with_async_exceptions ~expected:"[Exit; Exit]" async_exceptions);
+        recorded_drops |> Recorded_drops.get_drops |> check_two_drops ~expected:"2 Handler_raised" check_handler_raised;
+        Alcotest.(check int) "runs of the counting handler" 2 counting_handler_runs;
+        Lwt.return_unit));
+    Lwt_test_helpers.define_test "with_connection passes on_dropped on" (fun () ->
+      let fake = make_fake () in
+      let recorded = Recorded_drops.create () in
+      let%lwt () =
+        Cdp_lwt.Connection.with_connection ~on_dropped:(Recorded_drops.record_drop recorded) fake.transport
+          (fun connection ->
+          let (_unsubscribe_raising : unit -> unit) =
+            Cdp_lwt.Connection.on_event connection Cdp.Page.Load_event_fired.event (fun _fired -> raise Not_found)
+          in
+          let after_drop = Cdp_lwt.Connection.call connection enable_security in
+          fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"8E2C5D1A"}|};
+          fake.inject {|{"id":1,"result":{}}|};
+          after_drop)
+      in
+      (match Recorded_drops.get_drops recorded with
+      | [ only_drop ] -> check_handler_raised only_drop
+      | drops -> fail_with_drops ~expected:"1 Handler_raised" drops);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "on_dropped:ignore keeps stderr empty" (fun () ->
+      let%lwt { Captured_stderr.lines } =
+        Captured_stderr.capture (fun () ->
+          run_drops_of_each_kind ~create_connection:(Cdp_lwt.Connection.create ~on_dropped:ignore))
+      in
+      Alcotest.(check (list string)) "stderr" [] lines;
+      Lwt.return_unit);
+  ]
+
+let () = Lwt_main.run (Alcotest_lwt.run "cdp-lwt connection" [ "connection", tests; "dropped", dropped_tests ])

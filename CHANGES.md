@@ -34,6 +34,11 @@
   A call without a session has no "on session" part. When Chrome sends
   `data`, the text ends with it as JSON, for example
   `; data: "Failed to deserialize params.url"`. (#43)
+- `cdp-lwt`: `Connection.create` and `with_connection` take a new optional
+  `?on_dropped` (see Added). Calls compile as before. A module that re-exports
+  either one with the old type, e.g. `let create = Connection.create` against
+  `val create : Transport.t -> t`, no longer compiles; write
+  `let create transport = Connection.create transport` instead. (#42)
 
 ## Fixed
 
@@ -98,6 +103,24 @@
   nothing to Chrome. Use it when the program closed the tab or detached the
   session itself and does not want to wait for Chrome's report. A later call
   or wait on that session is not refused. (#41)
+- `cdp-lwt`: `Connection.create` and `with_connection` take `?on_dropped`. The
+  connection calls it with a `Connection.dropped` value when an `on_event`
+  handler raises, when an event's params do not parse for a handler (one value
+  per handler that wanted the event), and when a message is not CDP: not JSON,
+  nested too deeply, or neither a reply nor an event. Before, these were
+  dropped silently. A fourth kind, a message whose handling raised, comes only
+  from a bug in cdp-lwt. As before, the raising handler stays subscribed, the
+  other handlers still run, and the connection keeps working.
+  `Connection.dropped_to_string` gives one line for a log. It cuts the raw
+  message, the parse error and an exception's text to 200 bytes each and
+  escapes control characters, so a page cannot send escape codes to the
+  terminal. Without a hook, the connection writes that line to stderr for the
+  first drop of each kind and event name, for example
+  `Cdp_lwt.Connection: an on_event handler of Page.loadEventFired on session 8E2C5D1A raised Not_found; later drops like this one on this connection are not printed`.
+  A drop on another session counts as the same, and a new connection prints
+  again. A failed write to stderr is ignored. `~on_dropped:ignore` keeps it
+  quiet. An exception from the hook goes to `Lwt.async_exception_hook`, whose
+  default prints it and ends the program. (#42)
 
 ## Changed
 
@@ -115,6 +138,9 @@
   The outcome of `Curl_transport.connect` also arrives on the next tick.
   Messages keep their order. Code that times things in handlers sees the
   difference. (#40)
+- `cdp-lwt`: a connection made without `on_dropped` now writes the first drop
+  of each kind and event name to stderr; `~on_dropped:ignore` keeps the old
+  silence. (#42)
 
 ## Packaging
 
