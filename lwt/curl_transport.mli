@@ -15,9 +15,9 @@
     [receive] hands over the next message. Code that this code wakes, for example through an [Lwt_mutex] or the
     program's own [Lwt_stream] or [Lwt_mvar], can run after the next message is handed over, so a wait it starts can
     miss the next event. {!Connection.next_event} says to start the next wait first. {!connect} returns, or fails, on
-    the next tick after the handshake ends or [connect_timeout] runs out, or at once when it is cancelled. After the
-    transport's [close], [receive] returns the end of the stream, or the error the transport already died of, and drops
-    what is still queued. *)
+    the next tick after the handshake ends or [connect_timeout] runs out, or at once when it is
+    cancelled or {!check_loaded_libcurl} raises. After the transport's [close], [receive] returns the end of the stream,
+    or the error the transport already died of, and drops what is still queued. *)
 
 (** One incoming message passed [max_message_size]; carries the cap in bytes. In-flight calls fail with this and the
     connection closes. *)
@@ -31,6 +31,18 @@ exception
     message : string;
   }
 
+(** The libcurl the program loaded is older than 8.13.0, or was built without WebSockets.
+    [version] is libcurl's own version text, e.g. ["7.88.1"]. *)
+exception
+  Unsupported_libcurl of {
+    version : string;
+    has_websockets : bool;
+  }
+
+(** Raises {!Unsupported_libcurl} when the libcurl the program loaded is older than 8.13.0 or has no WebSockets.
+    {!connect} calls it first. Call it at boot to fail before the program launches Chrome. *)
+val check_loaded_libcurl : unit -> unit
+
 (** Default cap for one incoming message: 256 MB. *)
 val default_max_message_size : int
 
@@ -39,7 +51,8 @@ val default_max_retained_buffer : int
 
 (** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for
     {!Connection.create}. Fails with {!Transport_failure} when the server cannot be reached or refuses the upgrade.
-    Cancelling it closes the connection and fails it with [Lwt.Canceled] at once, where you cancel.
+    Fails with {!Unsupported_libcurl} before it opens anything when {!check_loaded_libcurl} raises. Cancelling it closes
+    the connection and fails it with [Lwt.Canceled] at once, where you cancel.
 
     - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch}'s [ws_url].
     - [connect_timeout]: seconds to wait for the server to accept the upgrade (default 30) — a server that opens the
@@ -52,7 +65,8 @@ val connect :
 
 (**/**)
 
-(** The send loop and the frame reassembly, for this library's own tests; not part of the stable API. *)
+(** The send loop, the frame reassembly and the libcurl check, for this library's own tests; not part of the stable
+    API. *)
 module For_testing : sig
   val send_all :
     ?stall_budget:int ->
@@ -72,4 +86,15 @@ module For_testing : sig
 
   val accumulate :
     max_retained:int -> message_buffer:Buffer.t -> chunk:string -> is_payload:bool -> is_final:bool -> accumulation
+
+  val check_libcurl : Curl.version_info -> unit
+
+  val connect_after_check :
+    check:(unit -> unit) ->
+    url:string ->
+    ?connect_timeout:float ->
+    ?max_message_size:int ->
+    ?max_retained_buffer:int ->
+    unit ->
+    Transport.t Lwt.t
 end

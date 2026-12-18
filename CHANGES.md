@@ -39,6 +39,11 @@
   either one with the old type, e.g. `let create = Connection.create` against
   `val create : Transport.t -> t`, no longer compiles; write
   `let create transport = Connection.create transport` instead. (#42)
+- `cdp-lwt`: `Curl_transport.connect` fails with the new
+  `Curl_transport.Unsupported_libcurl` (see Added) when the libcurl the
+  program loaded is older than 8.13.0 or has no WebSockets. It fails at once,
+  before it opens anything. A program that ran with libcurl 8.10 to 8.12 now
+  stops there.
 
 ## Fixed
 
@@ -121,6 +126,13 @@
   again. A failed write to stderr is ignored. `~on_dropped:ignore` keeps it
   quiet. An exception from the hook goes to `Lwt.async_exception_hook`, whose
   default prints it and ends the program. (#42)
+- `cdp-lwt`: `Curl_transport.check_loaded_libcurl ()` raises the new
+  `Curl_transport.Unsupported_libcurl` when the libcurl the program loaded is
+  older than 8.13.0 or has no WebSockets. It is the check `connect` runs
+  first. Call it at boot to fail before the program launches Chrome. The
+  exception carries `version`, libcurl's own version text such as `"7.88.1"`,
+  and `has_websockets`. An uncaught one ends the program with
+  `Fatal error: exception Cdp_lwt.Curl_transport.Unsupported_libcurl: cdp-lwt needs libcurl 8.13.0 or newer, built with WebSockets. The loaded libcurl is 7.88.1, without WebSockets.`
 
 ## Changed
 
@@ -135,7 +147,9 @@
   itself woke, such as the continuation of the call it answered. Code that
   this code wakes in turn, for example through an `Lwt_mutex`, can run after
   the next message, so start a `next_event` wait before handing an event off.
-  The outcome of `Curl_transport.connect` also arrives on the next tick.
+  The outcome of `Curl_transport.connect` also arrives on the next tick,
+  except a cancel and a failure with `Unsupported_libcurl`, which come at
+  once.
   Messages keep their order. Code that times things in handlers sees the
   difference. (#40)
 - `cdp-lwt`: a connection made without `on_dropped` now writes the first drop
@@ -151,9 +165,9 @@
   with the image's own `libcurl-mini4`. On opam CI's Cygwin runner the test
   programs fail to start (0xc0000139), while they pass on a fresh Cygwin.
 - `cdp-lwt`: the system libcurl must be 8.13.0 or newer, built with
-  WebSockets. The README used to say 7.86. Nothing in the code checks the
-  version. With an older libcurl, a send to a Chrome that stopped reading
-  can still freeze the process. (#40)
+  WebSockets. The README used to say 7.86. `Curl_transport.connect` checks the
+  loaded libcurl and fails with `Unsupported_libcurl` when it is older or has
+  no WebSockets. (#40)
 
 # 0.2.1 (2026-12-01)
 
