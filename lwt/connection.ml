@@ -132,7 +132,7 @@ type pending_call = {
 
 let max_detached_sessions = 4_096
 
-(* the last 4,096 sessions that detached or were forgotten, e.g. "8E2C5D1A" after its tab closed *)
+(* session ids that are gone, the last 4,096, e.g. "8E2C5D1A" once its tab closed or forget_session dropped it *)
 type detached_sessions = {
   members : (string, unit) Hashtbl.t;
   oldest_first : string Queue.t;
@@ -379,7 +379,7 @@ let is_closed connection =
   | Lwt.Sleep -> false
   | Lwt.Fail _never_fails -> false
 
-(* true when [session_id] is one of the remembered detached sessions, e.g. "8E2C5D1A" after its tab closed *)
+(* true when the session is gone, e.g. session "8E2C5D1A" once its tab closed; false for a live one *)
 let is_detached_session connection session_id =
   session_id |> Cdp.Target.Session_id.to_string |> Hashtbl.mem connection.detached_sessions.members
 
