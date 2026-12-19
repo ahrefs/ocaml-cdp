@@ -22,8 +22,10 @@ exception Connection_closed
 (** [call ~timeout] gave up waiting; carries the command name. *)
 exception Call_timeout of string
 
-(** The session's target detached — its tab closed; carries the session. In-flight calls and event waits on that
-    session fail with this instead of hanging. *)
+(** The session's target detached (its tab closed), or the program forgot the session with {!forget_session};
+    carries the session. In-flight calls and event waits on that session fail with this, and so does every later call
+    or wait on it. The connection remembers the last 4,096 such sessions. A call on an older one goes to Chrome, which
+    fails it with {!Protocol_error}, and a wait on it is not refused. *)
 exception Session_detached of Cdp.Target.Session_id.t
 
 (** The session's tab crashed; carries the session, or [None] for a connection made straight to a page. In-flight
@@ -99,33 +101,37 @@ val default_call_timeout : float
 
     Failures: {!Protocol_error} — Chrome answered with an error; {!Malformed_reply} — Chrome answered with an error that
     could not be read; [Invalid_argument] — [timeout] is not above 0, or the command holds a number JSON cannot write
-    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached; {!Target_crashed} — the
-    session's tab crashed, before or during the call; {!Connection_closed} — the connection closed cleanly; the
-    transport's own error (like [Curl_transport.Transport_failure]) — it died of one. Cancelling the returned promise
-    stops the wait: a command still waiting for its turn to send is dropped, one already being sent still reaches
-    Chrome. *)
+    (infinity or NaN), and nothing was sent; {!Session_detached} — the call's session detached or was forgotten, before
+    or during the call; {!Target_crashed} — the session's tab crashed, before or during the call; {!Connection_closed} —
+    the connection closed cleanly; the transport's own error (like [Curl_transport.Transport_failure]) — it died of one.
+    Cancelling the returned promise stops the wait: a command still waiting for its turn to send is dropped, one already
+    being sent still reaches Chrome. *)
 val call : t -> ?session:Cdp.Target.Session_id.t -> ?timeout:float -> 'result Cdp.Command.t -> 'result Lwt.t
 
 (** [next_event connection event] waits for one occurrence of [event] arriving {e after} this call — subscribe first,
     then trigger. [session] filters to one session. One-shot; for every occurrence use {!on_event}. Fails with
     {!Target_crashed} or {!Session_detached} when that session's tab crashes or closes first, and at once with
-    {!Connection_closed} or {!Target_crashed} when the connection is already closed or the tab already crashed. An event
-    that reaches this wait resolves it before any on_event handler runs, so a handler cancelling the wait on that event
-    does not stop it. Code that hands the event off through its own [Lwt_stream], [Lwt_mvar] or [Lwt_mutex] before it
-    waits again can miss the next event when both came in one read from the socket, so start the next wait first. *)
+    {!Connection_closed}, {!Target_crashed} or {!Session_detached} when the connection is already closed, the tab
+    already crashed, or the session already detached or was forgotten. An event that reaches this wait resolves it
+    before any on_event handler runs, so a handler cancelling the wait on that event does not stop it. Code that hands
+    the event off through its own [Lwt_stream], [Lwt_mvar] or [Lwt_mutex] before it waits again can miss the next event
+    when both came in one read from the socket, so start the next wait first. *)
 val next_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> 'params Lwt.t
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,
     the connection closes, or [session]'s tab closes or crashes (on a connection made straight to a page, a crash of
     that page ends subscriptions without [~session] too). Handlers of one event run in the order they subscribed, with
     or without [~session]. A payload that fails to parse, or a handler that raises, is reported to the connection's
-    [on_dropped]; the handler stays subscribed. On a closed connection or an already crashed tab this is a no-op: the
-    handler never runs and the returned unsubscribe does nothing. *)
+    [on_dropped]; the handler stays subscribed. On a closed connection, an already crashed tab, or a session that
+    already detached or was forgotten, this is a no-op: the handler never runs and the returned unsubscribe does
+    nothing. *)
 val on_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> ('params -> unit) -> unit -> unit
 
-(** [forget_session connection session] drops what the connection holds for [session], as when Chrome reports it
-    detached: its in-flight calls and {!next_event} waits fail with {!Session_detached}, its {!on_event} handlers stop,
-    and a crash mark on it is cleared. It sends nothing to Chrome. A later call or wait on [session] is not refused. *)
+(** [forget_session connection session] treats [session] as closed, as when Chrome reports it detached: its in-flight
+    calls and {!next_event} waits fail with {!Session_detached}, its {!on_event} handlers stop, and a crash mark on it
+    is cleared. From then on, a call or a wait on [session] fails at once with {!Session_detached}, and {!on_event} on
+    it does nothing. It sends nothing to Chrome. To stop one handler and keep the session, call the unsubscribe
+    function that {!on_event} returned. *)
 val forget_session : t -> Cdp.Target.Session_id.t -> unit
 
 (**/**)
@@ -135,6 +141,7 @@ module For_testing : sig
   val count_pending_calls : t -> int
   val count_event_waiters : t -> event_name:string -> int
   val count_crashed_sessions : t -> int
+  val count_detached_sessions : t -> int
   val count_all_event_waiters : t -> int
   val count_sessions_with_waiters : t -> int
 end

@@ -19,6 +19,42 @@ let test_closed_tab_fails_event_wait () =
     | Cdp_lwt.Connection.Session_detached _gone -> Lwt.return_unit
     | other_failure -> Alcotest.fail ("expected Session_detached, got " ^ Printexc.to_string other_failure))
 
+(* fails the test unless [promise] has already failed with Session_detached for [session] *)
+let expect_session_detached_at_once ~session ~context promise =
+  match Lwt.state promise with
+  | Lwt.Fail (Cdp_lwt.Connection.Session_detached detached) when Cdp.Target.Session_id.equal detached session -> ()
+  | Lwt.Fail other_failure ->
+    context ^ ": expected Session_detached at once, got " ^ Printexc.to_string other_failure |> Alcotest.fail
+  | Lwt.Sleep -> context ^ ": expected Session_detached at once, got a promise still waiting" |> Alcotest.fail
+  | Lwt.Return _result -> context ^ ": expected Session_detached at once, got a result" |> Alcotest.fail
+
+(* once a closed tab's detach arrives, a call and an event wait on its session fail at once *)
+let test_closed_tab_refuses_later_calls_and_waits () =
+  with_page ~extra_args:[] (fun connection { target_id; session } ->
+    let%lwt () = Cdp.Page.Enable.make_params () |> Cdp.Page.Enable.command |> call connection ~session in
+    let detach_wait = Cdp_lwt.Connection.next_event connection Cdp.Target.Detached_from_target.event in
+    let%lwt (_closed : Cdp.Target.Close_target.result) =
+      Cdp.Target.Close_target.make_params ~target_id |> Cdp.Target.Close_target.command |> call connection
+    in
+    let%lwt detached =
+      Browser_helpers.fail_after ~seconds:10.0 ~hang_message:"no Target.detachedFromTarget within 10s" detach_wait
+    in
+    let%lwt () =
+      match Cdp.Target.Session_id.equal detached.session_id session with
+      | true -> Lwt.return_unit
+      | false ->
+        Printf.sprintf "expected the detach of the page's session %s, got the detach of %s"
+          (Cdp.Target.Session_id.to_string session)
+          (Cdp.Target.Session_id.to_string detached.session_id)
+        |> Alcotest.fail
+    in
+    expect_session_detached_at_once ~session ~context:"Runtime.evaluate after the detach"
+      (evaluate connection ~session ~await_promise:false "1 + 1");
+    expect_session_detached_at_once ~session ~context:"the Page.loadEventFired wait after the detach"
+      (Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event);
+    Lwt.return_unit)
+[@@alert "-experimental"]
+
 (* a session the case names in its log, e.g. { name = "iframe"; session_id } *)
 type named_session = {
   name : string;
@@ -502,6 +538,8 @@ let () =
          ( "tab",
            [
              Browser_helpers.define_test "a closed tab fails its event wait typed" test_closed_tab_fails_event_wait;
+             Browser_helpers.define_test "a closed tab's session refuses later calls and waits at once"
+               test_closed_tab_refuses_later_calls_and_waits;
              Browser_helpers.define_test "a closed tab's iframe session gets its own detach, and no waiter is left"
                test_closed_tab_detaches_iframe_session;
              Browser_helpers.define_test "a tab crash fails the call waiting on that tab"
