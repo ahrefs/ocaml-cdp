@@ -186,10 +186,13 @@ type surrogate_half =
 
 type pre_parse_scan =
   | Too_deep (* [ and { nest deeper than the limit; the scan stopped there *)
-  | Fits of { has_lone_surrogate : bool (* a \uD800-\uDFFF escape in a string that is not half of a pair *) }
+  | Fits of {
+      has_lone_surrogate : bool; (* a \uD800-\uDFFF escape in a string that is not half of a pair *)
+      longest_string : int; (* bytes between the quotes of the longest string, escapes not decoded *)
+    }
 
-(* finds whether [ and { nest deeper than depth_limit and whether a string holds a lone surrogate escape; strings
-   and comments hold no brackets *)
+(* finds whether [ and { nest deeper than depth_limit, whether a string holds a lone surrogate escape, and the
+   longest string; strings and comments hold no brackets *)
 let scan_before_parsing ~depth_limit raw =
   let length = String.length raw in
   let is_at position character = position < length && Char.equal raw.[position] character in
@@ -215,48 +218,53 @@ let scan_before_parsing ~depth_limit raw =
     | Low_half -> true
     | High_half | Not_surrogate -> false
   in
-  let rec scan_outside ~position ~depth ~has_lone_surrogate =
+  let rec scan_outside ~position ~depth ~has_lone_surrogate ~longest_string =
     match position >= length with
-    | true -> Fits { has_lone_surrogate }
+    | true -> Fits { has_lone_surrogate; longest_string }
     | false ->
     match raw.[position] with
-    | '"' -> scan_string ~position:(position + 1) ~depth ~has_lone_surrogate
-    | ']' | '}' -> scan_outside ~position:(position + 1) ~depth:(depth - 1) ~has_lone_surrogate
-    | '/' when is_at (position + 1) '/' -> scan_line_comment ~position:(position + 2) ~depth ~has_lone_surrogate
-    | '/' when is_at (position + 1) '*' -> scan_block_comment ~position:(position + 2) ~depth ~has_lone_surrogate
+    | '"' ->
+      scan_string ~position:(position + 1) ~string_start:(position + 1) ~depth ~has_lone_surrogate ~longest_string
+    | ']' | '}' -> scan_outside ~position:(position + 1) ~depth:(depth - 1) ~has_lone_surrogate ~longest_string
+    | '/' when is_at (position + 1) '/' ->
+      scan_line_comment ~position:(position + 2) ~depth ~has_lone_surrogate ~longest_string
+    | '/' when is_at (position + 1) '*' ->
+      scan_block_comment ~position:(position + 2) ~depth ~has_lone_surrogate ~longest_string
     | '[' | '{' ->
       (match depth >= depth_limit with
       | true -> Too_deep
-      | false -> scan_outside ~position:(position + 1) ~depth:(depth + 1) ~has_lone_surrogate)
-    | _other -> scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate
-  and scan_string ~position ~depth ~has_lone_surrogate =
+      | false -> scan_outside ~position:(position + 1) ~depth:(depth + 1) ~has_lone_surrogate ~longest_string)
+    | _other -> scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate ~longest_string
+  and scan_string ~position ~string_start ~depth ~has_lone_surrogate ~longest_string =
     match position >= length with
-    | true -> Fits { has_lone_surrogate }
+    | true -> Fits { has_lone_surrogate; longest_string }
     | false ->
     match raw.[position] with
-    | '"' -> scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate
+    | '"' ->
+      let longest_string = max longest_string (position - string_start) in
+      scan_outside ~position:(position + 1) ~depth ~has_lone_surrogate ~longest_string
     | '\\' ->
       (match find_surrogate_half position with
-      | Not_surrogate -> scan_string ~position:(position + 2) ~depth ~has_lone_surrogate
-      | Low_half -> scan_string ~position:(position + 6) ~depth ~has_lone_surrogate:true
+      | Not_surrogate -> scan_string ~position:(position + 2) ~string_start ~depth ~has_lone_surrogate ~longest_string
+      | Low_half -> scan_string ~position:(position + 6) ~string_start ~depth ~has_lone_surrogate:true ~longest_string
       | High_half ->
       match is_at (position + 6) '\\' && is_low_half_at (position + 6) with
-      | true -> scan_string ~position:(position + 12) ~depth ~has_lone_surrogate
-      | false -> scan_string ~position:(position + 6) ~depth ~has_lone_surrogate:true)
-    | _inside_string -> scan_string ~position:(position + 1) ~depth ~has_lone_surrogate
-  and scan_line_comment ~position ~depth ~has_lone_surrogate =
+      | true -> scan_string ~position:(position + 12) ~string_start ~depth ~has_lone_surrogate ~longest_string
+      | false -> scan_string ~position:(position + 6) ~string_start ~depth ~has_lone_surrogate:true ~longest_string)
+    | _inside_string -> scan_string ~position:(position + 1) ~string_start ~depth ~has_lone_surrogate ~longest_string
+  and scan_line_comment ~position ~depth ~has_lone_surrogate ~longest_string =
     match String.index_from_opt raw position '\n' with
-    | None -> Fits { has_lone_surrogate }
-    | Some line_end -> scan_outside ~position:(line_end + 1) ~depth ~has_lone_surrogate
-  and scan_block_comment ~position ~depth ~has_lone_surrogate =
+    | None -> Fits { has_lone_surrogate; longest_string }
+    | Some line_end -> scan_outside ~position:(line_end + 1) ~depth ~has_lone_surrogate ~longest_string
+  and scan_block_comment ~position ~depth ~has_lone_surrogate ~longest_string =
     match position + 1 >= length with
-    | true -> Fits { has_lone_surrogate }
+    | true -> Fits { has_lone_surrogate; longest_string }
     | false ->
     match is_at position '*' && is_at (position + 1) '/' with
-    | true -> scan_outside ~position:(position + 2) ~depth ~has_lone_surrogate
-    | false -> scan_block_comment ~position:(position + 1) ~depth ~has_lone_surrogate
+    | true -> scan_outside ~position:(position + 2) ~depth ~has_lone_surrogate ~longest_string
+    | false -> scan_block_comment ~position:(position + 1) ~depth ~has_lone_surrogate ~longest_string
   in
-  scan_outside ~position:0 ~depth:0 ~has_lone_surrogate:false
+  scan_outside ~position:0 ~depth:0 ~has_lone_surrogate:false ~longest_string:0
 
 (** Chrome escapes every non-ASCII UTF-16 code unit as [\uXXXX] without checking surrogate pairing, and JavaScript
     strings may hold unpaired surrogates (an emoji cut in half by [substring], a truncated title). A lone HIGH surrogate

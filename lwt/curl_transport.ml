@@ -1,7 +1,6 @@
 (* frames arrive in the write callback and are reassembled; Curl.ws_send sends *)
 
 let default_max_message_size = 256 * 1024 * 1024
-let default_max_retained_buffer = 50 * 1024 * 1024
 
 exception Message_too_large of int
 
@@ -97,35 +96,81 @@ let send_whole_frame ~send_lock send =
        Lwt.return_unit))
 
 type accumulation =
-  | Ignored (* not a payload chunk, e.g. a control frame *)
+  | Ignored (* not a payload chunk, e.g. a ping *)
   | Accumulating
   | Complete of string
+  | Over_cap (* the frame, or the frames of the message so far, pass max_message_size *)
 
-(* payload chunks accumulate until the final chunk of a message's final
-   frame arrives; [Complete] hands the finished message over and resets the
-   buffer for the next one. Split out so frame sequences are testable. *)
-let accumulate ~max_retained ~message_buffer ~chunk ~is_payload ~is_final =
-  match is_payload with
-  | false -> Ignored
+type reassembly_state =
+  | Between_messages
+  | Filling_frame of {
+      frame : Bytes.t; (* the whole frame, allocated from its first chunk's length plus bytesleft *)
+      mutable filled : int;
+    }
+  | Growing_message of Buffer.t (* a message split over several frames *)
+
+type reassembly = { mutable state : reassembly_state }
+
+let create_reassembly () = { state = Between_messages }
+
+let count_held_bytes reassembly =
+  match reassembly.state with
+  | Between_messages -> 0
+  | Filling_frame { frame; filled = _ } -> Bytes.length frame
+  | Growing_message parts -> Buffer.length parts
+
+(* adds a chunk to a message split over several frames; it is whole at the last chunk of its final frame *)
+let add_to_growing_message reassembly parts ~text ~is_final_frame ~bytes_left =
+  Buffer.add_string parts text;
+  match bytes_left = 0 && is_final_frame with
+  | false -> Accumulating
   | true ->
-    Buffer.add_string message_buffer chunk;
-    (match is_final with
-    | false -> Accumulating
-    | true ->
-      let message = Buffer.contents message_buffer in
-      (* Buffer.clear keeps the grown storage; after an unusually large
-         message, release it instead of holding peak capacity for the
-         connection's whole life *)
-      (match String.length message > max_retained with
-      | true -> Buffer.reset message_buffer
-      | false -> Buffer.clear message_buffer);
-      Complete message)
+    reassembly.state <- Between_messages;
+    Complete (Buffer.contents parts)
 
-let open_connection ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_message_size)
-  ?(max_retained_buffer = default_max_retained_buffer) () : Transport.t Lwt.t =
+(* a negative bytes_left is a frame of 2^62 bytes or more, which ocurl's int wraps *)
+let is_message_over_cap ~max_message_size ~held ~text ~bytes_left =
+  bytes_left < 0 || bytes_left > max_message_size - held - String.length text
+
+(* takes one chunk of libcurl's write callback; the state decides which message it belongs to *)
+let add_chunk reassembly ~max_message_size ~text ~is_payload ~is_final_frame ~offset ~bytes_left =
+  let rest_of_frame = String.length text + bytes_left in
+  match is_payload, reassembly.state with
+  | false, _any_state -> Ignored
+  | true, Between_messages ->
+    (match is_message_over_cap ~max_message_size ~held:0 ~text ~bytes_left, offset, is_final_frame, bytes_left with
+    | true, _, _, _ -> Over_cap
+    | false, 0, true, 0 -> Complete text
+    | false, 0, true, _more_chunks ->
+      let frame = Bytes.create rest_of_frame in
+      Bytes.blit_string text 0 frame 0 (String.length text);
+      reassembly.state <- Filling_frame { frame; filled = String.length text };
+      Accumulating
+    | false, _, _, _ ->
+      let parts = Buffer.create rest_of_frame in
+      reassembly.state <- Growing_message parts;
+      add_to_growing_message reassembly parts ~text ~is_final_frame ~bytes_left)
+  | true, Filling_frame filling ->
+    Bytes.blit_string text 0 filling.frame filling.filled (String.length text);
+    filling.filled <- filling.filled + String.length text;
+    (match bytes_left with
+    | 0 ->
+      reassembly.state <- Between_messages;
+      (* nothing else can reach the frame, so the string never changes *)
+      Complete (Bytes.unsafe_to_string filling.frame)
+    | _more_chunks -> Accumulating)
+  | true, Growing_message parts ->
+  match is_message_over_cap ~max_message_size ~held:(Buffer.length parts) ~text ~bytes_left with
+  | false -> add_to_growing_message reassembly parts ~text ~is_final_frame ~bytes_left
+  | true ->
+    reassembly.state <- Between_messages;
+    Over_cap
+
+let open_connection ~url ?(connect_timeout = 30.) ?(max_message_size = default_max_message_size) () : Transport.t Lwt.t
+    =
   let handle = configure ~url in
   let incoming, push_incoming = Lwt_stream.create () in
-  let message_buffer = Buffer.create 8192 in
+  let reassembly = create_reassembly () in
   let closing = ref false in
   (* after close, receive drops what is queued and returns the end of the stream *)
   let is_close_called = ref false in
@@ -152,26 +197,28 @@ let open_connection ~url ?(connect_timeout = 30.) ?(max_message_size = default_m
     match !closing with
     | true -> 0 (* wrong length aborts the transfer, ending Curl_lwt.perform *)
     | false ->
-    match Buffer.length message_buffer + String.length chunk > max_message_size with
-    | true ->
-      (* the message passed the cap: abort the transfer, the stream ends *)
-      transport_failure := Some (Message_too_large max_message_size);
-      closing := true;
-      0
-    | false ->
-      (match Curl.ws_meta handle with
-      | None -> () (* not a websocket frame; nothing we can use *)
-      | Some frame ->
-        let is_payload =
-          List.mem Curl.CURLWS_TEXT frame.Curl.flags
-          || List.mem Curl.CURLWS_BINARY frame.Curl.flags
-          || List.mem Curl.CURLWS_CONT frame.Curl.flags
-        in
-        let is_final = (not (List.mem Curl.CURLWS_CONT frame.Curl.flags)) && frame.Curl.bytesleft = 0 in
-        (match accumulate ~max_retained:max_retained_buffer ~message_buffer ~chunk ~is_payload ~is_final with
-        | Complete message -> push_incoming (Some message)
-        | Ignored | Accumulating -> ()));
-      String.length chunk);
+    match Curl.ws_meta handle with
+    | None -> String.length chunk (* not a websocket frame; nothing we can use *)
+    | Some frame ->
+      let is_payload =
+        List.mem Curl.CURLWS_TEXT frame.Curl.flags
+        || List.mem Curl.CURLWS_BINARY frame.Curl.flags
+        || List.mem Curl.CURLWS_CONT frame.Curl.flags
+      in
+      let is_final_frame = not (List.mem Curl.CURLWS_CONT frame.Curl.flags) in
+      (match
+         add_chunk reassembly ~max_message_size ~text:chunk ~is_payload ~is_final_frame ~offset:frame.Curl.offset
+           ~bytes_left:frame.Curl.bytesleft
+       with
+      | Ignored | Accumulating -> String.length chunk
+      | Complete message ->
+        push_incoming (Some message);
+        String.length chunk
+      | Over_cap ->
+        (* the message passed the cap: abort the transfer, the stream ends *)
+        transport_failure := Some (Message_too_large max_message_size);
+        closing := true;
+        0));
   (* the background transfer; whenever it ends, the stream ends with None.
      The promise is kept: with an idle peer only a cancel can end it. *)
   let transfer = Curl_lwt.perform handle in
@@ -337,24 +384,29 @@ let check_libcurl (libcurl : Curl.version_info) =
 
 let check_loaded_libcurl () = Curl.version_info () |> check_libcurl
 
-let connect_after_check ~check ~url ?connect_timeout ?max_message_size ?max_retained_buffer () =
+let connect_after_check ~check ~url ?connect_timeout ?max_message_size () =
   match check () with
   | exception failure -> Lwt.fail failure
-  | () -> open_connection ~url ?connect_timeout ?max_message_size ?max_retained_buffer ()
+  | () -> open_connection ~url ?connect_timeout ?max_message_size ()
 
-let connect ~url ?connect_timeout ?max_message_size ?max_retained_buffer () =
-  connect_after_check ~check:check_loaded_libcurl ~url ?connect_timeout ?max_message_size ?max_retained_buffer ()
+let connect ~url ?connect_timeout ?max_message_size () =
+  connect_after_check ~check:check_loaded_libcurl ~url ?connect_timeout ?max_message_size ()
 
 module For_testing = struct
   let send_all = send_all
   let send_whole_frame = send_whole_frame
 
+  type nonrec reassembly = reassembly
+
   type nonrec accumulation = accumulation =
     | Ignored
     | Accumulating
     | Complete of string
+    | Over_cap
 
-  let accumulate = accumulate
+  let create_reassembly = create_reassembly
+  let add_chunk = add_chunk
+  let count_held_bytes = count_held_bytes
   let check_libcurl = check_libcurl
   let connect_after_check = connect_after_check
 end

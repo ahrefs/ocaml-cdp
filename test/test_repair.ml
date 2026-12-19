@@ -83,7 +83,7 @@ let () =
   let has_lone_surrogate raw =
     match Cdp_json.scan_before_parsing ~depth_limit:10 raw with
     | Too_deep -> failwith "these texts are shallow"
-    | Fits { has_lone_surrogate } -> has_lone_surrogate
+    | Fits { has_lone_surrogate; longest_string = _ } -> has_lone_surrogate
   in
   List.iter
     (fun raw -> assert (Bool.equal (has_lone_surrogate raw) (not (String.equal (repair raw) raw))))

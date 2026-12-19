@@ -46,19 +46,31 @@ let test_big_command () =
       Lwt.return_unit
     | _unexpected -> Alcotest.fail "expected an int")
 
+(* evaluates 'x'.repeat(incoming_length) and checks the string that comes back *)
+let check_repeated_x connection ~session ~incoming_length =
+  let%lwt returned =
+    evaluate connection ~session ~await_promise:false (Printf.sprintf "'x'.repeat(%d)" incoming_length)
+  in
+  match returned.result.value with
+  | Some (`String text) ->
+    Alcotest.(check int) "length" incoming_length (String.length text);
+    Alcotest.(check bool) "only x" true (String.for_all (fun character -> character = 'x') text);
+    Lwt.return_unit
+  | _unexpected -> Alcotest.fail "expected a string"
+
 (* arrives in dozens of socket chunks and must fit the default message cap *)
 let test_big_response () =
   with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
-    let incoming_length = (3 * 1024 * 1024) + 54321 in
-    let%lwt returned =
-      evaluate connection ~session ~await_promise:false (Printf.sprintf "'x'.repeat(%d)" incoming_length)
-    in
-    match returned.result.value with
-    | Some (`String text) ->
-      Alcotest.(check int) "length" incoming_length (String.length text);
-      Alcotest.(check bool) "only x" true (String.for_all (fun character -> character = 'x') text);
-      Lwt.return_unit
-    | _unexpected -> Alcotest.fail "expected a string")
+    check_repeated_x connection ~session ~incoming_length:((3 * 1024 * 1024) + 54321))
+
+(* 64 MiB in one message, then a small call on the same session must still get its reply *)
+let test_huge_response () =
+  with_page ~extra_args:[] (fun connection { session; target_id = _ } ->
+    let%lwt () = check_repeated_x connection ~session ~incoming_length:(64 * 1024 * 1024) in
+    let%lwt summed = evaluate connection ~session ~await_promise:false "1 + 2" in
+    match summed.result.value with
+    | Some (`Int 3) -> Lwt.return_unit
+    | _unexpected -> Alcotest.fail "expected the int 3")
 
 (* a rejected cookie fails the call; the deprecated [success] field is always true *)
 let test_cookie_roundtrip () =
@@ -146,6 +158,8 @@ let () =
            [
              Browser_helpers.define_test "a multi-megabyte command round-trips" test_big_command;
              Browser_helpers.define_test "a multi-megabyte response reassembles" test_big_response;
+             Browser_helpers.define_test "a 64 MiB response arrives whole, and the connection works after it"
+               test_huge_response;
              Browser_helpers.define_test "two concurrent multi-megabyte sends stay whole" test_two_concurrent_big_sends;
              Browser_helpers.define_test "chrome survives flooding its own stderr mid-call" test_stderr_flood;
              Browser_helpers.define_test "the high half of an emoji is repaired" test_high_half_of_emoji;

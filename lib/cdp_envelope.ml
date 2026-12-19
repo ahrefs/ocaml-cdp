@@ -104,25 +104,44 @@ let max_nesting_depth = 10_000
 
 let parse_string raw : (incoming, string) result =
   let nested_too_deeply = Error "cdp: message is nested too deeply" in
-  let read_and_classify repaired =
+  (* a lexer that reads [raw] in place, where Lexing.from_string copies it. Nothing writes to the buffer of a lexer
+     that has nothing to refill: ocamllex and Yojson only read it *)
+  let create_lexbuf_reading raw =
+    let lexbuf = Lexing.from_string "" in
+    lexbuf.lex_buffer <- Bytes.unsafe_of_string raw;
+    lexbuf.lex_buffer_len <- String.length raw;
+    lexbuf
+  in
+  (* Yojson's from_string, without its copy of the input; a fresh lexer per read keeps the line numbers of errors *)
+  let read_json (from_lexbuf : Yojson.lexer_state -> ?stream:bool -> Lexing.lexbuf -> _) ~string_buffer raw =
+    let lexer = Yojson.init_lexer ~buf:string_buffer () in
+    let lexbuf = create_lexbuf_reading raw in
+    match from_lexbuf lexer lexbuf with
+    | json -> json
+    | exception Yojson.End_of_input -> raise (Yojson.Json_error "Blank input data")
+  in
+  let read_and_classify ~longest_string repaired =
+    (* one buffer the longest string fits, for both readers: Yojson clears it before each string *)
+    let string_buffer = Buffer.create (max 256 longest_string) in
     let parsed =
-      match Yojson.Basic.from_string repaired with
+      match read_json Yojson.Basic.from_lexbuf ~string_buffer repaired with
       | json -> Ok json
       | exception Yojson.Json_error _strict_parser_rejected ->
       (* integers past OCaml's 63 bits: the tolerant parser keeps them, basic_of_safe makes them floats *)
-      match Yojson.Safe.from_string repaired with
+      match read_json Yojson.Safe.from_lexbuf ~string_buffer repaired with
       | json -> Ok (Cdp_json.basic_of_safe json)
       | exception Yojson.Json_error reason -> Error ("cdp: message is not JSON: " ^ reason)
     in
     Result.bind parsed parse
   in
   (* a small stack can still overflow below the limit; reading, checking and printing all recurse *)
-  let read_and_classify_guarded repaired =
-    match read_and_classify repaired with
+  let read_and_classify_guarded ~longest_string repaired =
+    match read_and_classify ~longest_string repaired with
     | result -> result
     | exception Stack_overflow -> nested_too_deeply
   in
   match Cdp_json.scan_before_parsing ~depth_limit:max_nesting_depth raw with
   | Too_deep -> nested_too_deeply
-  | Fits { has_lone_surrogate = false } -> read_and_classify_guarded raw
-  | Fits { has_lone_surrogate = true } -> raw |> Cdp_json.repair_all_surrogates |> read_and_classify_guarded
+  | Fits { has_lone_surrogate = false; longest_string } -> read_and_classify_guarded ~longest_string raw
+  | Fits { has_lone_surrogate = true; longest_string } ->
+    raw |> Cdp_json.repair_all_surrogates |> read_and_classify_guarded ~longest_string
