@@ -321,38 +321,97 @@ let get_refused_call_failure ~session ~reply =
   | exception failure -> Lwt.return failure
   | (_navigated : Cdp.Page.Navigate.result) -> assert false
 
+(* asserts that [promise] has already failed with Session_detached [session], e.g. a call on a forgotten session *)
+let expect_session_detached_at_once ~session promise =
+  assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail (Cdp_lwt.Connection.Session_detached session))
+
+(* forgets the sessions "<prefix>1" to "<prefix><count>", e.g. "s1" to "s4097" *)
+let forget_numbered_sessions connection ~prefix ~count =
+  List.init count (fun offset -> Printf.sprintf "%s%d" prefix (offset + 1))
+  |> List.iter (fun session_name ->
+    session_name |> Cdp.Target.Session_id.of_string |> Cdp_lwt.Connection.forget_session connection)
+
+(* a wait and calls on [session] fail at once, its on_event does nothing, and live-session still works *)
+let check_refused_session ~fake connection ~session ~live_call_id =
+  let live = Cdp.Target.Session_id.of_string "live-session" in
+  let contents_before_refused = collect_connection_contents ~fake connection in
+  expect_session_detached_at_once ~session
+    (Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event);
+  expect_session_detached_at_once ~session (Cdp_lwt.Connection.call connection ~session enable_security);
+  (* a timeout of 0 is refused before the session is looked at *)
+  (match Cdp_lwt.Connection.call connection ~session ~timeout:0. enable_security |> Lwt.state with
+  | Lwt.Fail (Invalid_argument reason) ->
+    assert (String.starts_with ~prefix:"Cdp_lwt.Connection.call Security.enable: timeout" reason)
+  | Lwt.Fail _ | Lwt.Return () | Lwt.Sleep -> assert false);
+  assert (collect_connection_contents ~fake connection = contents_before_refused);
+  let live_call = Cdp_lwt.Connection.call connection ~session:live enable_security in
+  let live_wait = Cdp_lwt.Connection.next_event connection ~session:live Cdp.Page.Load_event_fired.event in
+  let contents_with_live_work = collect_connection_contents ~fake connection in
+  assert (List.length contents_with_live_work.sent_payloads = List.length contents_before_refused.sent_payloads + 1);
+  assert (contents_with_live_work.event_waiters = contents_before_refused.event_waiters + 1);
+  assert (contents_with_live_work.sessions_with_waiters = contents_before_refused.sessions_with_waiters + 1);
+  let refused_handler_runs = ref 0 in
+  let unsubscribe_refused_handler =
+    Cdp_lwt.Connection.on_event connection ~session Cdp.Page.Load_event_fired.event (fun _fired ->
+      incr refused_handler_runs)
+  in
+  assert (collect_connection_contents ~fake connection = contents_with_live_work);
+  session
+  |> Cdp.Target.Session_id.to_string
+  |> Printf.sprintf {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"%s"}|}
+  |> fake.inject;
+  let%lwt () = settle () in
+  assert (!refused_handler_runs = 0);
+  unsubscribe_refused_handler ();
+  assert (collect_connection_contents ~fake connection = contents_with_live_work);
+  assert (live_wait |> Lwt.map ignore |> Lwt.state = Lwt.Sleep);
+  fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":2.0},"sessionId":"live-session"}|};
+  Printf.sprintf {|{"id":%d,"result":{}}|} live_call_id |> fake.inject;
+  let%lwt { Cdp.Page.Load_event_fired.timestamp } = live_wait in
+  assert (Cdp.Network.Monotonic_time.to_float timestamp = 2.0);
+  let%lwt () = live_call in
+  assert (!refused_handler_runs = 0);
+  Lwt.return_unit
+
+(* a wait and a call that a handler started on one session *)
+type started_work = {
+  started_wait : unit Lwt.t;
+  started_call : unit Lwt.t;
+}
+
 let tests =
   [
     (* first in the list: no case has paused yet, so forget_session runs outside any Lwt callback *)
     Alcotest_lwt.test_case_sync
-      "forget_session outside Lwt fails calls answered during the forget and leaves a wait registered then pending"
-      `Quick (fun () ->
+      "forget_session outside Lwt fails calls answered during the forget and refuses a wait started then" `Quick
+      (fun () ->
       let fake = make_fake () in
       let connection = Cdp_lwt.Connection.create fake.transport in
       let session = Cdp.Target.Session_id.of_string "session-s" in
       let first_call = Cdp_lwt.Connection.call connection ~session enable_security in
       let second_call = Cdp_lwt.Connection.call connection ~session enable_security in
-      let wait_registered_during_forget = ref Lwt.return_unit in
+      let wait_started_during_forget = ref Lwt.return_unit in
       let replies_injected = ref false in
-      (* the first call to fail registers a wait and injects the replies to both calls *)
-      let register_wait_and_inject_replies _call_failure =
+      (* the first call to fail starts a wait and injects the replies to both calls *)
+      let start_wait_and_inject_replies _call_failure =
         match !replies_injected with
         | true -> ()
         | false ->
           replies_injected := true;
-          wait_registered_during_forget :=
+          wait_started_during_forget :=
             Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event |> Lwt.map ignore;
           fake.inject {|{"id":1,"result":{}}|};
           fake.inject {|{"id":2,"result":{}}|}
       in
-      Lwt.on_failure first_call register_wait_and_inject_replies;
-      Lwt.on_failure second_call register_wait_and_inject_replies;
+      Lwt.on_failure first_call start_wait_and_inject_replies;
+      Lwt.on_failure second_call start_wait_and_inject_replies;
       Cdp_lwt.Connection.forget_session connection session;
-      (match Lwt.state !wait_registered_during_forget with
-      | Lwt.Sleep -> ()
+      (match Lwt.state !wait_started_during_forget with
+      | Lwt.Fail failure when failure = Cdp_lwt.Connection.Session_detached session -> ()
+      | Lwt.Sleep -> failwith "the wait started during the forget still waits"
       | Lwt.Return () -> failwith "forget_session ran inside an Lwt callback: no call's failure handler has run yet"
       | Lwt.Fail failure ->
-        Printf.sprintf "the wait registered during the forget failed with %s" (Printexc.to_string failure) |> failwith);
+        Printf.sprintf "the wait started during the forget failed with %s" (Printexc.to_string failure) |> failwith);
       assert (Lwt.state first_call = Lwt.Fail (Cdp_lwt.Connection.Session_detached session));
       assert (Lwt.state second_call = Lwt.Fail (Cdp_lwt.Connection.Session_detached session)));
     Lwt_test_helpers.define_test "out-of-order responses reach the right callers" (fun () ->
@@ -738,6 +797,171 @@ let tests =
       fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"surviving-session"}|};
       let%lwt { Cdp.Page.Load_event_fired.timestamp } = surviving_session_event in
       assert (Cdp.Network.Monotonic_time.to_float timestamp = 1.0);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a detached session refuses later waits and calls, and on_event on it does nothing"
+      (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"detached-session","targetId":"t"}}|};
+      let%lwt () = settle () in
+      let detached = Cdp.Target.Session_id.of_string "detached-session" in
+      (* the refused calls take no id, so live-session's call is id 1 *)
+      check_refused_session ~fake connection ~session:detached ~live_call_id:1);
+    Lwt_test_helpers.define_test "work started while a detach fails things is refused" (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let session = Cdp.Target.Session_id.of_string "session-s" in
+      let detached_from_target = (Cdp.Target.Detached_from_target.event [@alert "-experimental"]) in
+      let start_wait_and_call started_session =
+        {
+          started_wait =
+            Cdp_lwt.Connection.next_event connection ~session:started_session Cdp.Page.Load_event_fired.event
+            |> Lwt.map ignore;
+          started_call = Cdp_lwt.Connection.call connection ~session:started_session enable_security;
+        }
+      in
+      let in_flight_call = Cdp_lwt.Connection.call connection ~session enable_security in
+      let in_flight_wait = Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event in
+      let started_by_call_failure = ref None in
+      let started_by_wait_failure = ref None in
+      let started_by_detach_handler = ref None in
+      Lwt.on_failure in_flight_call (fun _call_failure -> started_by_call_failure := Some (start_wait_and_call session));
+      Lwt.on_failure in_flight_wait (fun _wait_failure -> started_by_wait_failure := Some (start_wait_and_call session));
+      let (_unsubscribe_detach : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection detached_from_target (fun detach ->
+          started_by_detach_handler := Some (start_wait_and_call detach.session_id))
+      in
+      fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"session-s","targetId":"t"}}|};
+      let%lwt () = settle () in
+      expect_session_detached_at_once ~session in_flight_call;
+      expect_session_detached_at_once ~session in_flight_wait;
+      let expect_refused ~handler_name started_work =
+        match started_work with
+        | None -> Printf.sprintf "the %s did not run" handler_name |> failwith
+        | Some { started_wait; started_call } ->
+          expect_session_detached_at_once ~session started_wait;
+          expect_session_detached_at_once ~session started_call
+      in
+      expect_refused ~handler_name:"in-flight call's failure handler" !started_by_call_failure;
+      expect_refused ~handler_name:"in-flight wait's failure handler" !started_by_wait_failure;
+      expect_refused ~handler_name:"detach handler" !started_by_detach_handler;
+      (* only the in-flight call went to Chrome *)
+      (match !(fake.sent) with
+      | [ in_flight_payload ] ->
+        assert (
+          Yojson.Basic.from_string in_flight_payload
+          = `Assoc [ "id", `Int 1; "method", `String "Security.enable"; "sessionId", `String "session-s" ])
+      | _unexpected -> assert false);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "a forgotten session refuses later waits and calls, also one the connection never saw"
+      (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let forgotten = Cdp.Target.Session_id.of_string "forgotten-session" in
+      let never_seen = Cdp.Target.Session_id.of_string "never-seen-session" in
+      let count_load_waiters () =
+        Cdp_lwt.Connection.For_testing.count_event_waiters connection ~event_name:Cdp.Page.Load_event_fired.event.name
+      in
+      let count_sessions_with_waiters () = Cdp_lwt.Connection.For_testing.count_sessions_with_waiters connection in
+      let count_detached_sessions () = Cdp_lwt.Connection.For_testing.count_detached_sessions connection in
+      let in_flight_call = Cdp_lwt.Connection.call connection ~session:forgotten enable_security in
+      let in_flight_wait =
+        Cdp_lwt.Connection.next_event connection ~session:forgotten Cdp.Page.Load_event_fired.event
+      in
+      let stopped_handler_runs = ref 0 in
+      let (_unsubscribe_stopped_handler : unit -> unit) =
+        Cdp_lwt.Connection.on_event connection ~session:forgotten Cdp.Page.Load_event_fired.event (fun _fired ->
+          incr stopped_handler_runs)
+      in
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 1);
+      assert (count_load_waiters () = 2);
+      assert (count_sessions_with_waiters () = 1);
+      assert (count_detached_sessions () = 0);
+      Cdp_lwt.Connection.forget_session connection forgotten;
+      expect_session_detached_at_once ~session:forgotten in_flight_wait;
+      assert (Cdp_lwt.Connection.For_testing.count_pending_calls connection = 0);
+      assert (count_load_waiters () = 0);
+      assert (count_sessions_with_waiters () = 0);
+      assert (count_detached_sessions () = 1);
+      (* one pause, nothing injected: the in-flight call has failed by the next pause *)
+      let%lwt () = settle () in
+      expect_session_detached_at_once ~session:forgotten in_flight_call;
+      (* the in-flight call took id 1 and refused calls take none, so live-session's calls are 2, then 3 *)
+      let%lwt () = check_refused_session ~fake connection ~session:forgotten ~live_call_id:2 in
+      assert (!stopped_handler_runs = 0);
+      Cdp_lwt.Connection.forget_session connection forgotten;
+      assert (count_detached_sessions () = 1);
+
+      Cdp_lwt.Connection.forget_session connection never_seen;
+      assert (count_detached_sessions () = 2);
+      let%lwt () = check_refused_session ~fake connection ~session:never_seen ~live_call_id:3 in
+      Cdp_lwt.Connection.forget_session connection never_seen;
+      assert (count_detached_sessions () = 2);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "the connection remembers the last 4,096 closed sessions" (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      (* forgets s1 to s4097 in order, so s1 is the one pushed out *)
+      forget_numbered_sessions connection ~prefix:"s" ~count:4_097;
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions connection = 4_096);
+      [ "s2"; "s4097" ]
+      |> List.iter (fun session_name ->
+        let session = Cdp.Target.Session_id.of_string session_name in
+        expect_session_detached_at_once ~session
+          (Cdp_lwt.Connection.next_event connection ~session Cdp.Page.Load_event_fired.event);
+        expect_session_detached_at_once ~session (Cdp_lwt.Connection.call connection ~session enable_security));
+      assert (!(fake.sent) = []);
+      let first_session = Cdp.Target.Session_id.of_string "s1" in
+      let first_session_wait =
+        Cdp_lwt.Connection.next_event connection ~session:first_session Cdp.Page.Load_event_fired.event
+      in
+      let first_session_call = Cdp_lwt.Connection.call connection ~session:first_session enable_security in
+      (* the refused calls took no id, so s1's call is id 1 *)
+      (match !(fake.sent) with
+      | [ first_session_payload ] ->
+        assert (
+          Yojson.Basic.from_string first_session_payload
+          = `Assoc [ "id", `Int 1; "method", `String "Security.enable"; "sessionId", `String "s1" ])
+      | _unexpected -> assert false);
+      let%lwt () = settle () in
+      assert (first_session_wait |> Lwt.map ignore |> Lwt.state = Lwt.Sleep);
+      fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"s1"}|};
+      fake.inject {|{"id":1,"result":{}}|};
+      let%lwt (_fired : Cdp.Page.Load_event_fired.params) = first_session_wait in
+      let%lwt () = first_session_call in
+
+      (* on a fresh connection, a session that detaches and is then forgotten is remembered once *)
+      let fresh_fake = make_fake () in
+      let fresh_connection = Cdp_lwt.Connection.create fresh_fake.transport in
+      fresh_fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"detached-then-forgotten"}}|};
+      let%lwt () = settle () in
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions fresh_connection = 1);
+      let detached_then_forgotten = Cdp.Target.Session_id.of_string "detached-then-forgotten" in
+      Cdp_lwt.Connection.forget_session fresh_connection detached_then_forgotten;
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions fresh_connection = 1);
+      (* 4,095 more forgotten sessions fill the 4,096 places, and detached-then-forgotten is still refused *)
+      forget_numbered_sessions fresh_connection ~prefix:"other-" ~count:4_095;
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions fresh_connection = 4_096);
+      expect_session_detached_at_once ~session:detached_then_forgotten
+        (Cdp_lwt.Connection.next_event fresh_connection ~session:detached_then_forgotten Cdp.Page.Load_event_fired.event);
+      Lwt.return_unit);
+    Lwt_test_helpers.define_test "on a closed connection, a remembered session fails with Connection_closed" (fun () ->
+      let fake = make_fake () in
+      let connection = Cdp_lwt.Connection.create fake.transport in
+      let remembered = Cdp.Target.Session_id.of_string "remembered-session" in
+      let expect_closed promise =
+        assert (promise |> Lwt.map ignore |> Lwt.state = Lwt.Fail Cdp_lwt.Connection.Connection_closed)
+      in
+      Cdp_lwt.Connection.forget_session connection remembered;
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions connection = 1);
+      fake.kill ();
+      let%lwt () = settle () in
+      expect_closed (Cdp_lwt.Connection.call connection ~session:remembered enable_security);
+      expect_closed (Cdp_lwt.Connection.next_event connection ~session:remembered Cdp.Page.Load_event_fired.event);
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions connection = 0);
+      Cdp_lwt.Connection.forget_session connection remembered;
+      Cdp_lwt.Connection.forget_session connection (Cdp.Target.Session_id.of_string "new-session");
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "on_event with a session filters to that session until unsubscribed" (fun () ->
       (* on_event ~session sees only its session's events, and only until
@@ -1131,6 +1355,13 @@ let tests =
       (* once Chrome reports the crashed tab detached, the connection forgets it *)
       fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"crashed-session"}}|};
       let%lwt () = settle () in
+      (* a later call and wait on it fail with Session_detached, not Target_crashed, and send nothing *)
+      let sent_count_before_refused = List.length !(fake.sent) in
+      expect_session_detached_at_once ~session:crashed
+        (Cdp_lwt.Connection.call connection ~session:crashed enable_security);
+      expect_session_detached_at_once ~session:crashed
+        (Cdp_lwt.Connection.next_event connection ~session:crashed Cdp.Page.Load_event_fired.event);
+      assert (List.length !(fake.sent) = sent_count_before_refused);
       assert (Cdp_lwt.Connection.For_testing.count_crashed_sessions connection = 0);
       Lwt.return_unit);
     Lwt_test_helpers.define_test "a reload subscriber's call on the reloaded tab goes out" (fun () ->
@@ -1389,12 +1620,14 @@ let tests =
       assert (contents_after_forget.crashed_sessions = 0);
       Cdp_lwt.Connection.forget_session connection forgotten;
       assert (collect_connection_contents ~fake connection = contents_after_forget);
+      let detached_before_unknown_forget = Cdp_lwt.Connection.For_testing.count_detached_sessions connection in
       Cdp_lwt.Connection.forget_session connection (Cdp.Target.Session_id.of_string "unknown-session");
       assert (collect_connection_contents ~fake connection = contents_after_forget);
+      assert (Cdp_lwt.Connection.For_testing.count_detached_sessions connection = detached_before_unknown_forget + 1);
       assert (Lwt.state (Lwt.map ignore kept_wait) = Lwt.Sleep);
       assert (Lwt.state kept_call = Lwt.Sleep);
 
-      (* a crash mark refuses calls on its session until forget_session clears it *)
+      (* a crash mark refuses calls on its session; forget_session clears it, and calls fail with Session_detached *)
       let crashed = Cdp.Target.Session_id.of_string "crashed-session" in
       fake.inject {|{"method":"Inspector.targetCrashed","params":{},"sessionId":"crashed-session"}|};
       let%lwt () = settle () in
@@ -1404,10 +1637,9 @@ let tests =
         = Lwt.Fail (Cdp_lwt.Connection.Target_crashed (Some crashed)));
       Cdp_lwt.Connection.forget_session connection crashed;
       assert (Cdp_lwt.Connection.For_testing.count_crashed_sessions connection = 0);
-      let call_after_forget = Cdp_lwt.Connection.call connection ~session:crashed enable_security in
-      assert (List.length !(fake.sent) = List.length contents_after_forget.sent_payloads + 1);
-      fake.inject {|{"id":2,"result":{}}|};
-      let%lwt () = call_after_forget in
+      expect_session_detached_at_once ~session:crashed
+        (Cdp_lwt.Connection.call connection ~session:crashed enable_security);
+      assert (List.length !(fake.sent) = List.length contents_after_forget.sent_payloads);
       fake.inject {|{"method":"Page.loadEventFired","params":{"timestamp":1.0},"sessionId":"kept-session"}|};
       fake.inject {|{"id":1,"result":{}}|};
       let%lwt (_fired : Cdp.Page.Load_event_fired.params) = kept_wait in
@@ -1419,7 +1651,7 @@ let tests =
       let connection = Cdp_lwt.Connection.create fake.transport in
       let session = Cdp.Target.Session_id.of_string "session-s" in
       (* session-s gets a handler, [drop_session] drops it, a new handler comes, then the old one unsubscribes *)
-      let check_old_unsubscribe_after_drop ~drop_session =
+      let check_old_unsubscribe_after_drop ~other_session_prefix ~drop_session =
         let old_handler_runs = ref 0 in
         let new_handler_runs = ref 0 in
         let unsubscribe_old_handler =
@@ -1427,6 +1659,8 @@ let tests =
             incr old_handler_runs)
         in
         let%lwt () = drop_session () in
+        (* forgets 4,096 sessions named "<other_session_prefix>-N", which pushes session-s out of the remembered ones *)
+        forget_numbered_sessions connection ~prefix:(other_session_prefix ^ "-") ~count:4_096;
         let unsubscribe_new_handler =
           Cdp_lwt.Connection.on_event connection ~session Cdp.Page.Load_event_fired.event (fun _fired ->
             incr new_handler_runs)
@@ -1441,11 +1675,11 @@ let tests =
         Lwt.return_unit
       in
       let%lwt () =
-        check_old_unsubscribe_after_drop ~drop_session:(fun () ->
+        check_old_unsubscribe_after_drop ~other_session_prefix:"after-detach" ~drop_session:(fun () ->
           fake.inject {|{"method":"Target.detachedFromTarget","params":{"sessionId":"session-s"}}|};
           settle ())
       in
-      check_old_unsubscribe_after_drop ~drop_session:(fun () ->
+      check_old_unsubscribe_after_drop ~other_session_prefix:"after-forget" ~drop_session:(fun () ->
         Cdp_lwt.Connection.forget_session connection session;
         Lwt.return_unit));
   ]

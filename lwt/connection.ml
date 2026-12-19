@@ -130,6 +130,14 @@ type pending_call = {
   deliver_outcome : outcome -> unit;
 }
 
+let max_detached_sessions = 4_096
+
+(* session ids that are gone, the last 4,096, e.g. "8E2C5D1A" once its tab closed or forget_session dropped it *)
+type detached_sessions = {
+  members : (string, unit) Hashtbl.t;
+  oldest_first : string Queue.t;
+}
+
 type t = {
   transport : Transport.t;
   next_id : int ref;
@@ -138,6 +146,7 @@ type t = {
   event_waiters : Event_waiters.t;
   (* sessions whose tab crashed, until Chrome reports them reloaded or detached; None is a connection made straight to a page *)
   crashed_sessions : (string option, unit) Hashtbl.t;
+  detached_sessions : detached_sessions;
   closed : unit Lwt.t;
   set_closed : unit Lwt.u;
   (* the program's on_dropped, or the default when it passed none, behind guard_hook *)
@@ -150,7 +159,10 @@ let session_of_string session = Option.map Cdp.Target.Session_id.of_string sessi
 let fail_everything connection ~failure =
   let calls = Hashtbl.fold (fun _id pending_call accumulated -> pending_call :: accumulated) connection.pending [] in
   let waiters = Event_waiters.take_all connection.event_waiters in
+  let { members; oldest_first } = connection.detached_sessions in
   Hashtbl.reset connection.pending;
+  Hashtbl.reset members;
+  Queue.clear oldest_first;
   List.iter (fun { session = _; deliver_outcome } -> deliver_outcome (Died failure)) calls;
   List.iter (fun waiter -> waiter.Event_waiters.abandon failure) waiters
 
@@ -184,8 +196,21 @@ let fail_session connection ~session ~failure =
   Event_waiters.take_session connection.event_waiters ~session
   |> List.iter (fun waiter -> waiter.Event_waiters.abandon failure)
 
-(* clears the session's crash mark and fails its calls and waiters, e.g. when Chrome reports "session-a" detached *)
+(* adds [session] unless it is already there; past 4,096, drops the oldest, e.g. the first session that detached *)
+let remember_detached_session connection ~session =
+  let { members; oldest_first } = connection.detached_sessions in
+  match Hashtbl.mem members session with
+  | true -> ()
+  | false ->
+    Hashtbl.replace members session ();
+    Queue.push session oldest_first;
+    (match Queue.length oldest_first > max_detached_sessions with
+    | false -> ()
+    | true -> Queue.pop oldest_first |> Hashtbl.remove members)
+
+(* remembers the session, then clears its crash mark, then fails its calls and waiters with Session_detached *)
 let drop_session connection ~session =
+  remember_detached_session connection ~session;
   Hashtbl.remove connection.crashed_sessions (Some session);
   fail_session connection ~session:(Some session) ~failure:(Session_detached (Cdp.Target.Session_id.of_string session))
 
@@ -318,6 +343,7 @@ let create ?on_dropped transport =
       pending = Hashtbl.create 32;
       event_waiters = Event_waiters.create ();
       crashed_sessions = Hashtbl.create 4;
+      detached_sessions = { members = Hashtbl.create 16; oldest_first = Queue.create () };
       closed;
       set_closed;
       report_dropped;
@@ -353,11 +379,18 @@ let is_closed connection =
   | Lwt.Sleep -> false
   | Lwt.Fail _never_fails -> false
 
-(* why a new call or event wait on [session] must fail at once, e.g. its tab crashed *)
+(* true when the session is gone, e.g. session "8E2C5D1A" once its tab closed; false for a live one *)
+let is_detached_session connection session_id =
+  session_id |> Cdp.Target.Session_id.to_string |> Hashtbl.mem connection.detached_sessions.members
+
+(* why a new call or event wait on [session] must fail at once, e.g. its tab closed or crashed *)
 let find_refusal connection ~session =
   match is_closed connection with
   | true -> Some Connection_closed
   | false ->
+  match session with
+  | Some session_id when is_detached_session connection session_id -> Some (Session_detached session_id)
+  | _not_detached_session ->
   match Hashtbl.mem connection.crashed_sessions (session_to_string session) with
   | true -> Some (Target_crashed session)
   | false -> None
@@ -468,7 +501,10 @@ let on_event connection ?session (event : 'params Cdp.Event.t) (handler : 'param
 (* runs the cleanup inside an Lwt callback, so failed calls' and waits' handlers run after it, as on Chrome's detach *)
 let forget_session connection session =
   let forget_started, start_forget = Lwt.wait () in
-  Lwt.on_success forget_started (fun () -> drop_session connection ~session:(Cdp.Target.Session_id.to_string session));
+  Lwt.on_success forget_started (fun () ->
+    match is_closed connection with
+    | true -> ()
+    | false -> drop_session connection ~session:(Cdp.Target.Session_id.to_string session));
   Lwt.wakeup start_forget ()
 
 let with_connection ?on_dropped transport callback =
@@ -480,6 +516,7 @@ module For_testing = struct
   let count_event_waiters connection ~event_name = Event_waiters.count_waiters connection.event_waiters ~event_name
 
   let count_crashed_sessions connection = Hashtbl.length connection.crashed_sessions
+  let count_detached_sessions connection = Hashtbl.length connection.detached_sessions.members
   let count_all_event_waiters connection = Event_waiters.count_all_waiters connection.event_waiters
   let count_sessions_with_waiters connection = Event_waiters.count_sessions_with_waiters connection.event_waiters
 end

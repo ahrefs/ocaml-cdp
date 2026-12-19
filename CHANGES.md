@@ -53,6 +53,15 @@
   before escapes are decoded. `pre_parse_scan` is not meant for users, but
   code can reach it, since the library is unwrapped. A pattern that names
   only `has_lone_surrogate` now gets warning 9; add `longest_string = _`.
+- `cdp-lwt`: a call on a session that detached or was forgotten fails at once
+  with `Session_detached` and sends nothing. Before, Chrome answered and the
+  call failed with `Protocol_error` -32001 "Session with given id not found".
+  For example, once the program closed a tab with `Target.closeTarget` and
+  Chrome reported its session detached, a `Runtime.evaluate` on that session
+  fails this way. After a crashed tab detaches, its calls fail this way too,
+  with `Session_detached`, not `Target_crashed`. The connection remembers the
+  last 4,096 sessions that detached or were forgotten. Code that matched
+  -32001 still gets it for an older session. (#55)
 
 ## Fixed
 
@@ -100,6 +109,10 @@
   right after the handshake was ignored, so the caller still got the
   transport and the code after `connect` ran. Now it fails and closes the
   same way. (#48)
+- `cdp-lwt`: `next_event` on a session that already detached or was forgotten
+  fails at once with `Session_detached`, and `on_event` on it does nothing.
+  Before, the wait never ended. As with calls (see Breaking), this covers the
+  last 4,096 such sessions; a wait on an older one waits as before. (#55)
 
 ## Added
 
@@ -110,13 +123,15 @@
   `Cdp.Inspector.Target_crashed.event` for a crashed tab. Chrome marks the
   domain experimental, so using it prints the `experimental` alert; silence it
   with `[@alert "-experimental"]`.
-- `cdp-lwt`: `Connection.forget_session connection session` drops what the
-  connection holds for `session`, as when Chrome reports it detached: its
-  in-flight calls and `next_event` waits fail with `Session_detached`, its
-  `on_event` handlers stop, and a crash mark on it is cleared. It sends
-  nothing to Chrome. Use it when the program closed the tab or detached the
-  session itself and does not want to wait for Chrome's report. A later call
-  or wait on that session is not refused. (#41)
+- `cdp-lwt`: `Connection.forget_session connection session` treats `session`
+  as closed, as when Chrome reports it detached: its in-flight calls and
+  `next_event` waits fail with `Session_detached`, its `on_event` handlers
+  stop, and a crash mark on it is cleared. It sends nothing to Chrome. Use it
+  when the program closed the tab or detached the session itself and does not
+  want to wait for Chrome's report. From then on, calls and waits on that
+  session fail at once with `Session_detached`, and `on_event` on it does
+  nothing; to stop one handler, use the unsubscribe function `on_event`
+  returns. (#41, #55)
 - `cdp-lwt`: `Connection.create` and `with_connection` take `?on_dropped`. The
   connection calls it with a `Connection.dropped` value when an `on_event`
   handler raises, when an event's params do not parse for a handler (one value
