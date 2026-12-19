@@ -19,8 +19,8 @@
     cancelled or {!check_loaded_libcurl} raises. After the transport's [close], [receive] returns the end of the stream,
     or the error the transport already died of, and drops what is still queued. *)
 
-(** One incoming message passed [max_message_size]; carries the cap in bytes. In-flight calls fail with this and the
-    connection closes. *)
+(** One incoming message passed [max_message_size], or the first chunk of a frame said the frame would; carries the
+    cap in bytes. In-flight calls fail with this and the connection closes. *)
 exception Message_too_large of int
 
 (** WebSocket transfer failed: unreachable server, refused upgrade, or a mid-session network error. [connect] fails with
@@ -46,22 +46,18 @@ val check_loaded_libcurl : unit -> unit
 (** Default cap for one incoming message: 256 MB. *)
 val default_max_message_size : int
 
-(** Default reassembly memory kept between messages: 50 MB. *)
-val default_max_retained_buffer : int
-
 (** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for
     {!Connection.create}. Fails with {!Transport_failure} when the server cannot be reached or refuses the upgrade.
     Fails with {!Unsupported_libcurl} before it opens anything when {!check_loaded_libcurl} raises. Cancelling it closes
-    the connection and fails it with [Lwt.Canceled] at once, where you cancel.
+    the connection and fails it with [Lwt.Canceled] at once, where you cancel. The transport keeps no buffer between
+    two messages.
 
     - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch}'s [ws_url].
     - [connect_timeout]: seconds to wait for the server to accept the upgrade (default 30) — a server that opens the
       socket but never answers must not hang the connect forever.
-    - [max_message_size]: cap for one incoming message.
-    - [max_retained_buffer]: reassembly memory kept between messages (default 50 MB); after delivering a message larger
-      than this, the buffer is released instead of holding peak capacity for the connection's life. *)
-val connect :
-  url:string -> ?connect_timeout:float -> ?max_message_size:int -> ?max_retained_buffer:int -> unit -> Transport.t Lwt.t
+    - [max_message_size]: cap for one incoming message, in bytes (default 256 MB). A frame that says at its first chunk
+      that it is larger fails with {!Message_too_large} there, before its bytes arrive. *)
+val connect : url:string -> ?connect_timeout:float -> ?max_message_size:int -> unit -> Transport.t Lwt.t
 
 (**/**)
 
@@ -79,22 +75,32 @@ module For_testing : sig
 
   val send_whole_frame : send_lock:Lwt_mutex.t -> (unit -> 'result Lwt.t) -> 'result Lwt.t
 
+  (** What the transport holds between two chunks of libcurl's write callback. *)
+  type reassembly
+
   type accumulation =
-    | Ignored
+    | Ignored (* not a payload chunk, e.g. a ping *)
     | Accumulating
     | Complete of string
+    | Over_cap (* the frame, or the frames of the message so far, pass max_message_size *)
 
-  val accumulate :
-    max_retained:int -> message_buffer:Buffer.t -> chunk:string -> is_payload:bool -> is_final:bool -> accumulation
+  val create_reassembly : unit -> reassembly
+
+  val add_chunk :
+    reassembly ->
+    max_message_size:int ->
+    text:string ->
+    is_payload:bool ->
+    is_final_frame:bool ->
+    offset:int ->
+    bytes_left:int ->
+    accumulation
+
+  (** Bytes the reassembly holds now: 0 between two messages. *)
+  val count_held_bytes : reassembly -> int
 
   val check_libcurl : Curl.version_info -> unit
 
   val connect_after_check :
-    check:(unit -> unit) ->
-    url:string ->
-    ?connect_timeout:float ->
-    ?max_message_size:int ->
-    ?max_retained_buffer:int ->
-    unit ->
-    Transport.t Lwt.t
+    check:(unit -> unit) -> url:string -> ?connect_timeout:float -> ?max_message_size:int -> unit -> Transport.t Lwt.t
 end

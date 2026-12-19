@@ -131,7 +131,7 @@ let () =
   let is_deeper_than_2 raw =
     match Cdp_json.scan_before_parsing ~depth_limit:2 raw with
     | Too_deep -> true
-    | Fits { has_lone_surrogate = _ } -> false
+    | Fits { has_lone_surrogate = _; longest_string = _ } -> false
   in
   assert (not (is_deeper_than_2 {|[[1]]|}));
   assert (is_deeper_than_2 {|[[[1]]]|});
@@ -148,7 +148,7 @@ let () =
   let has_lone_surrogate raw =
     match Cdp_json.scan_before_parsing ~depth_limit:10 raw with
     | Too_deep -> failwith "these texts are shallow"
-    | Fits { has_lone_surrogate } -> has_lone_surrogate
+    | Fits { has_lone_surrogate; longest_string = _ } -> has_lone_surrogate
   in
   assert (has_lone_surrogate {|["\ud83d"]|});
   assert (has_lone_surrogate {|["ok","\uDC00"]|});
@@ -163,7 +163,7 @@ let () =
   let is_deeper_than_1 raw =
     match Cdp_json.scan_before_parsing ~depth_limit:1 raw with
     | Too_deep -> true
-    | Fits { has_lone_surrogate = _ } -> false
+    | Fits { has_lone_surrogate = _; longest_string = _ } -> false
   in
   assert (not (is_deeper_than_1 {|["\ud83d\udc","[[["]|}));
   let expect_repaired ~padding ~escape =
@@ -189,5 +189,67 @@ let () =
   assert (is_nested_too_deeply (String.make 20_000 '{' ^ String.make 20_000 '}'));
   assert (is_nested_too_deeply ({|/* " */|} ^ make_nested_arrays 1_000_000));
   pass "parse_string refuses text nested deeper than the limit before parsing it"
+
+let () =
+  let find_longest_string raw =
+    match Cdp_json.scan_before_parsing ~depth_limit:10 raw with
+    | Too_deep -> failwith "these texts are shallow"
+    | Fits { has_lone_surrogate = _; longest_string } -> longest_string
+  in
+  assert (Int.equal (find_longest_string {|["","abc","ab"]|}) 3);
+  assert (Int.equal (find_longest_string {|{"long_key":"v"}|}) 8);
+  assert (Int.equal (find_longest_string {|["\u00e9"]|}) 6);
+  assert (Int.equal (find_longest_string {|["a\"b"]|}) 4);
+  assert (Int.equal (find_longest_string {|["\ud83d\ude00"]|}) 12);
+  assert (Int.equal (find_longest_string {|["\ud83d"]|}) 6);
+  assert (Int.equal (find_longest_string {|/* "a long string in a comment" */ ["ab"]|}) 2);
+  assert (Int.equal (find_longest_string "// \"a long string in a comment\"\n[\"ab\"]") 2);
+  assert (Int.equal (find_longest_string {|[""]|}) 0);
+  assert (Int.equal (find_longest_string {|[1, 2]|}) 0);
+  pass "the scan counts the longest string before decoding"
+
+let () =
+  let data_length = (8 * 1024 * 1024) + 1_000 in
+  let raw = {|{"id":1,"result":{"data":"|} ^ String.make data_length 'A' ^ {|"}}|} in
+  let allocated_before = Gc.allocated_bytes () in
+  let parse_result = Cdp.Envelope.parse_string raw in
+  let allocated = Gc.allocated_bytes () -. allocated_before in
+  (match parse_result with
+  | Ok (Response { id = 1; outcome = Ok (`Assoc [ ("data", `String data) ]); session = None }) ->
+    assert (Int.equal (String.length data) data_length)
+  | _other -> failwith "a reply with a long data string must parse");
+  assert (allocated <= float_of_int ((2 * String.length raw) + (64 * 1024)));
+  pass "a reply of 8 MiB plus 1,000 bytes allocates at most 2 times its size to parse"
+
+let () =
+  List.iter
+    (fun raw ->
+      match Cdp.Envelope.parse_string raw with
+      | Error "cdp: message is not JSON: Blank input data" -> ()
+      | _other -> failwith (Printf.sprintf "blank input %S must keep Yojson's reason" raw))
+    [ ""; "   " ];
+  pass "blank input keeps its reason"
+
+let () =
+  let every_kind_of_token =
+    String.concat ""
+      [
+        {|"plain":"text","escaped":"line\nbreak and \"quotes\"","unicode":"\u00e9 and \ud83d\ude00",|};
+        {|"integer":-42,"float":1.5e3,"yes":true,"no":false,"nothing":null,|};
+        {|"nested":{"list":[1,[2.5,{"deep":[]}],{}]},"run":"|};
+        String.make (64 * 1024) 'A';
+        {|"|};
+      ]
+  in
+  let expect_unchanged ~id raw =
+    let digest_before = Digest.string raw in
+    (match Cdp.Envelope.parse_string raw with
+    | Ok (Response { id = actual_id; outcome = Ok (`Assoc _); session = None }) -> assert (Int.equal actual_id id)
+    | _other -> failwith ("the message must parse: " ^ String.sub raw 0 40));
+    assert (Digest.equal (Digest.string raw) digest_before)
+  in
+  expect_unchanged ~id:1 ({|{"id":1,"result":{|} ^ every_kind_of_token ^ "}}");
+  expect_unchanged ~id:2 ({|{"id":2,"result":{"size":9223372036854775808,|} ^ every_kind_of_token ^ "}}");
+  pass "parse_string leaves the message unchanged"
 
 let () = print_endline "all envelope tests passed"

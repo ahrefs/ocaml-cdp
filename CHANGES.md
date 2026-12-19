@@ -8,9 +8,9 @@
   call. Make one with `Connection.create` or `with_connection`, as before.
 - `cdp-lwt`: `Chrome.t` is private: `ws_url` and `kill` are still readable, but
   only `launch` and `with_launch` make one.
-- `cdp-lwt`: `Curl_transport.send_all`, `send_whole_frame`, `accumulate` and
-  the `accumulation` type were public only for tests and moved to
-  `Curl_transport.For_testing`.
+- `cdp-lwt`: `Curl_transport.send_all`, `send_whole_frame` and the
+  `accumulation` type were public only for tests and moved to
+  `Curl_transport.For_testing`. `Curl_transport.accumulate` is gone.
 - `cdp-lwt`: `Connection`, `Chrome` and `Curl_transport` now have `.mli`
   files, so their internal helpers (for example `Connection.read_loop`,
   `Chrome.remove_tree`, `Curl_transport.configure`,
@@ -44,6 +44,15 @@
   program loaded is older than 8.13.0 or has no WebSockets. It fails at once,
   before it opens anything. A program that ran with libcurl 8.10 to 8.12 now
   stops there.
+- `cdp-lwt`: `Curl_transport.connect` no longer takes `?max_retained_buffer`,
+  and `Curl_transport.default_max_retained_buffer` is gone, because the
+  transport keeps no buffer between two messages (see Changed). A call that
+  passes `~max_retained_buffer` no longer compiles; drop the argument.
+- `cdp`: `Cdp_json.pre_parse_scan`'s `Fits` has a new field,
+  `longest_string`, the length in bytes of the message's longest string,
+  before escapes are decoded. `pre_parse_scan` is not meant for users, but
+  code can reach it, since the library is unwrapped. A pattern that names
+  only `has_lone_surrogate` now gets warning 9; add `longest_string = _`.
 
 ## Fixed
 
@@ -155,6 +164,19 @@
 - `cdp-lwt`: a connection made without `on_dropped` now writes the first drop
   of each kind and event name to stderr; `~on_dropped:ignore` keeps the old
   silence. (#42)
+- `cdp-lwt`, `cdp`: a large reply, such as a full-page screenshot, needs about
+  3 times its size in memory at its peak. Before, it needed 4 times, and 5.5
+  times for a 32 MiB reply. No connection keeps a buffer after a reply. For
+  example, a 32 MiB reply grew the process by 176 MiB at its peak and left a
+  64 MiB buffer on the connection until it closed. Now it grows the process
+  by 96 MiB and leaves nothing. A reply that arrives in one frame, as Chrome
+  sends it, is now allocated once, at its full size, instead of in a growing
+  buffer, and `Cdp.Envelope.parse_string` no longer copies the message before
+  Yojson reads it. `parse_string` keeps its signature and its results. A
+  frame larger than `max_message_size` now fails with
+  `Curl_transport.Message_too_large` at its first chunk, before the rest of
+  the frame arrives. Before, it failed once the bytes received passed the
+  cap. It is the same exception, and the connection ends the same way.
 
 ## Packaging
 
