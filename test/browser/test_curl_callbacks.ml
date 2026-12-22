@@ -5,7 +5,7 @@ type http_get_outcome = {
   http_status : int;
 }
 
-let connect_to_chrome (chrome : Cdp_lwt.Chrome.with_port) = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url ()
+let connect_to_chrome chrome = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.Port_launch.ws_url ()
 
 (* a plain Curl_lwt GET of [url] that drops the body *)
 let get_with_curl_lwt url =

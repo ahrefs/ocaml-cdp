@@ -20,9 +20,12 @@
   `Connection.create` or `with_connection` once. Closing that connection,
   with `Connection.close` or at the end of `with_connection`, ends Chrome;
   `kill` still removes the profile folder. For more than one connection to
-  one Chrome, use `launch_with_port`. A write to a Chrome that already died
-  never ends the program with SIGPIPE, and the program's SIGPIPE setting is
-  left as it is. On macOS that SIGPIPE goes to the whole process.
+  one Chrome, use `launch_with_port`. Two connections on one
+  `chrome.transport` never share Chrome's messages: the transport's `receive`
+  fails with `Invalid_argument` while another one runs, and the connection
+  whose `receive` failed is closed at once. A write to a Chrome that already
+  died never ends the program with SIGPIPE, and the program's SIGPIPE setting
+  is left as it is. On macOS that SIGPIPE goes to the whole process.
   Lwt_unix's worker threads block every signal, so a plain Lwt program is
   fine on macOS; a program that starts its own threads or domains, or uses
   Lwt_preemptive, should ignore SIGPIPE.
@@ -216,15 +219,17 @@
   `Fatal error: exception Cdp_lwt.Curl_transport.Unsupported_libcurl: cdp-lwt needs libcurl 8.13.0 or newer, built with WebSockets. The loaded libcurl is 7.88.1, without WebSockets.`
 - `cdp-lwt`: `Chrome.launch_with_port` and `with_launch_with_port` start
   Chrome with a DevTools port, as `launch` and `with_launch` did before, with
-  the arguments they had, `?port` included. They give a `Chrome.with_port`,
-  `{ ws_url; kill }`, private like `Chrome.t`; connect to `ws_url` with
-  `Curl_transport.connect`. Use them for a second client, a DevTools
-  frontend, or more than one connection to one Chrome.
+  the arguments they had, `?port` included. They give a
+  `Chrome.Port_launch.t`, `{ ws_url; kill }`, private like `Chrome.t`;
+  connect to `ws_url` with `Curl_transport.connect`. Use them for a second
+  client, a DevTools frontend, or more than one connection to one Chrome.
 - `cdp-lwt`: `launch` and `with_launch` take `?max_message_size`, the cap on
-  one message from Chrome in bytes, 256 MiB by default, the same as
-  `Curl_transport.default_max_message_size`. A message over it fails the
-  waiting calls with `Transport.Message_too_large`, and the connection ends.
-  Chrome runs on until `kill` or `Connection.close`.
+  one message from Chrome in bytes, 256 MiB by default. A message over it
+  fails the waiting calls with `Transport.Message_too_large`, and the
+  connection ends. Chrome runs on until `kill` or `Connection.close`.
+- `cdp-lwt`: `Transport.default_max_message_size`, 256 MiB, the default cap
+  of both transports. `Curl_transport.default_max_message_size` has the same
+  value.
 
 ## Changed
 

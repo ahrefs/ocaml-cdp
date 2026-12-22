@@ -594,6 +594,40 @@ let message_turn_tests =
       Lwt.return_unit);
   ]
 
+let one_connection_tests =
+  [
+    Lwt_test_helpers.define_test
+      "a second connection on the transport closes at once, its receive fails with Invalid_argument, and the first \
+       still gets the event" (fun () ->
+      with_pipes ~max_message_size:one_mib (fun pipes ->
+        (* the first connection's receive now waits on the read *)
+        let first_connection = Cdp_lwt.Connection.create pipes.transport in
+        let second_receive_failures = ref [] in
+        let receive () =
+          try%lwt pipes.transport.receive ()
+          with failure ->
+            second_receive_failures := failure :: !second_receive_failures;
+            Lwt.fail failure
+        in
+        let second_connection = Cdp_lwt.Connection.create { pipes.transport with receive } in
+        (match !second_receive_failures with
+        | [ Invalid_argument _text ] -> ()
+        | failures ->
+          Alcotest.failf "the second connection's receive failed with [%s], not with one Invalid_argument"
+            (failures |> List.map Printexc.to_string |> String.concat "; "));
+        (match Lwt.state (Cdp_lwt.Connection.closed second_connection) with
+        | Lwt.Return () -> ()
+        | Lwt.Sleep | Lwt.Fail _ -> Alcotest.fail "the second connection is still open");
+        (match Lwt.state (Cdp_lwt.Connection.call second_connection Cdp.Browser.Get_version.command) with
+        | Lwt.Fail Cdp_lwt.Connection.Connection_closed -> ()
+        | Lwt.Return _ | Lwt.Sleep | Lwt.Fail _ ->
+          Alcotest.fail "a call on the second connection did not fail at once with Connection_closed");
+        let waiting = Cdp_lwt.Connection.next_event first_connection Cdp.Page.Load_event_fired.event in
+        write_at_once pipes.reply_writer first_load_event;
+        let%lwt (_params : Cdp.Page.Load_event_fired.params) = waiting in
+        Lwt.return_unit));
+  ]
+
 (* the reply to the connection's first call, whose id is 1 *)
 let get_version_reply =
   {|{"id":1,"result":{"protocolVersion":"1.3","product":"HeadlessChrome","revision":"r","userAgent":"u","jsVersion":"j"}}|}
@@ -620,7 +654,7 @@ let full_pipe_tests =
     Lwt_test_helpers.define_test
       "250,000 events, then the reply, all readable at once: a call with a 40 ms timeout gets Call_timeout, and a 40 \
        ms timer fires near its time" (fun () ->
-      let events = String.concat "" (List.init 250_000 (fun (_index : int) -> first_load_event)) in
+      let events = List.init 250_000 (fun (_index : int) -> first_load_event) |> String.concat "" in
       with_temp_file (events ^ get_version_reply) (fun path ->
         (* a read from a file never waits, as a read from a pipe that Chrome keeps full *)
         let reply_file = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
@@ -667,4 +701,5 @@ let () =
          "SIGPIPE", sigpipe_tests;
          "a message already read", message_turn_tests;
          "a pipe that stays full", full_pipe_tests;
+         "one connection", one_connection_tests;
        ])

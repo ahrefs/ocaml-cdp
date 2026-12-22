@@ -1,7 +1,7 @@
 (* Connecting and closing: bad servers fail connect typed, and a closed or dead transport fails fast. *)
 
 let connect_with_message_cap ~max_message_size chrome =
-  Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.ws_url ~max_message_size ()
+  Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.Port_launch.ws_url ~max_message_size ()
 
 (* a reply over the cap fails the call typed and closes the connection *)
 let fail_on_capped_reply connection =

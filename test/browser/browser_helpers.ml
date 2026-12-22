@@ -84,10 +84,26 @@ let read_proc_command_line pid =
     |> Option.some
 
 (* a running process and its arguments joined with spaces *)
-type process = {
-  pid : int;
-  command_line : string;
-}
+module Process = struct
+  type t = {
+    pid : int;
+    command_line : string;
+  }
+
+  (* { pid = 123; command_line = "/path/to/chrome --headless" } for the ps line "  123 /path/to/chrome --headless" *)
+  let of_ps_line line =
+    let pid_and_command_line = String.trim line in
+    match String.index_opt pid_and_command_line ' ' with
+    | None -> None
+    | Some space ->
+      String.sub pid_and_command_line 0 space
+      |> int_of_string_opt
+      |> Option.map (fun pid ->
+        let command_line =
+          String.sub pid_and_command_line (space + 1) (String.length pid_and_command_line - space - 1) |> String.trim
+        in
+        { pid; command_line })
+end
 
 (* the running processes on Linux whose command line [keep] accepts *)
 let list_processes_from_proc ~keep =
@@ -106,31 +122,17 @@ let list_processes_from_proc ~keep =
     | Some command_line ->
     match keep command_line with
     | false -> None
-    | true -> Some { pid = int_of_string pid; command_line })
-
-(* { pid = 123; command_line = "/path/to/chrome --headless" } for the ps line "  123 /path/to/chrome --headless" *)
-let parse_ps_line line =
-  let pid_and_command_line = String.trim line in
-  match String.index_opt pid_and_command_line ' ' with
-  | None -> None
-  | Some space ->
-    String.sub pid_and_command_line 0 space
-    |> int_of_string_opt
-    |> Option.map (fun pid ->
-      let command_line =
-        String.sub pid_and_command_line (space + 1) (String.length pid_and_command_line - space - 1) |> String.trim
-      in
-      { pid; command_line })
+    | true -> Some { Process.pid = int_of_string pid; command_line })
 
 (* the running processes whose command line [keep] accepts, from ps, where there is no /proc, e.g. macOS *)
 let list_processes_from_ps ~keep =
-  (* ww: no width limit, macOS cuts piped lines at 80 columns otherwise; pid= and args= print no header *)
+  (* ww: no width limit, macOS truncates piped lines at 80 columns otherwise; pid= and args= print no header *)
   let output = Unix.open_process_in "ps -axww -o pid= -o args=" in
   let rec collect found =
     match input_line output with
     | exception End_of_file -> found
     | line ->
-    match parse_ps_line line with
+    match Process.of_ps_line line with
     | None -> collect found
     | Some process ->
     match keep process.command_line with
@@ -151,9 +153,10 @@ let find_chrome_processes () =
   | false -> list_processes_from_ps ~keep:is_chrome_command_line
   | true -> list_processes_from_proc ~keep:is_chrome_command_line
 
-let find_chrome_command_lines () = find_chrome_processes () |> List.map (fun { pid = _; command_line } -> command_line)
+let find_chrome_command_lines () =
+  find_chrome_processes () |> List.map (fun { Process.pid = _; command_line } -> command_line)
 
-let find_chrome_pids () = find_chrome_processes () |> List.map (fun { pid; command_line = _ } -> pid)
+let find_chrome_pids () = find_chrome_processes () |> List.map (fun { Process.pid; command_line = _ } -> pid)
 
 (* "A0E2" for "0100007F:A0E2", "9222" for "n[::1]:9222" *)
 let get_text_after_last_colon text =
@@ -247,8 +250,8 @@ let evaluate connection ~session ~await_promise expression =
     (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression ~await_promise ()))
 
 (* "127.0.0.1:41234" for ws_url "ws://127.0.0.1:41234/devtools/browser/<id>"; fails the test when ws_url is not ws:// *)
-let get_devtools_authority (chrome : Cdp_lwt.Chrome.with_port) =
-  match String.split_on_char '/' chrome.ws_url with
+let get_devtools_authority chrome =
+  match String.split_on_char '/' chrome.Cdp_lwt.Chrome.Port_launch.ws_url with
   | "ws:" :: "" :: authority :: _path_parts -> authority
   | _other_parts -> Alcotest.failf "not a ws:// url: %s" chrome.ws_url
 
@@ -264,7 +267,7 @@ let with_connection ~transport_kind ~extra_args scenario =
       Cdp_lwt.Connection.with_connection chrome.Cdp_lwt.Chrome.transport scenario)
   | Websocket ->
     Cdp_lwt.Chrome.with_launch_with_port ~extra_args (fun chrome ->
-      let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.ws_url () in
+      let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.Port_launch.ws_url () in
       Cdp_lwt.Connection.with_connection transport scenario)
 
 type page = {

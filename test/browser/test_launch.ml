@@ -11,9 +11,6 @@ type launch_kind = {
   start_launch : executable:string -> timeout:float -> extra_args:string list -> unit Lwt.t;
 }
 
-(* names only the kill field, with no type, and is applied to what launch gives: it compiles only if that is Chrome.t *)
-let stop_chrome chrome = chrome.Cdp_lwt.Chrome.kill ()
-
 let launch_kinds =
   [
     {
@@ -21,7 +18,7 @@ let launch_kinds =
       start_launch =
         (fun ~executable ~timeout ~extra_args ->
           let%lwt chrome = Cdp_lwt.Chrome.launch ~executable ~timeout ~extra_args () in
-          stop_chrome chrome);
+          chrome.kill ());
     };
     {
       launch_name = "launch_with_port";
@@ -307,7 +304,7 @@ let test_cap_below_first_reply () =
 let test_kill_after_cancelled_close () =
   let dirs_before = count_profile_dirs () in
   let%lwt chrome = Cdp_lwt.Chrome.launch () in
-  let killing = stop_chrome chrome in
+  let killing = chrome.kill () in
   Lwt_unix.cancel_jobs ();
   let%lwt () =
     match%lwt killing with

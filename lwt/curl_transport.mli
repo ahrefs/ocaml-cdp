@@ -45,7 +45,7 @@ exception
     {!connect} calls it first. Call it at boot to fail before the program connects. *)
 val check_loaded_libcurl : unit -> unit
 
-(** Default cap for one incoming message: 256 MiB. *)
+(** Default cap for one incoming message: 256 MiB, the same as [Transport.default_max_message_size]. *)
 val default_max_message_size : int
 
 (** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for

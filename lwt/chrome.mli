@@ -1,20 +1,23 @@
 (** Launching a local Chrome: {!launch} talks to it over a pipe, {!launch_with_port} opens a DevTools port. *)
 
-(** A Chrome that {!launch_with_port} started, with a DevTools port. [ws_url] is the DevTools WebSocket address to
-    connect a transport to; [kill] stops Chrome (SIGTERM, SIGKILL after 2s), then kills any helper process still using
-    its profile, then removes the temporary profile directory, retried briefly. Calling [kill] again waits for the first
-    call instead of stopping twice, and a child the program forks never stops its parent's Chrome. Chrome stays in the
-    program's process group, so Ctrl-C reaches it as usual; a Chrome still running when the program exits normally is
-    killed then. Crash dumps go into the profile, unless the program set [BREAKPAD_DUMP_LOCATION]. *)
-type with_port = private {
-  ws_url : string;
-  kill : unit -> unit Lwt.t;
-}
+module Port_launch : sig
+  (** A Chrome that {!launch_with_port} started, with a DevTools port. [ws_url] is the DevTools WebSocket address to
+      connect a transport to; [kill] stops Chrome (SIGTERM, SIGKILL after 2s), then kills any helper process still
+      using its profile, then removes the temporary profile directory, retried briefly. Calling [kill] again waits for
+      the first call instead of stopping twice, and a child the program forks never stops its parent's Chrome. Chrome
+      stays in the program's process group, so Ctrl-C reaches it as usual; a Chrome still running when the program
+      exits normally is killed then. Crash dumps go into the profile, unless the program set [BREAKPAD_DUMP_LOCATION].
+  *)
+  type t = private {
+    ws_url : string;
+    kill : unit -> unit Lwt.t;
+  }
+end
 
 (** A Chrome that {!launch} started, talking over a pipe. [transport] carries one connection: pass it to
     [Connection.create] or [Connection.with_connection] once. Closing that connection ends Chrome, unless a child that
     the program forked after the launch still holds the pipe; [kill] still removes the profile. [kill] closes the pipe,
-    then stops Chrome and removes its profile as {!with_port}'s [kill] does. After the connection ends, for example
+    then stops Chrome and removes its profile as {!Port_launch.t}'s [kill] does. After the connection ends, for example
     when Chrome exited and [Connection.closed] resolved, still call [kill], which closes the pipe's fds and removes the
     profile; [Connection.close] closes the fds only.
 
@@ -102,7 +105,7 @@ val launch_with_port :
   ?port:int ->
   ?extra_args:string list ->
   unit ->
-  with_port Lwt.t
+  Port_launch.t Lwt.t
 
 (** [with_launch_with_port f] launches like {!launch_with_port}, runs [f], and always kills the Chrome, also when [f]
     raises. *)
@@ -113,7 +116,7 @@ val with_launch_with_port :
   ?timeout:float ->
   ?port:int ->
   ?extra_args:string list ->
-  (with_port -> 'result Lwt.t) ->
+  (Port_launch.t -> 'result Lwt.t) ->
   'result Lwt.t
 
 (**/**)

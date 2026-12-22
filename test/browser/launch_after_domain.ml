@@ -41,7 +41,7 @@ let () =
   in
   Unix.mkdir temp_dir 0o700;
   Filename.set_temp_dir_name temp_dir;
-  Domain.join (Domain.spawn ignore);
+  Domain.spawn ignore |> Domain.join;
   match Lwt_main.run (launch_both ()) with
   | exception failure -> fail_check ("a launch failed: " ^ Printexc.to_string failure)
   | { pipe_product; port_product } ->
@@ -49,7 +49,7 @@ let () =
     check_product ~launch_name:"launch_with_port" port_product;
     (match count_profile_dirs temp_dir with
     | 0 -> ()
-    | left -> fail_check (Printf.sprintf "%d cdp-chrome-* dirs left in %s" left temp_dir));
+    | profile_dirs_left -> fail_check (Printf.sprintf "%d cdp-chrome-* dirs left in %s" profile_dirs_left temp_dir));
     (match Sys.rmdir temp_dir with
     | () -> ()
     | exception Sys_error _not_empty -> ());

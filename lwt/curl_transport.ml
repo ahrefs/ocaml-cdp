@@ -1,6 +1,6 @@
 (* frames arrive in the write callback and are reassembled; Curl.ws_send sends *)
 
-let default_max_message_size = 256 * 1024 * 1024
+let default_max_message_size = Transport.default_max_message_size
 
 exception Message_too_large = Transport.Message_too_large
 
