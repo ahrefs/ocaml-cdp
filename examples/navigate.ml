@@ -7,9 +7,7 @@ let () =
   Lwt_main.run
     begin
       let%lwt chrome = Cdp_lwt.Chrome.launch () in
-      Printf.printf "chrome is listening on %s\n%!" chrome.ws_url;
-      let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
-      let connection = Cdp_lwt.Connection.create transport in
+      let connection = Cdp_lwt.Connection.create chrome.transport in
       let call ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:10.0 command in
       (* a fresh page target, attached as a flat session *)
       let%lwt created =

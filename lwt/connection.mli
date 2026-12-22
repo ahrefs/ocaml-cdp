@@ -16,7 +16,7 @@ exception Protocol_error of protocol_error
 exception Malformed_reply of Cdp.Envelope.malformed_response
 
 (** The transport closed; in-flight calls and event waits fail with this. A transport that died with its own error (like
-    [Curl_transport.Message_too_large]) delivers that error instead. *)
+    [Transport.Message_too_large]) delivers that error instead. *)
 exception Connection_closed
 
 (** [call ~timeout] gave up waiting; carries the command name. *)
@@ -115,7 +115,7 @@ val call : t -> ?session:Cdp.Target.Session_id.t -> ?timeout:float -> 'result Cd
     already crashed, or the session already detached or was forgotten. An event that reaches this wait resolves it
     before any on_event handler runs, so a handler cancelling the wait on that event does not stop it. Code that hands
     the event off through its own [Lwt_stream], [Lwt_mvar] or [Lwt_mutex] before it waits again can miss the next event
-    when both came in one read from the socket, so start the next wait first. *)
+    when both came in one read from Chrome, so start the next wait first. *)
 val next_event : t -> ?session:Cdp.Target.Session_id.t -> 'params Cdp.Event.t -> 'params Lwt.t
 
 (** A persistent subscription: [handler] runs on every matching event until the returned unsubscribe function is called,

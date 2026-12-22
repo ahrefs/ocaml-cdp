@@ -70,6 +70,26 @@
  (action
   (run ./test_curl_callbacks.exe)))
 
+; OCaml 5 only: a launch after Domain.spawn, with plain checks that exit 1
+
+(executable
+ (name launch_after_domain)
+ (modules launch_after_domain)
+ (enabled_if
+  (>= %{ocaml_version} 5.0))
+ (libraries cdp cdp_lwt lwt lwt.unix)
+ (preprocess
+  (pps lwt_ppx)))
+
+(rule
+ (alias browser)
+ (package cdp-lwt)
+ (locks chrome)
+ (enabled_if
+  (>= %{ocaml_version} 5.0))
+ (action
+  (run ./launch_after_domain.exe)))
+
 (executable
  (name fetch_headless_shell)
  (modules fetch_headless_shell)

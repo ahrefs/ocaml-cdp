@@ -2,7 +2,7 @@
 
 let default_max_message_size = 256 * 1024 * 1024
 
-exception Message_too_large of int
+exception Message_too_large = Transport.Message_too_large
 
 exception
   Transport_failure of {
@@ -22,7 +22,6 @@ let format_libcurl_number (major, minor, patch) = Printf.sprintf "%d.%d.%d" majo
 
 let () =
   Printexc.register_printer (function
-    | Message_too_large cap -> Some (Printf.sprintf "Cdp_lwt.Curl_transport.Message_too_large: cap %d bytes" cap)
     | Transport_failure { code = _; message } -> Some ("Cdp_lwt.Curl_transport.Transport_failure: " ^ message)
     | Unsupported_libcurl { version; has_websockets } ->
       let websockets_word =

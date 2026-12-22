@@ -1,4 +1,5 @@
-(** The production transport: a libcurl WebSocket driven through Curl_lwt.
+(** The WebSocket transport, for a Chrome the program attaches to or one that {!Chrome.launch_with_port} started: a
+    libcurl WebSocket driven through Curl_lwt.
 
     The program gets each message, the end of the stream and the outcome of {!connect} outside libcurl's callbacks. So
     code that runs on any of them can start another {!connect} or a Curl_lwt request: for example, an
@@ -20,7 +21,8 @@
     or the error the transport already died of, and drops what is still queued. *)
 
 (** One incoming message passed [max_message_size], or the first chunk of a frame said the frame would; carries the
-    cap in bytes. In-flight calls fail with this and the connection closes. *)
+    cap in bytes. In-flight calls fail with this and the connection closes. The same exception as
+    [Transport.Message_too_large]. *)
 exception Message_too_large of int
 
 (** WebSocket transfer failed: unreachable server, refused upgrade, or a mid-session network error. [connect] fails with
@@ -40,10 +42,10 @@ exception
   }
 
 (** Raises {!Unsupported_libcurl} when the libcurl the program loaded is older than 8.13.0 or has no WebSockets.
-    {!connect} calls it first. Call it at boot to fail before the program launches Chrome. *)
+    {!connect} calls it first. Call it at boot to fail before the program connects. *)
 val check_loaded_libcurl : unit -> unit
 
-(** Default cap for one incoming message: 256 MB. *)
+(** Default cap for one incoming message: 256 MiB. *)
 val default_max_message_size : int
 
 (** [connect ~url ()] opens a WebSocket, waits for the server to accept the upgrade, and returns the transport for
@@ -52,10 +54,10 @@ val default_max_message_size : int
     the connection and fails it with [Lwt.Canceled] at once, where you cancel. The transport keeps no buffer between
     two messages.
 
-    - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch}'s [ws_url].
+    - [url]: a [ws://] DevTools address, e.g. {!Chrome.launch_with_port}'s [ws_url].
     - [connect_timeout]: seconds to wait for the server to accept the upgrade (default 30) — a server that opens the
       socket but never answers must not hang the connect forever.
-    - [max_message_size]: cap for one incoming message, in bytes (default 256 MB). A frame that says at its first chunk
+    - [max_message_size]: cap for one incoming message, in bytes (default 256 MiB). A frame that says at its first chunk
       that it is larger fails with {!Message_too_large} there, before its bytes arrive. *)
 val connect : url:string -> ?connect_timeout:float -> ?max_message_size:int -> unit -> Transport.t Lwt.t
 

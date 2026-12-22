@@ -2,7 +2,8 @@
 
 OCaml client for the [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)
 (CDP): typed protocol modules generated from the official protocol JSON, plus
-an Lwt connection over libcurl WebSockets.
+an Lwt connection over a pipe to a Chrome it launches, or over a libcurl
+WebSocket to one it attaches to.
 
 **Status: 0.1.0.** `cdp` and `cdp-gen` are on opam; `cdp-lwt` builds from
 source for now (see below). The full stack works end to end against a real
@@ -13,7 +14,7 @@ Chrome (see the demo below); the API may still change.
 | Package | What it is |
 |---|---|
 | `cdp` | Typed protocol domains: records, enums, commands, events, with JSON codecs |
-| `cdp-lwt` | The connection: WebSocket transport, typed `call` and `next_event` |
+| `cdp-lwt` | The connection: typed `call` and `next_event`, over a pipe to a launched Chrome and over a WebSocket to an attached one |
 | `cdp-gen` | The generator CLI: protocol JSON in, OCaml out |
 
 `cdp` ships 15 domains: Browser, DOM, Debugger, Emulation, Fetch, IO, Input,
@@ -45,11 +46,13 @@ The `opam pin` line gives all three packages the same `dev` version — without
 it, opam picks the released `0.1.0` for `cdp` but `dev` for `cdp-lwt`, and
 `cdp-lwt`'s exact-version dependency on `cdp` cannot be solved.
 
-Your system libcurl must be 8.13.0 or newer and built with WebSocket support.
+For the WebSocket to a Chrome you attach to, or to one that
+`Chrome.launch_with_port` started, your system libcurl must be 8.13.0 or newer
+and built with WebSocket support.
 `Curl_transport.connect` checks the libcurl the program loads and fails with
 `Unsupported_libcurl` when it is older or has no WebSockets.
 `Curl_transport.check_loaded_libcurl ()` does the same check, so a program can
-call it at startup and fail before it launches Chrome. Chrome-launching code
+call it at startup and fail before it connects. Chrome-launching code
 and examples need a Chrome:
 by default the executable is `google-chrome` from `PATH`; set the
 `CDP_CHROME` environment variable (or pass `~executable` to `Chrome.launch`)
@@ -63,8 +66,7 @@ on macOS.
 
 ```ocaml
 let%lwt chrome = Cdp_lwt.Chrome.launch () in
-let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
-let connection = Cdp_lwt.Connection.create transport in
+let connection = Cdp_lwt.Connection.create chrome.transport in
 let call ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:10.0 command in
 
 let%lwt created = call (Cdp.Target.Create_target.command (Cdp.Target.Create_target.make_params ~url:"about:blank" ())) in
@@ -108,7 +110,8 @@ All examples live in [examples/](examples/) and run against a real Chrome:
 `navigate`, `render`, and `screenshot` launch their own headless Chrome.
 `attach` connects to an existing one: start Chrome with
 `--remote-debugging-port=<port>`, read `webSocketDebuggerUrl` from
-`http://127.0.0.1:<port>/json/version`, and pass it as `WS=`.
+`http://127.0.0.1:<port>/json/version`, and pass it as `WS=`. Or use
+`Chrome.launch_with_port`, whose `ws_url` is that address.
 
 `Chrome.launch` keeps Chrome's sandbox on — it is the isolation layer between
 web pages and your machine. In environments where the sandbox cannot start

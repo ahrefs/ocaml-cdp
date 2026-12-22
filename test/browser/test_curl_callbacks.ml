@@ -5,7 +5,7 @@ type http_get_outcome = {
   http_status : int;
 }
 
-let connect_to_chrome (chrome : Cdp_lwt.Chrome.t) = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url ()
+let connect_to_chrome (chrome : Cdp_lwt.Chrome.with_port) = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url ()
 
 (* a plain Curl_lwt GET of [url] that drops the body *)
 let get_with_curl_lwt url =
@@ -18,7 +18,7 @@ let get_with_curl_lwt url =
   Lwt.return { curl_code; http_status }
 
 let test_two_connects () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt first_transport = connect_to_chrome chrome in
     Lwt.finalize
       (fun () ->
@@ -27,7 +27,7 @@ let test_two_connects () =
       (fun () -> first_transport.Cdp_lwt.Transport.close ()))
 
 let test_connect_after_a_reply () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = connect_to_chrome chrome in
     Cdp_lwt.Connection.with_connection transport (fun connection ->
       let%lwt (_version : Cdp.Browser.Get_version.result) =
@@ -38,7 +38,7 @@ let test_connect_after_a_reply () =
 
 (* Curl_lwt.perform raises at once when it fails, so Lwt.catch turns that into the GET's failed promise *)
 let test_http_get_from_handler () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = connect_to_chrome chrome in
     Cdp_lwt.Connection.with_connection transport (fun connection ->
       let version_url = "http://" ^ Browser_helpers.get_devtools_authority chrome ^ "/json/version" in
@@ -141,7 +141,7 @@ let describe_stream_endings items =
 
 let test_messages_before_the_close () =
   let received_newest_first = ref [] in
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = connect_to_chrome chrome in
     Cdp_lwt.Connection.with_connection (record_received_items ~received_newest_first transport) (fun connection ->
       let%lwt { Browser_helpers.session; target_id = _ } = Browser_helpers.open_page connection in
@@ -300,7 +300,7 @@ let run_frozen_send_child mode =
   in
   Lwt.dont_wait print_ticks (fun _tick_failure -> ());
   Lwt_main.run
-    (Cdp_lwt.Chrome.with_launch ~extra_args:[ marker ] (fun chrome ->
+    (Cdp_lwt.Chrome.with_launch_with_port ~extra_args:[ marker ] (fun chrome ->
        let%lwt transport = connect_to_chrome chrome in
        Cdp_lwt.Connection.with_connection transport (fun connection ->
          let%lwt { Browser_helpers.session; target_id = _ } = Browser_helpers.open_page connection in
@@ -501,15 +501,22 @@ module Turn_recorder = struct
     }
 
   (* runs [scenario] on a new page of a new Chrome, with each message the connection receives recorded with its turn *)
-  let with_page scenario =
+  let with_page ~transport_kind scenario =
     with_loop_turn_counter (fun current_turn ->
       let messages_newest_first = ref [] in
-      Cdp_lwt.Chrome.with_launch (fun chrome ->
-        let%lwt transport = connect_to_chrome chrome in
+      let run_on_transport transport =
         Cdp_lwt.Connection.with_connection (record_messages ~messages_newest_first ~current_turn transport)
           (fun connection ->
           let%lwt page = Browser_helpers.open_page connection in
-          scenario ~messages_newest_first connection page)))
+          scenario ~messages_newest_first connection page)
+      in
+      match transport_kind with
+      | Browser_helpers.Pipe ->
+        Cdp_lwt.Chrome.with_launch (fun chrome -> run_on_transport chrome.Cdp_lwt.Chrome.transport)
+      | Browser_helpers.Websocket ->
+        Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
+          let%lwt transport = connect_to_chrome chrome in
+          run_on_transport transport))
 
   (* the loop turn of the newest message [is_wanted] accepts, e.g. of the newest reply for [Wire_message.is_response] *)
   let find_newest_turn ~is_wanted messages_newest_first =
@@ -567,7 +574,8 @@ let run_wait_round connection ~session ~messages_newest_first round =
   Round_delivery.compare_turns event_turn reply_turn |> Lwt.return
 
 let test_wait_started_before_the_trigger () =
-  Turn_recorder.with_page (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
+  Turn_recorder.with_page ~transport_kind:Browser_helpers.Websocket
+    (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
     let%lwt () = Browser_helpers.call connection ~session Cdp.Runtime.Enable.command in
     let%lwt deliveries =
       List.init wait_round_count (fun index -> index + 1)
@@ -585,7 +593,7 @@ type burst_close_state =
 
 let test_close_during_a_burst () =
   Turn_recorder.with_loop_turn_counter (fun current_turn ->
-    Cdp_lwt.Chrome.with_launch (fun chrome ->
+    Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
       let%lwt transport = connect_to_chrome chrome in
       Cdp_lwt.Connection.with_connection transport (fun connection ->
         let%lwt { Browser_helpers.session; target_id = _ } = Browser_helpers.open_page connection in
@@ -784,7 +792,7 @@ let rec check_cancel_during_pause watch transport ~ids ~reasons_newest_first =
 
 let test_cancelled_receive () =
   with_pause_watch (fun watch ->
-    Cdp_lwt.Chrome.with_launch (fun chrome ->
+    Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
       let%lwt transport = connect_to_chrome chrome in
       Lwt.finalize
         (fun () ->
@@ -802,7 +810,7 @@ let describe_connect_result attempt =
 (* during the handshake connect takes no pause, so the first other pause is the one right after the handshake *)
 let test_cancelled_connect () =
   with_pause_watch (fun watch ->
-    Cdp_lwt.Chrome.with_launch (fun chrome ->
+    Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
       let has_chained_code_run = ref false in
       watch.has_other_pause <- false;
       let attempt = connect_to_chrome chrome in
@@ -902,8 +910,9 @@ let run_two_waits_round connection ~session ~messages_newest_first round =
       events_delivery = Round_delivery.compare_turns (find_value_turn first_value) (find_value_turn second_value);
     }
 
-let test_second_wait_after_the_first_event () =
-  Turn_recorder.with_page (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
+let test_second_wait_after_the_first_event ~transport_kind () =
+  Turn_recorder.with_page ~transport_kind
+    (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
     let%lwt () = Browser_helpers.call connection ~session Cdp.Runtime.Enable.command in
     let%lwt rounds =
       List.init two_waits_round_count (fun index -> index + 1)
@@ -968,8 +977,9 @@ let run_listen_round connection ~session ~messages_newest_first ~handled_texts_n
   Lwt.return
     { round; is_event_handled_at_return; event_and_reply_delivery = Round_delivery.compare_turns event_turn reply_turn }
 
-let test_event_before_the_reply () =
-  Turn_recorder.with_page (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
+let test_event_before_the_reply ~transport_kind () =
+  Turn_recorder.with_page ~transport_kind
+    (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
     let%lwt () = Browser_helpers.call connection ~session Cdp.Runtime.Enable.command in
     let handled_texts_newest_first = ref [] in
     let _unsubscribe =
@@ -1192,7 +1202,8 @@ module Detach_tally = struct
 end
 
 let test_messages_before_a_detach () =
-  Turn_recorder.with_page (fun ~messages_newest_first connection { Browser_helpers.session = _; target_id } ->
+  Turn_recorder.with_page ~transport_kind:Browser_helpers.Websocket
+    (fun ~messages_newest_first connection { Browser_helpers.session = _; target_id } ->
     let%lwt runs =
       List.init detach_run_count Fun.id
       |> Lwt_list.map_s (run_detach_round connection ~target_id ~messages_newest_first)
@@ -1269,7 +1280,8 @@ let count_before_first_reply ~is_counted messages =
   count_from ~counted:0 messages
 
 let test_reply_behind_a_burst () =
-  Turn_recorder.with_page (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
+  Turn_recorder.with_page ~transport_kind:Browser_helpers.Websocket
+    (fun ~messages_newest_first connection { Browser_helpers.session; target_id = _ } ->
     let session_text = Cdp.Target.Session_id.to_string session in
     let%lwt (_built : Cdp.Runtime.Evaluate.result) =
       Browser_helpers.evaluate connection ~session ~await_promise:false links_page_expression
@@ -1376,12 +1388,25 @@ let run_tests () =
            [
              Browser_helpers.define_test
                "a next_event wait started when the first of two events in one read arrives gets the second"
-               test_second_wait_after_the_first_event;
+               (test_second_wait_after_the_first_event ~transport_kind:Browser_helpers.Websocket);
            ] );
          ( "event before the reply",
            [
              Browser_helpers.define_test "an on_event handler has a call's console event when the call returns"
-               test_event_before_the_reply;
+               (test_event_before_the_reply ~transport_kind:Browser_helpers.Websocket);
+           ] );
+         ( "second wait after the first event, over the pipe",
+           [
+             Browser_helpers.define_test
+               "over the pipe, a next_event wait started when the first of two events in one read arrives gets the \
+                second"
+               (test_second_wait_after_the_first_event ~transport_kind:Browser_helpers.Pipe);
+           ] );
+         ( "event before the reply, over the pipe",
+           [
+             Browser_helpers.define_test
+               "over the pipe, an on_event handler has a call's console event when the call returns"
+               (test_event_before_the_reply ~transport_kind:Browser_helpers.Pipe);
            ] );
          ( "messages before a detach",
            [

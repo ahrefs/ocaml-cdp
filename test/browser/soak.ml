@@ -76,6 +76,7 @@ let describe_failure failure =
   | Cdp_lwt.Connection.Protocol_error _error -> "protocol_error"
   | Cdp_lwt.Connection.Connection_closed -> "connection_closed"
   | Cdp_lwt.Curl_transport.Transport_failure _failure -> "transport_failure"
+  | Cdp_lwt.Transport.Message_too_large _cap -> "message_too_large"
   | Lwt.Canceled -> "cancelled"
   | _other_failure -> "other"
 
@@ -391,7 +392,7 @@ let rec run_worker stats ~worker_id ~random ~base_url ~deadline =
   | true -> Lwt.return_unit
   | false ->
   match%lwt
-    Browser_helpers.with_connection ~extra_args:[] (fun connection ->
+    Browser_helpers.with_connection ~transport_kind:Pipe ~extra_args:[] (fun connection ->
       stats.browsers_started <- stats.browsers_started + 1;
       stats.live_connections <- connection :: stats.live_connections;
       let%lwt () = run_pages stats connection ~random ~base_url ~deadline ~pages_left:pages_per_browser in

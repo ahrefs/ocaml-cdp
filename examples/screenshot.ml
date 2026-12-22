@@ -55,8 +55,7 @@ let () =
   Lwt_main.run
     begin
       let%lwt chrome = Cdp_lwt.Chrome.launch () in
-      let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
-      let connection = Cdp_lwt.Connection.create transport in
+      let connection = Cdp_lwt.Connection.create chrome.transport in
       let call ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:20.0 command in
       let%lwt created =
         call (Cdp.Target.Create_target.command (Cdp.Target.Create_target.make_params ~url:"about:blank" ()))
