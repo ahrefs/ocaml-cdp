@@ -83,8 +83,30 @@ let read_proc_command_line pid =
     |> String.trim
     |> Option.some
 
-(* command lines of the running processes on Linux that [keep] accepts *)
-let list_command_lines_from_proc ~keep =
+(* a running process and its arguments joined with spaces *)
+module Process = struct
+  type t = {
+    pid : int;
+    command_line : string;
+  }
+
+  (* { pid = 123; command_line = "/path/to/chrome --headless" } for the ps line "  123 /path/to/chrome --headless" *)
+  let of_ps_line line =
+    let pid_and_command_line = String.trim line in
+    match String.index_opt pid_and_command_line ' ' with
+    | None -> None
+    | Some space ->
+      String.sub pid_and_command_line 0 space
+      |> int_of_string_opt
+      |> Option.map (fun pid ->
+        let command_line =
+          String.sub pid_and_command_line (space + 1) (String.length pid_and_command_line - space - 1) |> String.trim
+        in
+        { pid; command_line })
+end
+
+(* the running processes on Linux whose command line [keep] accepts *)
+let list_processes_from_proc ~keep =
   let entries =
     match Sys.readdir "/proc" with
     | entries -> entries
@@ -100,33 +122,126 @@ let list_command_lines_from_proc ~keep =
     | Some command_line ->
     match keep command_line with
     | false -> None
-    | true -> Some command_line)
+    | true -> Some { Process.pid = int_of_string pid; command_line })
 
-(* command lines of the running processes that [keep] accepts, from ps, where there is no /proc, e.g. macOS *)
-let list_command_lines_from_ps ~keep =
-  (* ww: no width limit, macOS cuts piped lines at 80 columns otherwise *)
-  let output = Unix.open_process_in "ps -axww -o args" in
+(* the running processes whose command line [keep] accepts, from ps, where there is no /proc, e.g. macOS *)
+let list_processes_from_ps ~keep =
+  (* ww: no width limit, macOS truncates piped lines at 80 columns otherwise; pid= and args= print no header *)
+  let output = Unix.open_process_in "ps -axww -o pid= -o args=" in
   let rec collect found =
     match input_line output with
     | exception End_of_file -> found
     | line ->
-    match keep line with
+    match Process.of_ps_line line with
+    | None -> collect found
+    | Some process ->
+    match keep process.command_line with
     | false -> collect found
-    | true -> collect (line :: found)
+    | true -> collect (process :: found)
   in
   let found = collect [] in
   match Unix.close_process_in output with
   | Unix.WEXITED 0 -> found
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failwith "ps failed, so the Chrome processes are unknown"
 
-(* command lines of the running Chrome processes whose profile is in the temp dir, the crash reporter included *)
-let find_chrome_command_lines () =
+(* the running Chrome processes whose profile is in the temp dir, the crash reporter included *)
+let find_chrome_processes () =
   let profile_prefix = Filename.concat (Filename.get_temp_dir_name ()) "cdp-chrome-" in
   let profile_flags = [ "--user-data-dir=" ^ profile_prefix; "--database=" ^ profile_prefix ] in
   let is_chrome_command_line command_line = List.exists (fun needle -> contains ~needle command_line) profile_flags in
   match Sys.file_exists "/proc/self/cmdline" with
-  | false -> list_command_lines_from_ps ~keep:is_chrome_command_line
-  | true -> list_command_lines_from_proc ~keep:is_chrome_command_line
+  | false -> list_processes_from_ps ~keep:is_chrome_command_line
+  | true -> list_processes_from_proc ~keep:is_chrome_command_line
+
+let find_chrome_command_lines () =
+  find_chrome_processes () |> List.map (fun { Process.pid = _; command_line } -> command_line)
+
+let find_chrome_pids () = find_chrome_processes () |> List.map (fun { Process.pid; command_line = _ } -> pid)
+
+(* "A0E2" for "0100007F:A0E2", "9222" for "n[::1]:9222" *)
+let get_text_after_last_colon text =
+  match String.rindex_opt text ':' with
+  | None -> None
+  | Some colon -> Some (String.sub text (colon + 1) (String.length text - colon - 1))
+
+(* the inodes of the "socket:[12345]" links of process [pid]; none once it exited or when /proc refuses it *)
+let list_socket_inodes pid =
+  let fd_dir = Printf.sprintf "/proc/%d/fd" pid in
+  let socket_prefix = "socket:[" in
+  match Sys.readdir fd_dir with
+  | exception Sys_error _gone_or_refused -> []
+  | fds ->
+    fds
+    |> Array.to_list
+    |> List.filter_map (fun fd ->
+      match Unix.readlink (Filename.concat fd_dir fd) with
+      | exception Unix.Unix_error (_closed_or_refused, _call, _path) -> None
+      | target ->
+      match String.starts_with ~prefix:socket_prefix target with
+      | false -> None
+      | true ->
+        Some (String.sub target (String.length socket_prefix) (String.length target - String.length socket_prefix - 1)))
+
+(* the local ports of the listening rows (state 0A) of /proc/net/tcp or tcp6 whose socket inode is in [inodes] *)
+let list_listening_ports_from_proc_net ~inodes table_path =
+  match In_channel.with_open_text table_path In_channel.input_all with
+  | exception Sys_error _no_ipv6 -> []
+  | table ->
+    table
+    |> String.split_on_char '\n'
+    |> List.filter_map (fun row ->
+      (* "0: 0100007F:A0E2 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 3565200699 ..." *)
+      match String.split_on_char ' ' row |> List.filter (fun field -> field <> "") with
+      | _slot
+        :: local_address
+        :: _remote_address
+        :: "0A"
+        :: _queues
+        :: _timer
+        :: _retransmits
+        :: _uid
+        :: _timeout
+        :: inode
+        :: _rest
+        when List.mem inode inodes ->
+        Option.bind (get_text_after_last_colon local_address) (fun port_in_hex ->
+          int_of_string_opt ("0x" ^ port_in_hex))
+      | _other_row -> None)
+
+(* the ports lsof lists for [pids], e.g. macOS, where there is no /proc *)
+let list_listening_ports_from_lsof ~pids =
+  let pid_list = pids |> List.map string_of_int |> String.concat "," in
+  let output = Unix.open_process_in ("lsof -nP -a -p " ^ pid_list ^ " -iTCP -sTCP:LISTEN -Fn") in
+  let rec collect found =
+    match input_line output with
+    | exception End_of_file -> found
+    | line ->
+    (* "n127.0.0.1:9222", "n*:9222" or "n[::1]:9222"; the other lines name the process and the fd *)
+    match String.starts_with ~prefix:"n" line with
+    | false -> collect found
+    | true ->
+    match Option.bind (get_text_after_last_colon line) int_of_string_opt with
+    | None -> collect found
+    | Some port -> collect (port :: found)
+  in
+  let found = collect [] in
+  match Unix.close_process_in output with
+  (* 1: nothing listens *)
+  | Unix.WEXITED (0 | 1) -> found
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failwith "lsof failed, so the listening sockets are unknown"
+
+(* the TCP ports processes [pids] listen on, sorted, each once; e.g. [ 41234 ] for a Chrome on DevTools port 41234 *)
+let find_listening_tcp_ports ~pids =
+  match pids with
+  | [] -> []
+  | _some_pids ->
+  match Sys.file_exists "/proc/net/tcp" with
+  | false -> list_listening_ports_from_lsof ~pids |> List.sort_uniq Int.compare
+  | true ->
+    let inodes = List.concat_map list_socket_inodes pids in
+    [ "/proc/net/tcp"; "/proc/net/tcp6" ]
+    |> List.concat_map (list_listening_ports_from_proc_net ~inodes)
+    |> List.sort_uniq Int.compare
 
 let call connection ?session command = Cdp_lwt.Connection.call connection ?session ~timeout:call_timeout command
 
@@ -135,15 +250,25 @@ let evaluate connection ~session ~await_promise expression =
     (Cdp.Runtime.Evaluate.command (Cdp.Runtime.Evaluate.make_params ~expression ~await_promise ()))
 
 (* "127.0.0.1:41234" for ws_url "ws://127.0.0.1:41234/devtools/browser/<id>"; fails the test when ws_url is not ws:// *)
-let get_devtools_authority (chrome : Cdp_lwt.Chrome.t) =
-  match String.split_on_char '/' chrome.ws_url with
+let get_devtools_authority chrome =
+  match String.split_on_char '/' chrome.Cdp_lwt.Chrome.Port_launch.ws_url with
   | "ws:" :: "" :: authority :: _path_parts -> authority
   | _other_parts -> Alcotest.failf "not a ws:// url: %s" chrome.ws_url
 
-let with_connection ~extra_args scenario =
-  Cdp_lwt.Chrome.with_launch ~extra_args (fun chrome ->
-    let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.ws_url () in
-    Cdp_lwt.Connection.with_connection transport scenario)
+(* how a test talks to its Chrome: Pipe for Chrome.with_launch, Websocket for a port launch and Curl_transport *)
+type transport_kind =
+  | Pipe
+  | Websocket
+
+let with_connection ~transport_kind ~extra_args scenario =
+  match transport_kind with
+  | Pipe ->
+    Cdp_lwt.Chrome.with_launch ~extra_args (fun chrome ->
+      Cdp_lwt.Connection.with_connection chrome.Cdp_lwt.Chrome.transport scenario)
+  | Websocket ->
+    Cdp_lwt.Chrome.with_launch_with_port ~extra_args (fun chrome ->
+      let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.Port_launch.ws_url () in
+      Cdp_lwt.Connection.with_connection transport scenario)
 
 type page = {
   target_id : Cdp.Target.Target_id.t;
@@ -161,8 +286,8 @@ let open_page connection =
   in
   Lwt.return { target_id = created.target_id; session = attached.session_id }
 
-let with_page ~extra_args scenario =
-  with_connection ~extra_args (fun connection ->
+let with_page ~transport_kind ~extra_args scenario =
+  with_connection ~transport_kind ~extra_args (fun connection ->
     let%lwt page = open_page connection in
     scenario connection page)
 

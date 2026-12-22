@@ -6,8 +6,56 @@
   event waiters) used to be readable and writable from outside, so
   `Hashtbl.reset connection.pending` compiled and silently broke every waiting
   call. Make one with `Connection.create` or `with_connection`, as before.
-- `cdp-lwt`: `Chrome.t` is private: `ws_url` and `kill` are still readable, but
-  only `launch` and `with_launch` make one.
+- `cdp-lwt`: `Chrome.launch` and `with_launch` talk to Chrome over a pipe, so
+  Chrome opens no debugging port. `Chrome.t` is private and is now
+  `{ transport; kill }`: `ws_url` is gone, and only `launch` and
+  `with_launch` make one. Make the connection on `chrome.transport`, with no
+  `Curl_transport.connect`:
+  `let%lwt transport = Curl_transport.connect ~url:chrome.ws_url () in Connection.create transport`
+  becomes `Connection.create chrome.transport`. `?port` is gone from `launch`
+  and `with_launch`. A program that needs a port, for a second client or a
+  DevTools frontend, uses `launch_with_port` (see Added). The README and the
+  examples show the new form.
+- `cdp-lwt`: `chrome.transport` carries one connection: pass it to
+  `Connection.create` or `with_connection` once. Closing that connection,
+  with `Connection.close` or at the end of `with_connection`, ends Chrome;
+  `kill` still removes the profile folder. For more than one connection to
+  one Chrome, use `launch_with_port`. Two connections on one
+  `chrome.transport` never share Chrome's messages: the transport's `receive`
+  fails with `Invalid_argument` while another one runs, and the connection
+  whose `receive` failed is closed at once. A write to a Chrome that already
+  died never ends the program with SIGPIPE, and the program's SIGPIPE setting
+  is left as it is. On macOS that SIGPIPE goes to the whole process.
+  Lwt_unix's worker threads block every signal, so a plain Lwt program is
+  fine on macOS; a program that starts its own threads or domains, or uses
+  Lwt_preemptive, should ignore SIGPIPE.
+- `cdp-lwt`: `Chrome.Announce_timeout` is now `Start_timeout`, with the same
+  fields, for both kinds of launch. `launch` returns once Chrome answered one
+  `Browser.getVersion` that `launch` sent itself. Its `timeout` (15 seconds
+  by default) covers the start and that answer, and the answer never reaches
+  the program. The printed texts changed for both kinds of launch:
+  `Cdp_lwt.Chrome.Launch_failed: no DevTools announcement within 15s` is now
+  `Cdp_lwt.Chrome.Launch_failed: Chrome was not ready within 15s`, and
+  `Cdp_lwt.Chrome.Launch_failed: chrome exited before announcing a DevTools address`
+  is now `Cdp_lwt.Chrome.Launch_failed: Chrome exited before it was ready`.
+  Each still ends with `; stderr: ` and Chrome's last lines when it wrote
+  any. A `~max_message_size` (see Added) below the size of Chrome's answer, a
+  few hundred bytes, fails `launch` with `Transport.Message_too_large`, after
+  it stopped Chrome and removed the profile folder.
+- `cdp-lwt`: `Curl_transport.Message_too_large` is now
+  `Transport.Message_too_large`, which both transports raise.
+  `Curl_transport.Message_too_large` is the same exception, so a match on
+  either name catches it. It now prints as
+  `Cdp_lwt.Transport.Message_too_large: cap 64 bytes`, where it printed
+  `Cdp_lwt.Curl_transport.Message_too_large: cap 64 bytes`.
+- `cdp-lwt`: `launch` and `with_launch` fail with `Invalid_argument` when an
+  `extra_args` argument starts with `--remote-debugging-` or
+  `-remote-debugging-`, which Chrome takes too, also after spaces or tabs,
+  which Chrome drops, before they start anything.
+  For example, `~extra_args:[ "--remote-debugging-port=9222" ]`
+  fails with
+  `Cdp_lwt.Chrome.launch: extra_args has --remote-debugging-port=9222, but launch talks to Chrome over a pipe and opens no debugging port; use Chrome.launch_with_port for a port`.
+  `launch_with_port` passes such flags on, as `launch` did before.
 - `cdp-lwt`: `Curl_transport.send_all`, `send_whole_frame` and the
   `accumulation` type were public only for tests and moved to
   `Curl_transport.For_testing`. `Curl_transport.accumulate` is gone.
@@ -113,6 +161,18 @@
   fails at once with `Session_detached`, and `on_event` on it does nothing.
   Before, the wait never ended. As with calls (see Breaking), this covers the
   last 4,096 such sessions; a wait on an older one waits as before. (#55)
+- `cdp-lwt`: Chrome from `launch` exits when the program dies, even from
+  `kill -9`, because the pipe closes. Before, a program killed by a signal
+  sent to its pid alone left its Chrome running. Its profile folder can stay
+  in the temporary folder then. The doc of `Chrome.t` names one case where
+  Chrome lives on: a child that the program forked after the launch.
+  A Chrome from `launch_with_port` still outlives a program killed this way.
+- `cdp-lwt`: on OCaml 5, `launch` and `launch_with_port` work in a program
+  that already called `Domain.spawn`. Before, `launch` failed with
+  `Failure "Unix.fork may not be called after any domain has been spawned"`
+  and left the profile folder behind. A launch whose spawn fails, for
+  example with `E2BIG` for a very long `extra_args`, now removes the profile
+  folder, then fails with the spawn's `Unix.Unix_error`.
 
 ## Added
 
@@ -153,45 +213,75 @@
 - `cdp-lwt`: `Curl_transport.check_loaded_libcurl ()` raises the new
   `Curl_transport.Unsupported_libcurl` when the libcurl the program loaded is
   older than 8.13.0 or has no WebSockets. It is the check `connect` runs
-  first. Call it at boot to fail before the program launches Chrome. The
+  first. Call it at boot to fail before the program connects. The
   exception carries `version`, libcurl's own version text such as `"7.88.1"`,
   and `has_websockets`. An uncaught one ends the program with
   `Fatal error: exception Cdp_lwt.Curl_transport.Unsupported_libcurl: cdp-lwt needs libcurl 8.13.0 or newer, built with WebSockets. The loaded libcurl is 7.88.1, without WebSockets.`
+- `cdp-lwt`: `Chrome.launch_with_port` and `with_launch_with_port` start
+  Chrome with a DevTools port, as `launch` and `with_launch` did before, with
+  the arguments they had, `?port` included. They give a
+  `Chrome.Port_launch.t`, `{ ws_url; kill }`, private like `Chrome.t`;
+  connect to `ws_url` with `Curl_transport.connect`. Use them for a second
+  client, a DevTools frontend, or more than one connection to one Chrome.
+- `cdp-lwt`: `launch` and `with_launch` take `?max_message_size`, the cap on
+  one message from Chrome in bytes, 256 MiB by default. A message over it
+  fails the waiting calls with `Transport.Message_too_large`, and the
+  connection ends. Chrome runs on until `kill` or `Connection.close`.
+- `cdp-lwt`: `Transport.default_max_message_size`, 256 MiB, the default cap
+  of both transports. `Curl_transport.default_max_message_size` has the same
+  value.
 
 ## Changed
 
 - `cdp-lwt`: the real-Chrome tests (`make test-browser`) are split into four
   alcotest files, and each test launches its own Chrome, so one failure no
   longer stops the rest. `alcotest-lwt` is a new test-only dependency.
-- `cdp-lwt`: when the program is waiting for Chrome, the first reply, event,
-  end of the stream or transport failure of a batch now arrives on Lwt's next
-  tick, as with `Lwt.pause ()`. A batch is every message that libcurl reads
-  before that tick, in one read or several. The rest of the batch follows on
-  that same tick. Each message is handed over after the code the previous one
-  itself woke, such as the continuation of the call it answered. Code that
-  this code wakes in turn, for example through an `Lwt_mutex`, can run after
-  the next message, so start a `next_event` wait before handing an event off.
-  The outcome of `Curl_transport.connect` also arrives on the next tick,
-  except a cancel and a failure with `Unsupported_libcurl`, which come at
-  once.
+- `cdp-lwt`: when the program is waiting for Chrome over the WebSocket, the
+  first reply, event, end of the stream or transport failure of a batch now
+  arrives on Lwt's next tick, as with `Lwt.pause ()`. A batch is every message
+  that libcurl reads before that tick, in one read or several. The rest of the
+  batch follows on that same tick. Each message is handed over after the code
+  the previous one itself woke, such as the continuation of the call it
+  answered. Code that this code wakes in turn, for example through an
+  `Lwt_mutex`, can run after the next message, so start a `next_event` wait
+  before handing an event off. The outcome of `Curl_transport.connect` also
+  arrives on the next tick, except a cancel and a failure with
+  `Unsupported_libcurl`, which come at once.
   Messages keep their order. Code that times things in handlers sees the
   difference. (#40)
+- `cdp-lwt`: over the pipe of `launch`, a message that Chrome had already sent
+  when the connection asked for the next one is handed over one
+  `Lwt.wakeup_later` turn later, after the code the previous message itself
+  woke. So a `next_event` wait started when the first of two events in one
+  read arrives gets the second, as on the WebSocket. A message the connection
+  had to wait for gets no pause from the pipe. When Chrome keeps the pipe
+  full, the pipe pauses once per read, so timers such as a call's timeout can
+  run. As on the WebSocket, code that this code wakes in turn, for example
+  through an `Lwt_mutex`, can run after the next message.
 - `cdp-lwt`: a connection made without `on_dropped` now writes the first drop
   of each kind and event name to stderr; `~on_dropped:ignore` keeps the old
   silence. (#42)
-- `cdp-lwt`, `cdp`: a large reply, such as a full-page screenshot, needs about
-  3 times its size in memory at its peak. Before, it needed 4 times, and 5.5
-  times for a 32 MiB reply. No connection keeps a buffer after a reply. For
-  example, a 32 MiB reply grew the process by 176 MiB at its peak and left a
-  64 MiB buffer on the connection until it closed. Now it grows the process
-  by 96 MiB and leaves nothing. A reply that arrives in one frame, as Chrome
-  sends it, is now allocated once, at its full size, instead of in a growing
-  buffer, and `Cdp.Envelope.parse_string` no longer copies the message before
-  Yojson reads it. `parse_string` keeps its signature and its results. A
-  frame larger than `max_message_size` now fails with
-  `Curl_transport.Message_too_large` at its first chunk, before the rest of
-  the frame arrives. Before, it failed once the bytes received passed the
-  cap. It is the same exception, and the connection ends the same way.
+- `cdp-lwt`, `cdp`: a large reply over the WebSocket, such as a full-page
+  screenshot, needs about 3 times its size in memory at its peak. Before, it
+  needed 4 times, and 5.5 times for a 32 MiB reply. No connection keeps a
+  buffer after a reply. For example, a 32 MiB reply grew the process by
+  176 MiB at its peak and left a 64 MiB buffer on the connection until it
+  closed. Now it grows the process by 96 MiB and leaves nothing. A reply that
+  arrives in one frame, as Chrome sends it, is now allocated once, at its
+  full size, instead of in a growing buffer, and `Cdp.Envelope.parse_string`
+  no longer copies the message before Yojson reads it. `parse_string` keeps
+  its signature and its results. A frame larger than `max_message_size` now
+  fails with `Transport.Message_too_large` (see Breaking) at its first chunk,
+  before the rest of the frame arrives. Before, it failed once the bytes
+  received passed the cap. It is the same exception, and the connection ends
+  the same way.
+- `cdp-lwt`: with `launch`, replies come over the pipe, where a large reply
+  needs about 4 times its size in memory at its peak, and the WebSocket about
+  3 times. A message on the pipe does not say its size first, so it is read
+  in pieces and then joined into one string: one copy more than on the
+  WebSocket. For example, a 32 MiB reply grows the process by 128 MiB at its
+  peak, and a 64 MiB reply by 256 MiB. As on the WebSocket, nothing stays
+  after the reply.
 
 ## Packaging
 
@@ -201,7 +291,7 @@
   On openSUSE 16.1 the `libcurl-devel` that `conf-libcurl` installs conflicts
   with the image's own `libcurl-mini4`. On opam CI's Cygwin runner the test
   programs fail to start (0xc0000139), while they pass on a fresh Cygwin.
-- `cdp-lwt`: the system libcurl must be 8.13.0 or newer, built with
+- `cdp-lwt`: the WebSocket needs a system libcurl 8.13.0 or newer, built with
   WebSockets. The README used to say 7.86. `Curl_transport.connect` checks the
   loaded libcurl and fails with `Unsupported_libcurl` when it is older or has
   no WebSockets. (#40)

@@ -160,6 +160,11 @@ let test_nothing_held_between_messages () =
   assert (count_held_bytes reassembly = 0);
   assert (add_frame reassembly ~max_message_size ~is_final_frame:true [ "small" ] = [ Complete "small" ])
 
+let test_one_message_too_large_exception () =
+  try raise (Cdp_lwt.Transport.Message_too_large 64)
+  with Cdp_lwt.Curl_transport.Message_too_large 64 as caught_exception ->
+    assert (Printexc.to_string caught_exception = "Cdp_lwt.Transport.Message_too_large: cap 64 bytes")
+
 let () =
   Alcotest.run "cdp-lwt reassembly"
     [
@@ -178,5 +183,7 @@ let () =
           Alcotest.test_case "a frame of 2^62 bytes or more fails at its first chunk" `Quick test_frame_length_past_int;
           Alcotest.test_case "a message exactly at the cap completes" `Quick test_message_at_cap;
           Alcotest.test_case "nothing is held between two messages" `Quick test_nothing_held_between_messages;
+          Alcotest.test_case "Curl_transport.Message_too_large catches Transport.Message_too_large" `Quick
+            test_one_message_too_large_exception;
         ] );
     ]

@@ -1,20 +1,44 @@
-(** Launching a local Chrome and finding its DevTools WebSocket address. *)
+(** Launching a local Chrome: {!launch} talks to it over a pipe, {!launch_with_port} opens a DevTools port. *)
 
-(** A launched Chrome: [ws_url] is the DevTools WebSocket address to connect a transport to; [kill] stops Chrome (SIGTERM,
-    SIGKILL after 2s), then kills any helper process still using its profile, then removes the temporary profile
-    directory, retried briefly. Calling [kill] again waits for the first call instead of stopping twice, and a child
-    the program forks never stops its parent's Chrome. Chrome stays in the program's process group, so Ctrl-C reaches
-    it as usual; a Chrome still running when the program exits normally is killed then. Crash dumps go into the
-    profile, unless the program set [BREAKPAD_DUMP_LOCATION]. Only {!launch} and {!with_launch} make one. *)
+module Port_launch : sig
+  (** A Chrome that {!launch_with_port} started, with a DevTools port. [ws_url] is the DevTools WebSocket address to
+      connect a transport to; [kill] stops Chrome (SIGTERM, SIGKILL after 2s), then kills any helper process still
+      using its profile, then removes the temporary profile directory, retried briefly. Calling [kill] again waits for
+      the first call instead of stopping twice, and a child the program forks never stops its parent's Chrome. Chrome
+      stays in the program's process group, so Ctrl-C reaches it as usual; a Chrome still running when the program
+      exits normally is killed then. Crash dumps go into the profile, unless the program set [BREAKPAD_DUMP_LOCATION].
+  *)
+  type t = private {
+    ws_url : string;
+    kill : unit -> unit Lwt.t;
+  }
+end
+
+(** A Chrome that {!launch} started, talking over a pipe. [transport] carries one connection: pass it to
+    [Connection.create] or [Connection.with_connection] once. Closing that connection ends Chrome, unless a child that
+    the program forked after the launch still holds the pipe; [kill] still removes the profile. [kill] closes the pipe,
+    then stops Chrome and removes its profile as {!Port_launch.t}'s [kill] does. After the connection ends, for example
+    when Chrome exited and [Connection.closed] resolved, still call [kill], which closes the pipe's fds and removes the
+    profile; [Connection.close] closes the fds only.
+
+    Chrome also ends when the program dies, even from [kill -9], because the pipe closes, but its profile folder can
+    stay. A child that the program forked after the launch holds the pipe too, so Chrome then lives until that child
+    exits. A write to Chrome runs with SIGPIPE blocked on the calling thread, so a write after Chrome died fails the
+    call with [Connection.Connection_closed] and never kills the program. On macOS that SIGPIPE goes to the whole
+    process, where any thread that does not block it can take it. Lwt_unix's worker threads block every signal, so a
+    plain Lwt program is fine on macOS; a program that starts its own threads or domains, or uses Lwt_preemptive,
+    should ignore SIGPIPE. The program's SIGPIPE setting is never changed. When the program blocks SIGPIPE itself and
+    already has one pending, that one stays pending. With the [google-chrome] wrapper script, the end of the stream
+    comes only once every Chrome helper is gone, and a write right after Chrome died is lost instead of failing. *)
 type t = private {
-  ws_url : string;
+  transport : Transport.t;
   kill : unit -> unit Lwt.t;
 }
 
-(** Why {!launch} failed. [stderr] is the tail of what Chrome wrote before dying *)
+(** Why {!launch} or {!launch_with_port} failed. [stderr] is the tail of what Chrome wrote before dying *)
 type launch_error =
   | Executable_not_found of string
-  | Announce_timeout of {
+  | Start_timeout of {
       timeout : float;
       stderr : string list;
     }
@@ -22,12 +46,49 @@ type launch_error =
 
 exception Launch_failed of launch_error
 
-(** The binary {!launch} runs by default: [$CDP_CHROME], or ["google-chrome"]. *)
+(** The binary {!launch} and {!launch_with_port} run by default: [$CDP_CHROME], or ["google-chrome"]. *)
 val default_executable : string
 
-(** [launch ()] starts a Chrome (headless unless [~headless:false]) with a fresh private profile and returns its DevTools WebSocket address.
+(** [launch ()] starts a Chrome (headless unless [~headless:false]) with a fresh private profile, talking over a pipe.
+    It returns once Chrome answered one [Browser.getVersion] that [launch] sent itself; that answer never reaches the
+    program.
 
-    - [executable]: the Chrome binary; defaults to [$CDP_CHROME] or ["google-chrome"].
+    - [timeout]: seconds for the start and that answer, 15 by default.
+    - [max_message_size]: the cap on one message from Chrome, in bytes, 256 MiB by default. A message over it fails the
+      waiting calls with [Transport.Message_too_large], and the connection ends. Chrome runs on until [kill] or
+      [Connection.close]. A cap below Chrome's first answer fails [launch] with it, after Chrome stopped and the profile
+      is removed.
+    - [executable], [no_sandbox], [headless], [extra_args]: as in {!launch_with_port}. An [extra_args] argument that
+      starts with [--remote-debugging-] or [-remote-debugging-], also after spaces or tabs, which Chrome drops, fails
+      with [Invalid_argument] before anything starts.
+
+    Fails with {!Launch_failed}, or with the [Unix.Unix_error] of a spawn that failed, after the profile is removed. *)
+val launch :
+  ?executable:string ->
+  ?no_sandbox:bool ->
+  ?headless:bool ->
+  ?timeout:float ->
+  ?max_message_size:int ->
+  ?extra_args:string list ->
+  unit ->
+  t Lwt.t
+
+(** [with_launch f] launches like {!launch}, runs [f], and always kills the Chrome, also when [f] raises. *)
+val with_launch :
+  ?executable:string ->
+  ?no_sandbox:bool ->
+  ?headless:bool ->
+  ?timeout:float ->
+  ?max_message_size:int ->
+  ?extra_args:string list ->
+  (t -> 'result Lwt.t) ->
+  'result Lwt.t
+
+(** [launch_with_port ()] starts a Chrome (headless unless [~headless:false]) with a fresh private profile and returns
+    its DevTools WebSocket address.
+
+    - [executable]: the Chrome binary; defaults to [$CDP_CHROME] or ["google-chrome"]. It must be Chrome or a wrapper
+      that [exec]s it, as [google-chrome] does, since a wrapper that exits early is taken for a dead Chrome.
     - [timeout]: seconds to wait for the DevTools address.
     - [no_sandbox]: turn off Chrome's sandbox.
     - [headless]: [true] (the default) runs without a window; [false] opens a visible browser.
@@ -35,8 +96,8 @@ val default_executable : string
     - [extra_args]: appended to the Chrome command line.
 
     Fails with {!Launch_failed}, whose {!launch_error} says why: the executable is missing, the announcement timed out,
-    or Chrome exited early *)
-val launch :
+    or Chrome exited early. Fails with the [Unix.Unix_error] of a spawn that failed, after the profile is removed. *)
+val launch_with_port :
   ?executable:string ->
   ?no_sandbox:bool ->
   ?headless:bool ->
@@ -44,16 +105,24 @@ val launch :
   ?port:int ->
   ?extra_args:string list ->
   unit ->
-  t Lwt.t
+  Port_launch.t Lwt.t
 
-(** [with_launch f] launches like {!launch}, runs [f], and always kills the Chrome — the process is reaped and its
-    profile removed also when [f] raises. *)
-val with_launch :
+(** [with_launch_with_port f] launches like {!launch_with_port}, runs [f], and always kills the Chrome, also when [f]
+    raises. *)
+val with_launch_with_port :
   ?executable:string ->
   ?no_sandbox:bool ->
   ?headless:bool ->
   ?timeout:float ->
   ?port:int ->
   ?extra_args:string list ->
-  (t -> 'result Lwt.t) ->
+  (Port_launch.t -> 'result Lwt.t) ->
   'result Lwt.t
+
+(**/**)
+
+(** The pipe transport over two fds, for this library's own tests; not part of the stable API. *)
+module For_testing : sig
+  val create_pipe_transport :
+    max_message_size:int -> read_from:Unix.file_descr -> write_to:Unix.file_descr -> Transport.t
+end

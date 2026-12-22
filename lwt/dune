@@ -1,7 +1,7 @@
 (library
  (name cdp_lwt)
  (public_name cdp-lwt)
- (libraries cdp curl curl_lwt lwt lwt.unix)
- (private_modules event_waiters)
+ (libraries cdp curl curl_lwt lwt lwt.unix threads.posix)
+ (private_modules event_waiters pipe_transport run_once)
  (preprocess
   (pps lwt_ppx)))

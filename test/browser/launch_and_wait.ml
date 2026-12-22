@@ -1,5 +1,4 @@
-(* a job of its own, like a terminal starts one: launches a Chrome, says "ready" and waits, with no signal handling;
-   test_launch signals the whole job, as Ctrl-C does, and checks its Chrome is gone *)
+(* a job of its own that launches a Chrome over the pipe, says "ready" and waits for test_launch's signal *)
 
 let () =
   let (_session : int) = Unix.setsid () in

@@ -1,7 +1,7 @@
 (* Connecting and closing: bad servers fail connect typed, and a closed or dead transport fails fast. *)
 
 let connect_with_message_cap ~max_message_size chrome =
-  Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.ws_url ~max_message_size ()
+  Cdp_lwt.Curl_transport.connect ~url:chrome.Cdp_lwt.Chrome.Port_launch.ws_url ~max_message_size ()
 
 (* a reply over the cap fails the call typed and closes the connection *)
 let fail_on_capped_reply connection =
@@ -11,7 +11,7 @@ let fail_on_capped_reply connection =
 
 (* closing after that is a safe no-op: the transport already freed its handle *)
 let test_message_over_cap_then_close () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = connect_with_message_cap ~max_message_size:64 chrome in
     let connection = Cdp_lwt.Connection.create transport in
     let%lwt () = fail_on_capped_reply connection in
@@ -19,7 +19,7 @@ let test_message_over_cap_then_close () =
 
 (* an idle peer never sends a frame, so close itself must end the transfer *)
 let test_close_idle_connection () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
     let connection = Cdp_lwt.Connection.create transport in
     let%lwt () = Cdp_lwt.Connection.close connection in
@@ -27,7 +27,7 @@ let test_close_idle_connection () =
       (Cdp_lwt.Connection.closed connection))
 
 let test_send_after_close () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let%lwt transport = Cdp_lwt.Curl_transport.connect ~url:chrome.ws_url () in
     let connection = Cdp_lwt.Connection.create transport in
     let%lwt () = Cdp_lwt.Connection.close connection in
@@ -103,7 +103,7 @@ let test_dead_address () =
 
 (* Chrome's own /json/version answers 200 instead of accepting the upgrade *)
 let test_refused_upgrade () =
-  Cdp_lwt.Chrome.with_launch (fun chrome ->
+  Cdp_lwt.Chrome.with_launch_with_port (fun chrome ->
     let version_url = "ws://" ^ Browser_helpers.get_devtools_authority chrome ^ "/json/version" in
     match%lwt Browser_helpers.get_failure (Cdp_lwt.Curl_transport.connect ~url:version_url ()) with
     | Cdp_lwt.Curl_transport.Transport_failure _not_an_upgrade -> Lwt.return_unit
