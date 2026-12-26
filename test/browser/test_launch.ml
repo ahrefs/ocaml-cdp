@@ -33,6 +33,15 @@ let launch_kinds = [ pipe_launch; port_launch ]
 
 let default_timeout = 15.0
 
+(* how long a test waits for something before it fails *)
+let wait_limit_seconds = 10.0
+
+(* an executable that is on no PATH *)
+let missing_executable = "not-a-chrome-anywhere"
+
+(* the last command of a fake Chrome that keeps running: a sleep of 30 s in the same pid *)
+let exec_sleep_command = "exec sleep 30"
+
 let fail_unexpected ~launch_name failure =
   Alcotest.fail (launch_name ^ ": unexpected failure: " ^ Printexc.to_string failure)
 
@@ -84,9 +93,11 @@ let test_missing_executable () =
       let%lwt () =
         match%lwt
           Browser_helpers.get_failure
-            (start_launch ~executable:"not-a-chrome-anywhere" ~timeout:default_timeout ~extra_args:[])
+            (start_launch ~executable:missing_executable ~timeout:default_timeout ~extra_args:[])
         with
-        | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found "not-a-chrome-anywhere") -> Lwt.return_unit
+        | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found executable)
+          when String.equal executable missing_executable ->
+          Lwt.return_unit
         | other_failure -> fail_unexpected ~launch_name other_failure
       in
       check_no_profile_left ~dirs_before;
@@ -125,7 +136,7 @@ let check_process_gone ~launch_name pid =
 let test_never_answers () =
   let pid_file = Filename.concat (Filename.get_temp_dir_name ()) "cdp-test-quiet-binary.pid" in
   with_script ~name:"cdp-test-quiet-binary"
-    ~body:("echo $$ > " ^ Filename.quote pid_file ^ "\nexec sleep 30")
+    ~body:(String.concat "\n" [ "echo $$ > " ^ Filename.quote pid_file; exec_sleep_command ])
     (fun quiet_binary ->
       Lwt_list.iter_s
         (fun { launch_name; start_launch } ->
@@ -202,7 +213,7 @@ let closed_end_cases =
 (* a script that writes its pid to [pid_file], runs [close_command], then sleeps 30 s *)
 let with_closed_end_script ~pid_file ~close_command scenario =
   with_script ~name:"cdp-test-closed-end"
-    ~body:(Printf.sprintf "echo $$ > %s\n%s\nexec sleep 30" (Filename.quote pid_file) close_command)
+    ~body:(String.concat "\n" [ "echo $$ > " ^ Filename.quote pid_file; close_command; exec_sleep_command ])
     scenario
 
 (* the launch sees that end and waits 1 s for the exit, which comes after 0.3 s *)
@@ -248,7 +259,7 @@ let test_cancelled_exit_wait_stops_script () =
         let dirs_before = count_profile_dirs () in
         let launching = start_launch ~executable:script ~timeout:default_timeout ~extra_args:[] in
         let%lwt () =
-          wait_until ~seconds:10.0 ~hang_message:(launch_name ^ ": the script wrote no pid") (fun () ->
+          wait_until ~seconds:wait_limit_seconds ~hang_message:(launch_name ^ ": the script wrote no pid") (fun () ->
             Sys.file_exists pid_file)
         in
         let%lwt () = Lwt_unix.sleep 0.5 in
@@ -280,16 +291,18 @@ let test_script_without_shebang () =
 let test_crlf_announcement () =
   let address = "ws://127.0.0.1:9/devtools/browser/crlf" in
   with_script ~name:"cdp-test-crlf-announcement"
-    ~body:(Printf.sprintf "printf 'DevTools listening on %s\\r\\n' >&2\nexec sleep 30" address) (fun script ->
-    Cdp_lwt.Chrome.with_launch_with_port ~executable:script (fun chrome ->
-      Alcotest.(check string) "ws_url" address chrome.ws_url;
-      Lwt.return_unit))
+    ~body:
+      (String.concat "\n" [ Printf.sprintf "printf 'DevTools listening on %s\\r\\n' >&2" address; exec_sleep_command ])
+    (fun script ->
+      Cdp_lwt.Chrome.with_launch_with_port ~executable:script (fun chrome ->
+        Alcotest.(check string) "ws_url" address chrome.ws_url;
+        Lwt.return_unit))
 
 (* e.g. a wrapper that starts Chrome on a port: the pipe never answers, and the stderr tail shows the address *)
 let test_announcement_in_stderr_tail () =
   let announcement = "DevTools listening on ws://127.0.0.1:9/devtools/browser/tail" in
   with_script ~name:"cdp-test-port-announcement"
-    ~body:("echo " ^ Filename.quote announcement ^ " >&2\nexec sleep 30")
+    ~body:(String.concat "\n" [ "echo " ^ Filename.quote announcement ^ " >&2"; exec_sleep_command ])
     (fun script ->
       match%lwt Browser_helpers.get_failure (Cdp_lwt.Chrome.launch ~executable:script ~timeout:1.0 ()) with
       | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Start_timeout { timeout = _waited; stderr }) ->
@@ -321,16 +334,18 @@ let with_jobs_cancelled_at_each_pause scenario =
 
 (* a wrapper closes its stderr and keeps running, and the program cancels Lwt_unix's jobs while that stderr closes *)
 let test_cancelled_stderr_close () =
-  with_script ~name:"cdp-test-closes-stderr" ~body:"exec 2>&-\nexec sleep 30" (fun script ->
-    with_recorded_async_exceptions (fun recorded ->
-      let%lwt failure =
-        with_jobs_cancelled_at_each_pause (fun () ->
-          Browser_helpers.get_failure (Cdp_lwt.Chrome.launch_with_port ~executable:script ~timeout:2.0 ()))
-      in
-      Alcotest.(check (list string)) "exceptions that reached Lwt.async_exception_hook" [] !recorded;
-      match failure with
-      | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = []; exit_status = _ }) -> Lwt.return_unit
-      | other_failure -> fail_unexpected ~launch_name:"launch_with_port" other_failure))
+  with_script ~name:"cdp-test-closes-stderr"
+    ~body:(String.concat "\n" [ "exec 2>&-"; exec_sleep_command ])
+    (fun script ->
+      with_recorded_async_exceptions (fun recorded ->
+        let%lwt failure =
+          with_jobs_cancelled_at_each_pause (fun () ->
+            Browser_helpers.get_failure (Cdp_lwt.Chrome.launch_with_port ~executable:script ~timeout:2.0 ()))
+        in
+        Alcotest.(check (list string)) "exceptions that reached Lwt.async_exception_hook" [] !recorded;
+        match failure with
+        | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = []; exit_status = _ }) -> Lwt.return_unit
+        | other_failure -> fail_unexpected ~launch_name:"launch_with_port" other_failure))
 
 (* the missing executable shows that the check runs before anything else *)
 let test_debugging_flag_refused () =
@@ -340,7 +355,7 @@ let test_debugging_flag_refused () =
       (fun debugging_flag ->
         match%lwt
           Browser_helpers.get_failure
-            (Cdp_lwt.Chrome.launch ~executable:"not-a-chrome-anywhere" ~extra_args:[ "--mute-audio"; debugging_flag ] ())
+            (Cdp_lwt.Chrome.launch ~executable:missing_executable ~extra_args:[ "--mute-audio"; debugging_flag ] ())
         with
         | Invalid_argument text ->
           Alcotest.(check bool) ("names the flag: " ^ text) true (Browser_helpers.contains ~needle:debugging_flag text);
@@ -364,7 +379,9 @@ let test_debugging_flag_refused () =
 (* the fds this process has open; /dev/fd lists them on Linux and macOS *)
 let count_open_fds () = Sys.readdir "/dev/fd" |> Array.length
 
-(* an argument of 4 MiB is over the kernel's limit for one exec, so the spawn itself fails *)
+(* 4 MiB, over the limit for one exec argument on Linux and macOS *)
+let oversized_argument = String.make (4 * 1024 * 1024) 'x'
+
 let test_failed_spawn_leaves_no_profile () =
   Lwt_list.iter_s
     (fun { launch_name; start_launch } ->
@@ -374,7 +391,7 @@ let test_failed_spawn_leaves_no_profile () =
         match%lwt
           Browser_helpers.get_failure
             (start_launch ~executable:Cdp_lwt.Chrome.default_executable ~timeout:default_timeout
-               ~extra_args:[ String.make (4 * 1024 * 1024) 'x' ])
+               ~extra_args:[ oversized_argument ])
         with
         | Unix.Unix_error (Unix.E2BIG, _call, _argument) -> Lwt.return_unit
         | other_failure -> fail_unexpected ~launch_name other_failure
@@ -449,14 +466,16 @@ let with_go_file ~name scenario =
 let create_go_file path = Out_channel.with_open_bin path ignore
 
 (* an on_stderr_line that keeps each line it gets, and the lines kept so far, oldest first *)
-type line_recorder = {
-  record_line : string -> unit;
-  get_lines : unit -> string list;
-}
+module Line_recorder = struct
+  type t = {
+    record_line : string -> unit;
+    get_lines : unit -> string list;
+  }
 
-let make_line_recorder () =
-  let lines = ref [] in
-  { record_line = (fun line -> lines := line :: !lines); get_lines = (fun () -> List.rev !lines) }
+  let make () =
+    let lines = ref [] in
+    { record_line = (fun line -> lines := line :: !lines); get_lines = (fun () -> List.rev !lines) }
+end
 
 (* an empty line, a line that ends with CRLF, one with two returns before its LF, and one of 5,000 bytes *)
 let commands_before_ready =
@@ -471,26 +490,26 @@ let commands_before_ready =
 let test_on_stderr_line_gets_every_line () =
   Lwt_list.iter_s
     (fun { ready_launch_name; ready_command; ready_lines; start_ready_launch; with_ready_launch = _ } ->
-      let { record_line; get_lines } = make_line_recorder () in
+      let { Line_recorder.record_line; get_lines } = Line_recorder.make () in
       with_go_file ~name:"cdp-test-stderr-lines.go" (fun go_file ->
         with_script ~name:"cdp-test-stderr-lines"
           ~body:
-            (String.concat "\n"
-               (commands_before_ready
-               @ [
-                   ready_command;
-                   Filename.quote go_file |> wait_for_file_command;
-                   "echo 'after ready' >&2";
-                   "exec sleep 30";
-                 ]))
+            (commands_before_ready
+             @ [
+                 ready_command;
+                 Filename.quote go_file |> wait_for_file_command;
+                 "echo 'after ready' >&2";
+                 exec_sleep_command;
+               ]
+            |> String.concat "\n")
           (fun script ->
             let%lwt kill = start_ready_launch ~executable:script ~on_stderr_line:(Some record_line) in
             Lwt.finalize
               (fun () ->
                 create_go_file go_file;
                 let%lwt () =
-                  wait_until ~seconds:10.0 ~hang_message:(ready_launch_name ^ ": no line after ready") (fun () ->
-                    List.mem "after ready" (get_lines ()))
+                  wait_until ~seconds:wait_limit_seconds ~hang_message:(ready_launch_name ^ ": no line after ready")
+                    (fun () -> List.mem "after ready" (get_lines ()))
                 in
                 Alcotest.(check (list string))
                   (ready_launch_name ^ ": lines")
@@ -521,7 +540,7 @@ let test_raising_on_stderr_line () =
       Lwt_list.iter_s
         (fun { ready_launch_name; ready_command; ready_lines; start_ready_launch; with_ready_launch = _ } ->
           let case_name = ready_launch_name ^ ", " ^ hook_name in
-          let { record_line; get_lines } = make_line_recorder () in
+          let { Line_recorder.record_line; get_lines } = Line_recorder.make () in
           let raise_on_first_line line =
             record_line line;
             match line with
@@ -535,14 +554,15 @@ let test_raising_on_stderr_line () =
           in
           with_script ~name:"cdp-test-raising-line"
             ~body:
-              (String.concat "\n" [ "echo one >&2"; "echo two >&2"; "echo three >&2"; ready_command; "exec sleep 30" ])
+              (String.concat "\n"
+                 [ "echo one >&2"; "echo two >&2"; "echo three >&2"; ready_command; exec_sleep_command ])
             (fun script ->
               with_async_exception_hook ~hook:record_failure (fun () ->
                 let%lwt kill = start_ready_launch ~executable:script ~on_stderr_line:(Some raise_on_first_line) in
                 Lwt.finalize
                   (fun () ->
                     let%lwt () =
-                      wait_until ~seconds:10.0 ~hang_message:(case_name ^ ": no third line") (fun () ->
+                      wait_until ~seconds:wait_limit_seconds ~hang_message:(case_name ^ ": no third line") (fun () ->
                         List.mem "three" (get_lines ()))
                     in
                     Alcotest.(check (list string))
@@ -562,7 +582,7 @@ let test_raising_on_stderr_line () =
    ready *)
 let check_last_line_before_kill_returns
   { ready_launch_name; ready_command; ready_lines; start_ready_launch; with_ready_launch = _ } =
-  let { record_line; get_lines } = make_line_recorder () in
+  let { Line_recorder.record_line; get_lines } = Line_recorder.make () in
   with_script ~name:"cdp-test-last-line"
     ~body:
       (String.concat "\n"
@@ -575,8 +595,7 @@ let check_last_line_before_kill_returns
         (ready_lines @ [ "bye" ]) (get_lines ());
       Lwt.return_unit)
 
-(* from the script's exit, a child holds its stderr for 4 s and writes "late" after 3 s, so after any kill under 3 s;
-   sh -c keeps the profile out of its command line, so kill's hunt for helpers leaves it running *)
+(* a child holds the script's stderr for 4 s after the script exits and writes "late" at 3 s *)
 let check_kill_with_held_stderr
   ~ready_launch:{ ready_launch_name; ready_command; ready_lines = _; start_ready_launch; with_ready_launch = _ }
   ~on_stderr_line =
@@ -584,7 +603,7 @@ let check_kill_with_held_stderr
     {|sh -c 'while kill -0 $1 2>/dev/null; do sleep 0.05; done; sleep 3; echo late >&2; sleep 1' holder $$ 3<&- 4>&- &|}
   in
   with_script ~name:"cdp-test-held-stderr"
-    ~body:(String.concat "\n" [ stderr_holder; ready_command; "exec sleep 30" ])
+    ~body:(String.concat "\n" [ stderr_holder; ready_command; exec_sleep_command ])
     (fun script ->
       let%lwt kill = start_ready_launch ~executable:script ~on_stderr_line in
       let kill_started_at = Unix.gettimeofday () in
@@ -600,7 +619,7 @@ let check_no_line_after_kill ready_launch =
   let { ready_launch_name; ready_command = _; ready_lines; start_ready_launch = _; with_ready_launch = _ } =
     ready_launch
   in
-  let { record_line; get_lines } = make_line_recorder () in
+  let { Line_recorder.record_line; get_lines } = Line_recorder.make () in
   let%lwt () = check_kill_with_held_stderr ~ready_launch ~on_stderr_line:(Some record_line) in
   let%lwt () = Lwt_unix.sleep 4.0 in
   Alcotest.(check (list string)) (ready_launch_name ^ ": lines 4 s after kill returned") ready_lines (get_lines ());
@@ -662,7 +681,7 @@ let test_slow_on_stderr_line_under_flood () =
                  ready_command;
                  Filename.quote go_file |> wait_for_file_command;
                  Printf.sprintf "yes %s | head -n %d >&2" flood_line flood_line_count;
-                 "exec sleep 30";
+                 exec_sleep_command;
                ])
           (fun script ->
             let%lwt kill = start_ready_launch ~executable:script ~on_stderr_line:(Some take_line_slowly) in
@@ -681,6 +700,8 @@ let test_slow_on_stderr_line_under_flood () =
               kill)))
     ready_launches
 
+let cancel_delay_seconds = 0.2
+
 (* calls kill and cancels that call 0.2 s later; returns the kill *)
 let cancel_called_kill ~ready_launch ~case_name ~executable ~on_stderr_line =
   let { ready_launch_name = _; ready_command = _; ready_lines = _; start_ready_launch; with_ready_launch = _ } =
@@ -688,7 +709,7 @@ let cancel_called_kill ~ready_launch ~case_name ~executable ~on_stderr_line =
   in
   let%lwt kill = start_ready_launch ~executable ~on_stderr_line:(Some on_stderr_line) in
   let killing = kill () in
-  let%lwt () = Lwt_unix.sleep 0.2 in
+  let%lwt () = Lwt_unix.sleep cancel_delay_seconds in
   Lwt.cancel killing;
   let%lwt () = check_cancelled ~case_name killing in
   Lwt.return kill
@@ -705,7 +726,7 @@ let cancel_with_launch_in_its_kill ~ready_launch ~case_name ~executable ~on_stde
       Lwt.return_unit)
   in
   let%lwt kill = callback_called in
-  let%lwt () = Lwt_unix.sleep 0.2 in
+  let%lwt () = Lwt_unix.sleep cancel_delay_seconds in
   Lwt.cancel running;
   let%lwt () = check_cancelled ~case_name running in
   Lwt.return kill
@@ -736,14 +757,14 @@ let kill_cancellations =
 let check_cancelled_kill_ends_lines ~kill_cancellation:{ name_case; cancel_kill } ~ready_launch =
   let { ready_launch_name; ready_command; ready_lines; start_ready_launch = _; with_ready_launch = _ } = ready_launch in
   let case_name = name_case ready_launch_name in
-  let { record_line; get_lines } = make_line_recorder () in
+  let { Line_recorder.record_line; get_lines } = Line_recorder.make () in
   with_go_file ~name:"cdp-test-cancelled-kill.go" (fun go_file ->
     let stderr_holder =
       Printf.sprintf {|sh -c '%s; echo late >&2' holder %s 3<&- 4>&- &|} (wait_for_file_command {|"$1"|})
         (Filename.quote go_file)
     in
     with_script ~name:"cdp-test-cancelled-kill"
-      ~body:(String.concat "\n" [ stderr_holder; ready_command; "exec sleep 30" ])
+      ~body:(String.concat "\n" [ stderr_holder; ready_command; exec_sleep_command ])
       (fun script ->
         let%lwt kill = cancel_kill ~ready_launch ~case_name ~executable:script ~on_stderr_line:record_line in
         create_go_file go_file;
@@ -981,7 +1002,8 @@ let test_call_after_chrome_died () =
           | exception Unix.Unix_error (Unix.ESRCH, _call, _argument) -> ())
         chrome_pids;
       match%lwt
-        Browser_helpers.wait_for_failure ~seconds:10.0 ~hang_message:"a call after Chrome died never failed"
+        Browser_helpers.wait_for_failure ~seconds:wait_limit_seconds
+          ~hang_message:"a call after Chrome died never failed"
           (Browser_helpers.call connection Cdp.Browser.Get_version.command)
       with
       | Cdp_lwt.Connection.Connection_closed -> Lwt.return_unit
@@ -991,7 +1013,10 @@ let remove_folder path = Sys.command ("rm -rf " ^ Filename.quote path) |> ignore
 
 (* the temporary profiles in the temp dir, e.g. "cdp-chrome-1a2b3c4d" *)
 let list_profile_names () =
-  Sys.readdir (Filename.get_temp_dir_name ()) |> Array.to_list |> List.filter (String.starts_with ~prefix:"cdp-chrome-")
+  Filename.get_temp_dir_name ()
+  |> Sys.readdir
+  |> Array.to_list
+  |> List.filter (String.starts_with ~prefix:"cdp-chrome-")
 
 (* the profile dirs in the temp dir, which a helper that died without cleanup leaves *)
 let remove_profiles () =
@@ -1044,7 +1069,7 @@ let test_signal_stops_chrome () =
         let signalled_at = Unix.gettimeofday () in
         Unix.kill (-helper_process#pid) signal;
         let%lwt () = check_helper_signalled ~signal ~signal_name helper_process in
-        check_chrome_exits ~since:signalled_at ~seconds:10.0 ~after:signal_name))
+        check_chrome_exits ~since:signalled_at ~seconds:wait_limit_seconds ~after:signal_name))
     [ { signal = Sys.sigint; signal_name = "SIGINT" }; { signal = Sys.sigterm; signal_name = "SIGTERM" } ]
 
 (* the helper dies with no cleanup and its Chrome gets no signal: Chrome exits once its command pipe ends *)
@@ -1054,6 +1079,8 @@ let test_owner_sigkill_ends_chrome () =
     Unix.kill helper_process#pid Sys.sigkill;
     let%lwt () = check_helper_signalled ~signal:Sys.sigkill ~signal_name:"SIGKILL" helper_process in
     check_chrome_exits ~since:killed_at ~seconds:2.0 ~after:"SIGKILL to the owner alone")
+
+let owner_only_permissions = 0o700
 
 (* a path in the temp dir that does not exist yet; whatever is at it is removed after [scenario] *)
 let with_temp_folder ~name scenario =
@@ -1133,7 +1160,7 @@ let test_given_folder_made_by_launch () =
   Lwt_list.iter_s
     (fun { folder_run_name; run_on_folder } ->
       with_temp_folder ~name:"cdp-test-given-made" (fun base ->
-        Unix.mkdir base 0o700;
+        Unix.mkdir base owner_only_permissions;
         let parent = Filename.concat base "parent" in
         let folder = Filename.concat parent "profile" in
         let dirs_before = count_profile_dirs () in
@@ -1153,14 +1180,14 @@ let test_given_folder_made_by_launch () =
 (* a fresh folder in the temp dir is the working folder while [scenario] runs; after, the old one is put back *)
 let with_temp_working_folder ~name scenario =
   with_temp_folder ~name (fun folder ->
-    Unix.mkdir folder 0o700;
+    Unix.mkdir folder owner_only_permissions;
     let previous_folder = Sys.getcwd () in
     Sys.chdir folder;
     Lwt.finalize scenario (fun () ->
       Sys.chdir previous_folder;
       Lwt.return_unit))
 
-(* Sys.getcwd is read after the change, as launch reads it: the temp dir's name can go through a link *)
+(* "./cdp-test-relative//a/../profile/" reaches Chrome as <cwd>/cdp-test-relative/profile *)
 let test_relative_user_data_dir () =
   with_temp_working_folder ~name:"cdp-test-relative-working" (fun () ->
     let base = Filename.concat (Sys.getcwd ()) "cdp-test-relative" in
@@ -1200,54 +1227,55 @@ let test_given_folder_kept () =
           Lwt.return_unit)
         folder_runs
     in
-    (* the last launch comes right after a kill, with no wait for the helpers, which a given folder does not hunt *)
+    (* a new launch right after kill, with no wait *)
     let%lwt () = launch_then_kill.run_on_folder ~folder ~while_running:(fun () -> Lwt.return_unit) in
     check_launch_answers_call ~user_data_dir:folder)
 
 (* what launch_and_wait.exe printed and how it ended, when it ended by itself *)
-type helper_end = {
-  helper_output : string;
-  helper_status : Unix.process_status;
-}
+module Helper_end = struct
+  type t = {
+    helper_output : string;
+    helper_status : Unix.process_status;
+  }
 
-(* runs launch_and_wait.exe with [arguments] until it exits, then [scenario]; [extra_environment] comes before this
-   process's environment. After, SIGKILLs what is left of its job *)
-let with_helper_to_end ~arguments ~extra_environment scenario =
-  let environment =
-    Array.concat [ extra_environment; [| "TMPDIR=" ^ Filename.get_temp_dir_name () |]; Unix.environment () ]
-  in
-  Lwt_process.with_process_in ~env:environment
-    ("", Array.of_list (launch_and_wait_path :: arguments))
-    (fun helper_process ->
-      Lwt.finalize
-        (fun () ->
-          let%lwt helper_end =
-            Browser_helpers.fail_after ~seconds:30.0 ~hang_message:"the helper did not exit"
-              (let%lwt helper_output = Lwt_io.read helper_process#stdout in
-               let%lwt helper_status = helper_process#status in
-               Lwt.return { helper_output; helper_status })
-          in
-          scenario helper_end)
-        (fun () ->
-          (match Unix.kill (-helper_process#pid) Sys.sigkill with
-          | () -> ()
-          | exception Unix.Unix_error (_gone, _call, _argument) -> ());
-          Lwt.return_unit))
+  (* runs launch_and_wait.exe with [arguments] until it exits, then [scenario]; [extra_environment] comes before this
+     process's environment. After, SIGKILLs what is left of its job *)
+  let with_helper_to_end ~arguments ~extra_environment scenario =
+    let environment =
+      Array.concat [ extra_environment; [| "TMPDIR=" ^ Filename.get_temp_dir_name () |]; Unix.environment () ]
+    in
+    Lwt_process.with_process_in ~env:environment
+      ("", Array.of_list (launch_and_wait_path :: arguments))
+      (fun helper_process ->
+        Lwt.finalize
+          (fun () ->
+            let%lwt helper_end =
+              Browser_helpers.fail_after ~seconds:30.0 ~hang_message:"the helper did not exit"
+                (let%lwt helper_output = Lwt_io.read helper_process#stdout in
+                 let%lwt helper_status = helper_process#status in
+                 Lwt.return { helper_output; helper_status })
+            in
+            scenario helper_end)
+          (fun () ->
+            (match Unix.kill (-helper_process#pid) Sys.sigkill with
+            | () -> ()
+            | exception Unix.Unix_error (_gone, _call, _argument) -> ());
+            Lwt.return_unit))
 
-let check_helper_ended_normally ~case_name { helper_output; helper_status } =
-  Alcotest.(check string) (case_name ^ ": helper output") "ready\n" helper_output;
-  Alcotest.(check exit_status_testable) (case_name ^ ": helper exit status") (Unix.WEXITED 0) helper_status
+  let check_helper_ended_normally ~case_name { helper_output; helper_status } =
+    Alcotest.(check string) (case_name ^ ": helper output") "ready\n" helper_output;
+    Alcotest.(check exit_status_testable) (case_name ^ ": helper exit status") (Unix.WEXITED 0) helper_status
+end
 
-(* the helper launches over a port and returns without kill: Chrome does not end with it, so only the exit hook's SIGKILL
-   stops it *)
+(* the helper returns without kill, so the exit hook stops Chrome *)
 let test_exit_hook_keeps_given_folder () =
   let%lwt () =
     with_temp_folder ~name:"cdp-test-exit-hook" (fun base ->
       let folder = Filename.concat base "profile" in
       let case_name = "given folder" in
-      with_helper_to_end ~arguments:[ "--exit-without-kill"; "--port"; "--user-data-dir"; folder ]
+      Helper_end.with_helper_to_end ~arguments:[ "--exit-without-kill"; "--port"; "--user-data-dir"; folder ]
         ~extra_environment:[||] (fun helper_end ->
-        check_helper_ended_normally ~case_name helper_end;
+        Helper_end.check_helper_ended_normally ~case_name helper_end;
         let%lwt () = wait_until_no_chrome_on ~case_name ~folder ~seconds:5.0 in
         Alcotest.(check bool)
           (case_name ^ ": the folder is kept with what Chrome wrote")
@@ -1256,8 +1284,9 @@ let test_exit_hook_keeps_given_folder () =
   in
   let case_name = "temporary profile" in
   let dirs_before = count_profile_dirs () in
-  with_helper_to_end ~arguments:[ "--exit-without-kill"; "--port" ] ~extra_environment:[||] (fun helper_end ->
-    check_helper_ended_normally ~case_name helper_end;
+  Helper_end.with_helper_to_end ~arguments:[ "--exit-without-kill"; "--port" ] ~extra_environment:[||]
+    (fun helper_end ->
+    Helper_end.check_helper_ended_normally ~case_name helper_end;
     let%lwt () =
       wait_until ~seconds:5.0 ~hang_message:(case_name ^ ": a Chrome process still runs after 5 s") (fun () ->
         Browser_helpers.find_chrome_command_lines () = [])
@@ -1273,12 +1302,12 @@ let make_dump_location_body ~location_file =
       Printf.sprintf {|printf '%%s' "$BREAKPAD_DUMP_LOCATION" > %s|} (Filename.quote location_file);
       {|mkdir -p "$BREAKPAD_DUMP_LOCATION" && touch "$BREAKPAD_DUMP_LOCATION/fake.dmp"|};
       fake_announcement_command;
-      "exec sleep 30";
+      exec_sleep_command;
     ]
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-(* the program's own location is set in the helper's environment, since this process cannot unset it after *)
+(* a given folder gets the dumps; a location set in the environment wins *)
 let test_given_folder_gets_crash_dumps () =
   match Sys.getenv_opt "BREAKPAD_DUMP_LOCATION" with
   | Some location ->
@@ -1288,7 +1317,7 @@ let test_given_folder_gets_crash_dumps () =
       location
   | None ->
     with_temp_folder ~name:"cdp-test-dumps" (fun base ->
-      Unix.mkdir base 0o700;
+      Unix.mkdir base owner_only_permissions;
       let folder = Filename.concat base "profile" in
       let location_file = Filename.concat base "location" in
       let own_location = Filename.concat base "own-dumps" in
@@ -1304,11 +1333,11 @@ let test_given_folder_gets_crash_dumps () =
           (Sys.file_exists (Filename.concat dump_folder "fake.dmp"));
         Sys.remove location_file;
         let case_name = "own location" in
-        with_helper_to_end
+        Helper_end.with_helper_to_end
           ~arguments:[ "--exit-without-kill"; "--port"; "--user-data-dir"; folder ]
           ~extra_environment:[| "CDP_CHROME=" ^ script; "BREAKPAD_DUMP_LOCATION=" ^ own_location |]
           (fun helper_end ->
-            check_helper_ended_normally ~case_name helper_end;
+            Helper_end.check_helper_ended_normally ~case_name helper_end;
             Alcotest.(check string) (case_name ^ ": BREAKPAD_DUMP_LOCATION") own_location (read_file location_file);
             Lwt.return_unit)))
 
@@ -1343,7 +1372,7 @@ let check_launch_refused ~profile_launch:{ profile_launch_name; start_profile_la
   let dirs_before = count_profile_dirs () in
   let%lwt () =
     match%lwt
-      Browser_helpers.get_failure (start_profile_launch ~executable:"not-a-chrome-anywhere" ~user_data_dir ~extra_args)
+      Browser_helpers.get_failure (start_profile_launch ~executable:missing_executable ~user_data_dir ~extra_args)
     with
     | Invalid_argument text ->
       Alcotest.(check string)
@@ -1359,9 +1388,11 @@ let check_launch_refused ~profile_launch:{ profile_launch_name; start_profile_la
 (* the launch passes every check and fails only on the missing executable *)
 let check_launch_not_refused ~profile_launch:{ profile_launch_name; start_profile_launch } ~user_data_dir ~extra_args =
   match%lwt
-    Browser_helpers.get_failure (start_profile_launch ~executable:"not-a-chrome-anywhere" ~user_data_dir ~extra_args)
+    Browser_helpers.get_failure (start_profile_launch ~executable:missing_executable ~user_data_dir ~extra_args)
   with
-  | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found "not-a-chrome-anywhere") -> Lwt.return_unit
+  | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Executable_not_found executable)
+    when String.equal executable missing_executable ->
+    Lwt.return_unit
   | other_failure -> fail_unexpected ~launch_name:profile_launch_name other_failure
 
 let user_data_dir_flags =
@@ -1428,20 +1459,19 @@ let test_empty_or_whitespace_folder_refused () =
       check_launch_not_refused ~profile_launch ~user_data_dir:(Some "/tmp/job\xc2\xa0") ~extra_args:[])
     profile_launches
 
-(* an argument of 4 MiB is over Linux's limit for one argument and over macOS's ARG_MAX, so the spawn itself fails *)
 let test_failed_spawn_keeps_given_folder () =
   Lwt_list.iter_s
     (fun profile_launch ->
       let { profile_launch_name; start_profile_launch } = profile_launch in
       with_temp_folder ~name:"cdp-test-spawn-fails" (fun folder ->
-        Unix.mkdir folder 0o700;
+        Unix.mkdir folder owner_only_permissions;
         let kept_file = Filename.concat folder "kept.txt" in
         Out_channel.with_open_bin kept_file (fun channel -> output_string channel "the program's own file");
         let%lwt () =
           match%lwt
             Browser_helpers.get_failure
               (start_profile_launch ~executable:Cdp_lwt.Chrome.default_executable ~user_data_dir:(Some folder)
-                 ~extra_args:[ String.make (4 * 1024 * 1024) 'x' ])
+                 ~extra_args:[ oversized_argument ])
           with
           | Unix.Unix_error (Unix.E2BIG, _call, _argument) -> Lwt.return_unit
           | other_failure -> fail_unexpected ~launch_name:profile_launch_name other_failure
@@ -1465,7 +1495,7 @@ let describe_folder_failure failure =
 (* the fake Chrome writes its pid file when a launch starts it; a link that leads nowhere is not a folder either *)
 let test_file_as_user_data_dir_refused () =
   with_temp_folder ~name:"cdp-test-file-profile" (fun base ->
-    Unix.mkdir base 0o700;
+    Unix.mkdir base owner_only_permissions;
     let pid_file = Filename.concat base "chrome.pid" in
     let file = Filename.concat base "notes.txt" in
     let inside_file = Filename.concat file "profile" in
@@ -1484,8 +1514,8 @@ let test_file_as_user_data_dir_refused () =
                     Browser_helpers.get_failure
                       (start_profile_launch ~executable:script ~user_data_dir:(Some user_data_dir) ~extra_args:[])
                   in
-                  Lwt.return
-                    (Printf.sprintf "%s, %s: %s" profile_launch_name user_data_dir (describe_folder_failure failure)))
+                  Printf.sprintf "%s, %s: %s" profile_launch_name user_data_dir (describe_folder_failure failure)
+                  |> Lwt.return)
                 [ file; inside_file; link ])
             profile_launches
         in
@@ -1511,13 +1541,13 @@ let test_file_as_user_data_dir_refused () =
 (* a link to locked/target with locked at mode 0o000: mkdir sees the link, and stat may not follow it *)
 let test_user_data_dir_behind_locked_folder_refused () =
   with_temp_folder ~name:"cdp-test-locked-profile" (fun base ->
-    Unix.mkdir base 0o700;
+    Unix.mkdir base owner_only_permissions;
     let pid_file = Filename.concat base "chrome.pid" in
     let locked = Filename.concat base "locked" in
     let target = Filename.concat locked "target" in
     let link = Filename.concat base "link" in
-    Unix.mkdir locked 0o700;
-    Unix.mkdir target 0o700;
+    Unix.mkdir locked owner_only_permissions;
+    Unix.mkdir target owner_only_permissions;
     Unix.symlink target link;
     Unix.chmod locked 0o000;
     Lwt.finalize
@@ -1532,7 +1562,7 @@ let test_user_data_dir_behind_locked_folder_refused () =
                     Browser_helpers.get_failure
                       (start_profile_launch ~executable:script ~user_data_dir:(Some link) ~extra_args:[])
                   in
-                  Lwt.return (Printf.sprintf "%s: %s" profile_launch_name (describe_folder_failure failure)))
+                  Printf.sprintf "%s: %s" profile_launch_name (describe_folder_failure failure) |> Lwt.return)
                 profile_launches
             in
             Alcotest.(check (list string))
@@ -1542,7 +1572,7 @@ let test_user_data_dir_behind_locked_folder_refused () =
             Alcotest.(check bool) "no Chrome started" false (Sys.file_exists pid_file);
             Lwt.return_unit))
       (fun () ->
-        Unix.chmod locked 0o700;
+        Unix.chmod locked owner_only_permissions;
         Lwt.return_unit))
 
 (* the two kinds of launch on a given folder with an on_stderr_line *)
@@ -1571,17 +1601,29 @@ let callback_launches =
     };
   ]
 
-(* 4,999 numbered lines and a last one, about 50 KB; at 1 ms per line on_stderr_line takes about 5 s for them all *)
-let slow_tail_line_count = 4999
+(* the number of Chrome's last stderr lines that a launch error keeps *)
+let stderr_tail_size = 10
 
+(* 999 numbered lines and a last one, about 9 KB *)
+let slow_tail_line_count = 999
+
+let slow_tail_first_line = "line 1"
 let slow_tail_last_line = "fatal: the last line"
 
-(* the shell command that writes "line 1" to "line 4999", then the last line, to stderr *)
-let slow_tail_command =
-  Printf.sprintf {|i=1; while [ $i -le %d ]; do echo "line $i" >&2; i=$((i + 1)); done; echo %s >&2|}
-    slow_tail_line_count (Filename.quote slow_tail_last_line)
+(* a child that waits until the script is gone, then 0.3 s, then writes "line 1" to "line 999" and the last line *)
+let slow_tail_writer =
+  let writer_script =
+    String.concat "; "
+      [
+        "while kill -0 $1 2>/dev/null; do sleep 0.05; done";
+        "sleep 0.3";
+        Printf.sprintf {|i=1; while [ $i -le %d ]; do echo "line $i" >&2; i=$((i + 1)); done|} slow_tail_line_count;
+        {|echo "$2" >&2|};
+      ]
+  in
+  Printf.sprintf "sh -c %s writer $$ %s 3<&- 4>&- &" (Filename.quote writer_script) (Filename.quote slow_tail_last_line)
 
-(* e.g. "Exited_early, WEXITED 7, line 4991 | line 4992 | ... | fatal: the last line" *)
+(* e.g. "Exited_early, WEXITED 7, line 991 | line 992 | ... | fatal: the last line" *)
 let describe_launch_error failure =
   match failure with
   | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr; exit_status = Some status }) ->
@@ -1590,12 +1632,18 @@ let describe_launch_error failure =
     Printf.sprintf "Start_timeout, %s" (String.concat " | " stderr)
   | other_failure -> Printexc.to_string other_failure
 
-(* a given folder, since a temporary profile's hunt for helpers gives the reader time; the timeout's lines come from a
-   child, so on a small pipe, such as macOS's, the last one still comes after SIGTERM *)
+(* a slow on_stderr_line still leaves the last 10 lines in Exited_early and Start_timeout *)
 let test_slow_on_stderr_line_keeps_tail () =
-  let take_line_slowly (_line : string) = Unix.sleepf 0.001 in
+  let take_line_slowly line =
+    match String.equal line slow_tail_first_line with
+    | false -> ()
+    | true -> Unix.sleepf 2.0
+  in
+  let tail_numbered_line_count = stderr_tail_size - 1 in
   let tail =
-    List.init 9 (fun index -> Printf.sprintf "line %d" (slow_tail_line_count - 8 + index)) @ [ slow_tail_last_line ]
+    List.init tail_numbered_line_count (fun index ->
+      Printf.sprintf "line %d" (slow_tail_line_count - tail_numbered_line_count + 1 + index))
+    @ [ slow_tail_last_line ]
     |> String.concat " | "
   in
   with_temp_folder ~name:"cdp-test-slow-tail" (fun folder ->
@@ -1606,16 +1654,17 @@ let test_slow_on_stderr_line_keeps_tail () =
             Browser_helpers.get_failure
               (start_callback_launch ~executable:script ~timeout ~user_data_dir:folder ~on_stderr_line:take_line_slowly)
           in
-          Lwt.return (Printf.sprintf "%s, %s: %s" callback_launch_name ending (describe_launch_error failure)))
+          Printf.sprintf "%s, %s: %s" callback_launch_name ending (describe_launch_error failure) |> Lwt.return)
         callback_launches
     in
     let%lwt early_exits =
-      with_script ~name:"cdp-test-slow-tail-exit" ~body:(slow_tail_command ^ "\nexit 7") (fun script ->
-        describe_failures ~script ~timeout:default_timeout ~ending:"early exit")
+      with_script ~name:"cdp-test-slow-tail-exit"
+        ~body:(String.concat "\n" [ slow_tail_writer; "exit 7" ])
+        (fun script -> describe_failures ~script ~timeout:default_timeout ~ending:"early exit")
     in
     let%lwt timeouts =
       with_script ~name:"cdp-test-slow-tail-sleep"
-        ~body:("(" ^ slow_tail_command ^ ") &\nexec sleep 30")
+        ~body:(String.concat "\n" [ slow_tail_writer; exec_sleep_command ])
         (fun script -> describe_failures ~script ~timeout:0.5 ~ending:"timeout")
     in
     Alcotest.(check (list string))
@@ -1650,7 +1699,9 @@ let make_self_exiting_body ~pid_file ~go_file =
 (* lets that fake Chrome exit, waits until its pid is gone, then 0.2 s more for the launch to see the exit *)
 let end_self_exiting_chrome ~go_file ~pid =
   create_go_file go_file;
-  let%lwt () = wait_until ~seconds:10.0 ~hang_message:"the fake Chrome did not exit" (fun () -> is_process_gone pid) in
+  let%lwt () =
+    wait_until ~seconds:wait_limit_seconds ~hang_message:"the fake Chrome did not exit" (fun () -> is_process_gone pid)
+  in
   Lwt_unix.sleep 0.2
 
 (* the reason of the refusal of [folder] while a Chrome of this program runs on it *)
@@ -1700,20 +1751,22 @@ let test_folder_in_use_refused () =
 let test_folder_inside_in_use_refused () =
   let%lwt () =
     with_temp_folder ~name:"cdp-test-inside-given" (fun folder ->
-      with_script ~name:"cdp-test-runs-on-folder" ~body:(fake_announcement_command ^ "\nexec sleep 30") (fun script ->
-        let%lwt chrome = Cdp_lwt.Chrome.launch_with_port ~executable:script ~user_data_dir:folder () in
-        Lwt.finalize
-          (fun () ->
-            let inside_folder = Filename.concat folder "sub" in
-            Lwt_list.iter_s
-              (fun profile_launch ->
-                let%lwt () =
-                  check_launch_refused ~profile_launch ~user_data_dir:(Some inside_folder) ~extra_args:[]
-                    ~expected_reason:(describe_in_use_refusal inside_folder)
-                in
-                check_launch_not_refused ~profile_launch ~user_data_dir:(Some (folder ^ "-other")) ~extra_args:[])
-              profile_launches)
-          chrome.kill))
+      with_script ~name:"cdp-test-runs-on-folder"
+        ~body:(String.concat "\n" [ fake_announcement_command; exec_sleep_command ])
+        (fun script ->
+          let%lwt chrome = Cdp_lwt.Chrome.launch_with_port ~executable:script ~user_data_dir:folder () in
+          Lwt.finalize
+            (fun () ->
+              let inside_folder = Filename.concat folder "sub" in
+              Lwt_list.iter_s
+                (fun profile_launch ->
+                  let%lwt () =
+                    check_launch_refused ~profile_launch ~user_data_dir:(Some inside_folder) ~extra_args:[]
+                      ~expected_reason:(describe_in_use_refusal inside_folder)
+                  in
+                  check_launch_not_refused ~profile_launch ~user_data_dir:(Some (folder ^ "-other")) ~extra_args:[])
+                profile_launches)
+            chrome.kill))
   in
   let temp_dir = Filename.get_temp_dir_name () in
   let pid_file = Filename.concat temp_dir "cdp-test-temporary-exits.pid" in
@@ -1773,6 +1826,9 @@ let find_non_renderer_processes_using ~folder =
 (* e.g. "123 /opt/google/chrome/chrome --type=zygote --user-data-dir=/tmp/profile" *)
 let describe_process { Browser_helpers.Process.pid; command_line } = Printf.sprintf "%d %s" pid command_line
 
+(* how Chrome 148 exits when another Chrome holds its profile *)
+let profile_in_use_exit_status = Unix.WEXITED 21
+
 (* chrome-headless-shell has no profile lock, so there the second launch starts *)
 let test_other_program_chrome_keeps_running () =
   let is_default_executable_headless_shell =
@@ -1797,7 +1853,7 @@ let test_other_program_chrome_keeps_running () =
                 with
                 | Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = _; exit_status }) ->
                   Alcotest.(check (option exit_status_testable))
-                    (folder_run_name ^ ": exit status") (Some (Unix.WEXITED 21)) exit_status;
+                    (folder_run_name ^ ": exit status") (Some profile_in_use_exit_status) exit_status;
                   Lwt.return_unit
                 | other_failure -> fail_unexpected ~launch_name:folder_run_name other_failure
               in
@@ -1816,7 +1872,7 @@ let test_other_program_chrome_keeps_running () =
         in
         Unix.kill (-helper_process#pid) Sys.sigterm;
         let%lwt () = check_helper_signalled ~signal:Sys.sigterm ~signal_name:"SIGTERM" helper_process in
-        wait_until_no_chrome_on ~case_name:"the other program's Chrome" ~folder ~seconds:10.0))
+        wait_until_no_chrome_on ~case_name:"the other program's Chrome" ~folder ~seconds:wait_limit_seconds))
 
 (* runs last: with stdin closed, the command pipe or /dev/null takes fd 0, which Chrome's shell must still get *)
 let test_launch_after_stdin_closed () =
@@ -1877,7 +1933,8 @@ let () =
                 before anything starts"
                test_debugging_flag_refused;
              Browser_helpers.define_test "a spawn that fails leaves no profile" test_failed_spawn_leaves_no_profile;
-             Browser_helpers.define_test "on_stderr_line gets every line in order, empty ones too, cut at 4,096 bytes"
+             Browser_helpers.define_test
+               "on_stderr_line gets every line in order, empty ones too, kept to their first 4,096 bytes"
                test_on_stderr_line_gets_every_line;
              Browser_helpers.define_test
                "an on_stderr_line that raises goes to the async exception hook and the reading goes on"

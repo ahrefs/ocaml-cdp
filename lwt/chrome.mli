@@ -3,14 +3,12 @@
 module Port_launch : sig
   (** A Chrome that {!launch_with_port} started, with a DevTools port. [ws_url] is the DevTools WebSocket address to
       connect a transport to; [kill] stops Chrome (SIGTERM, SIGKILL after 2s), then kills any helper process still
-      using a temporary profile, then waits up to 1 s for the end of Chrome's stderr after Chrome exited, then removes
-      the profile directory, retried briefly, only when the launch made it as a temporary profile, without
-      [user_data_dir]. [kill] never removes a given [user_data_dir], also not one the launch made. Calling [kill] again
-      waits for the first call instead of stopping twice, and a child the program forks never stops its parent's
-      Chrome. Chrome stays in the program's process group, so Ctrl-C reaches it as usual; a Chrome still running when
-      the program exits normally is killed then. Crash dumps go into the profile, unless the program set its own
-      location, with [BREAKPAD_DUMP_LOCATION] in its environment or an [extra_args] entry that starts with
-      [--breakpad-dump-location]. *)
+      using a temporary profile, waits up to 1 s for the end of Chrome's stderr, then removes the profile directory,
+      retried briefly, only when the launch made it as a temporary profile; a given [user_data_dir] stays. Calling
+      [kill] again waits for the first call instead of stopping twice, and a child the program forks never stops its
+      parent's Chrome. Chrome stays in the program's process group, so Ctrl-C reaches it as usual; a Chrome still
+      running when the program exits normally is killed then. Crash dumps go into the profile, unless the program set
+      its own location with [BREAKPAD_DUMP_LOCATION] or a [--breakpad-dump-location] entry in [extra_args]. *)
   type t = private {
     ws_url : string;
     kill : unit -> unit Lwt.t;
@@ -20,11 +18,9 @@ end
 (** A Chrome that {!launch} started, talking over a pipe. [transport] carries one connection: pass it to
     [Connection.create] or [Connection.with_connection] once. Closing that connection ends Chrome, unless a child that
     the program forked after the launch still holds the pipe; [kill] still removes a temporary profile. [kill] closes
-    the pipe, then stops Chrome as {!Port_launch.t}'s [kill] does: it waits up to 1 s for the end of Chrome's stderr
-    after Chrome exited, and removes the profile only when the launch made it as a temporary profile, without
-    [user_data_dir]; it never removes a given [user_data_dir], also not one the launch made. After the connection ends,
-    for example when Chrome exited and [Connection.closed] resolved, still call [kill], which closes the pipe's fds and
-    removes a temporary profile; [Connection.close] closes the fds only.
+    the pipe, then stops Chrome and removes a temporary profile as {!Port_launch.t}'s [kill] does. After the connection
+    ends, for example when Chrome exited and [Connection.closed] resolved, still call [kill], which closes the pipe's
+    fds and removes a temporary profile; [Connection.close] closes the fds only.
 
     Chrome also ends when the program dies, even from [kill -9], because the pipe closes, but its profile folder can
     stay. A child that the program forked after the launch holds the pipe too, so Chrome then lives until that child
@@ -40,11 +36,8 @@ type t = private {
   kill : unit -> unit Lwt.t;
 }
 
-(** Why {!launch} or {!launch_with_port} failed. [stderr] is the tail of what Chrome wrote before dying. After the
-    launch stopped Chrome, it waits up to 1 s more for the end of Chrome's stderr before it takes the tail, so a slow
-    [on_stderr_line] does not cut it short. [exit_status] is how Chrome ended, when it exited by itself within 1 s of
-    the end of its pipe or its stderr; [None] when it was still running then, so the launch stopped it, or when the
-    program reaped it itself. *)
+(** Why {!launch} or {!launch_with_port} failed. [stderr] is the tail of what Chrome wrote before dying. [exit_status]
+    is how Chrome ended; [None] when it still ran 1 s after its pipe or stderr ended, or the program reaped it. *)
 type launch_error =
   | Executable_not_found of string
   | Start_timeout of {
@@ -75,7 +68,7 @@ val default_executable : string
       also after whitespace, which Chrome drops, fails with [Invalid_argument] before anything starts.
 
     Fails with {!Launch_failed}, or with the [Unix.Unix_error] of a spawn that failed or of making or checking the
-    [user_data_dir]. A temporary profile is removed first; a given folder stays. *)
+    [user_data_dir], after a temporary profile is removed. *)
 val launch :
   ?executable:string ->
   ?no_sandbox:bool ->
@@ -110,39 +103,19 @@ val with_launch :
     - [no_sandbox]: turn off Chrome's sandbox.
     - [headless]: [true] (the default) runs without a window; [false] opens a visible browser.
     - [port]: DevTools port; [0] (the default) picks any free port.
-    - [user_data_dir]: the profile folder, instead of a fresh private one. A relative path is taken from the program's
-      working folder at launch. An empty string fails with [Invalid_argument] before anything starts, and so does a
-      folder whose absolute, normalized path ends in a space, tab, line feed, vertical tab, form feed or carriage
-      return, which Chrome drops. After its other checks and before Chrome starts, the launch makes the folder when it
-      is missing, with each missing parent, all with mode 0o700. A path that is there and is not a folder, such as a
-      file or a link that does not lead to a folder, fails with [Invalid_argument]. Any other failure to make the folder
-      or to check what is there fails with that [Unix.Unix_error], such as a parent that is a file, or a link into a
-      folder the program may not enter. The launch never removes the folder, not even one it made, also not when its
-      spawn fails. [kill] and the exit hook stop Chrome and leave the folder, and they stop only the launched Chrome,
-      never another process that uses the folder. Crash dumps go into its [Crash Reports], unless the program set its
-      own location, with [BREAKPAD_DUMP_LOCATION] in its environment or an [extra_args] entry that starts with
-      [--breakpad-dump-location]. A launch fails with [Invalid_argument] when its folder is, or is inside, the
-      [user_data_dir] of a Chrome this program launched that still runs, or the temporary profile of a launch whose
-      [kill] has not returned, since [kill] removes that profile with what is in it; folders compare as absolute,
-      normalized paths. Use one folder per running Chrome: the launch cannot see other programs, the chrome binary exits
-      when another Chrome uses the folder, so the launch fails with [Exited_early], and chrome-headless-shell has no
-      such lock and starts.
-    - [on_stderr_line]: called with each line Chrome writes to stderr, empty ones too, from the first, until its stderr
-      ends, without the line end and cut at 4,096 bytes. [kill] waits up to 1 s for the end of Chrome's stderr, and
-      once [kill] returned or a call of it was cancelled, the callback is not called again and is let go; later lines
-      are read and dropped. A slow callback slows the reading. The reader lets other Lwt work run once per read of up
-      to 4,096 bytes, so that work can wait for the calls of the callback on the lines of two reads, up to 8,192 bytes.
-      It runs inside the reader of Chrome's stderr, so a callback that blocks stops the reading, and a Chrome whose
-      stderr pipe is full then waits. An exception from it goes to [Lwt.async_exception_hook]: Lwt's default hook prints
-      it and exits the program, so the reading goes on only when the program set its own hook. An exception from the
-      program's hook is dropped, and the reading goes on.
+    - [user_data_dir]: the profile folder instead of a fresh private one, made when missing, with its parents, mode
+      0o700, and never removed, also when the launch made it. A path that is empty, ends in whitespace, is not a folder,
+      or is at or inside the folder of a running Chrome of this program fails with [Invalid_argument] before anything
+      starts; other failures to make or check it fail with [Unix.Unix_error]. Use one folder per running Chrome.
+    - [on_stderr_line]: gets each line Chrome writes to stderr, without the line end and cut at 4,096 bytes, until its
+      stderr ends or [kill] returns or is cancelled; later lines are read and dropped. An exception from it goes to
+      [Lwt.async_exception_hook], whose default prints it and exits the program; one from that hook is dropped.
     - [extra_args]: appended to the Chrome command line. An argument whose switch is [user-data-dir], with two dashes
-      or one, also with whitespace before or after it, fails with [Invalid_argument] before anything starts; pass the
-      folder as [user_data_dir].
+      or one, also with whitespace around it, fails with [Invalid_argument] before anything starts; use [user_data_dir].
 
     Fails with {!Launch_failed}, whose {!launch_error} says why: the executable is missing, the announcement timed out,
     or Chrome exited early. Fails with the [Unix.Unix_error] of a spawn that failed or of making or checking the
-    [user_data_dir]. A temporary profile is removed first; a given folder stays. *)
+    [user_data_dir], after a temporary profile is removed. *)
 val launch_with_port :
   ?executable:string ->
   ?no_sandbox:bool ->

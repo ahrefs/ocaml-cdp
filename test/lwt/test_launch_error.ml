@@ -1,18 +1,18 @@
 (* The printed text of a launch error, with no Chrome started. *)
 
-let print_exited_early ~exit_status =
+let describe_exited_early ~exit_status =
   Cdp_lwt.Chrome.Launch_failed (Cdp_lwt.Chrome.Exited_early { stderr = [ "boom" ]; exit_status }) |> Printexc.to_string
 
 let test_exit_code_printed () =
   Alcotest.(check string)
     "WEXITED 1" "Cdp_lwt.Chrome.Launch_failed: Chrome exited with code 1 before it was ready; stderr: boom"
-    (print_exited_early ~exit_status:(Some (Unix.WEXITED 1)));
+    (describe_exited_early ~exit_status:(Some (Unix.WEXITED 1)));
   Alcotest.(check string)
     "WSIGNALED sigkill" "Cdp_lwt.Chrome.Launch_failed: Chrome exited before it was ready; stderr: boom"
-    (print_exited_early ~exit_status:(Some (Unix.WSIGNALED Sys.sigkill)));
+    (describe_exited_early ~exit_status:(Some (Unix.WSIGNALED Sys.sigkill)));
   Alcotest.(check string)
     "None" "Cdp_lwt.Chrome.Launch_failed: Chrome exited before it was ready; stderr: boom"
-    (print_exited_early ~exit_status:None)
+    (describe_exited_early ~exit_status:None)
 
 let () =
   Alcotest.run "cdp-lwt launch error"
