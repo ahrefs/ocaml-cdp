@@ -4,14 +4,16 @@
   test_send_all
   test_reassembly
   test_libcurl_check
-  test_pipe_transport)
+  test_pipe_transport
+  test_launch_error)
  (modules
   lwt_test_helpers
   test_connection
   test_send_all
   test_reassembly
   test_libcurl_check
-  test_pipe_transport)
+  test_pipe_transport
+  test_launch_error)
  (libraries
   cdp
   cdp_lwt
@@ -55,3 +57,9 @@
  (package cdp-lwt)
  (action
   (run ./test_send_all.exe)))
+
+(rule
+ (alias runtest)
+ (package cdp-lwt)
+ (action
+  (run ./test_launch_error.exe)))

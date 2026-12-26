@@ -144,19 +144,33 @@ let list_processes_from_ps ~keep =
   | Unix.WEXITED 0 -> found
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failwith "ps failed, so the Chrome processes are unknown"
 
+(* the running processes whose command line [keep] accepts, from /proc where there is one, else from ps *)
+let list_processes ~keep =
+  match Sys.file_exists "/proc/self/cmdline" with
+  | false -> list_processes_from_ps ~keep
+  | true -> list_processes_from_proc ~keep
+
 (* the running Chrome processes whose profile is in the temp dir, the crash reporter included *)
 let find_chrome_processes () =
   let profile_prefix = Filename.concat (Filename.get_temp_dir_name ()) "cdp-chrome-" in
   let profile_flags = [ "--user-data-dir=" ^ profile_prefix; "--database=" ^ profile_prefix ] in
   let is_chrome_command_line command_line = List.exists (fun needle -> contains ~needle command_line) profile_flags in
-  match Sys.file_exists "/proc/self/cmdline" with
-  | false -> list_processes_from_ps ~keep:is_chrome_command_line
-  | true -> list_processes_from_proc ~keep:is_chrome_command_line
+  list_processes ~keep:is_chrome_command_line
 
 let find_chrome_command_lines () =
   find_chrome_processes () |> List.map (fun { Process.pid = _; command_line } -> command_line)
 
 let find_chrome_pids () = find_chrome_processes () |> List.map (fun { Process.pid; command_line = _ } -> pid)
+
+(* the running processes whose arguments hold "--user-data-dir=FOLDER ", e.g. a Chrome given [folder] *)
+let find_processes_using ~folder =
+  let needle = "--user-data-dir=" ^ folder ^ " " in
+  (* the listed command lines are trimmed, so a last argument has no space after it *)
+  let is_using_folder command_line = contains ~needle (command_line ^ " ") in
+  list_processes ~keep:is_using_folder
+
+let find_command_lines_using ~folder =
+  find_processes_using ~folder |> List.map (fun { Process.pid = _; command_line } -> command_line)
 
 (* "A0E2" for "0100007F:A0E2", "9222" for "n[::1]:9222" *)
 let get_text_after_last_colon text =
