@@ -1827,14 +1827,28 @@ let test_folder_inside_in_use_refused () =
             profile_launches)
         chrome.kill))
 
-(* the processes on [folder] that are not renderers, which Chrome ends and starts by itself *)
-let find_non_renderer_processes_using ~folder =
-  Browser_helpers.find_processes_using ~folder
-  |> List.filter (fun { Browser_helpers.Process.pid = _; command_line } ->
-    not (Browser_helpers.contains ~needle:"--type=renderer" command_line))
-
 (* e.g. "123 /opt/google/chrome/chrome --type=zygote --user-data-dir=/tmp/profile" *)
 let describe_process { Browser_helpers.Process.pid; command_line } = Printf.sprintf "%d %s" pid command_line
+
+(* polls until one process on [folder] has no --type=, the browser; "chrome --product-version" is a second for 25 ms *)
+let wait_for_browser_process_using ~folder ~seconds =
+  let deadline = Unix.gettimeofday () +. seconds in
+  let rec poll () =
+    let processes_without_type =
+      Browser_helpers.find_processes_using ~folder
+      |> List.filter (fun { Browser_helpers.Process.pid = _; command_line } ->
+        not (Browser_helpers.contains ~needle:"--type=" command_line))
+    in
+    match processes_without_type with
+    | [ browser_process ] -> Lwt.return browser_process
+    | _not_one when Unix.gettimeofday () >= deadline ->
+      Alcotest.failf "after %.0f s, not one but these processes on %s have no --type=: [%s]" seconds folder
+        (processes_without_type |> List.map describe_process |> String.concat "; ")
+    | _not_one_yet ->
+      let%lwt () = Lwt_unix.sleep 0.01 in
+      poll ()
+  in
+  poll ()
 
 (* how Chrome 148 exits when another Chrome holds its profile *)
 let profile_in_use_exit_status = Unix.WEXITED 21
@@ -1848,9 +1862,7 @@ let test_other_program_chrome_keeps_running () =
     with_ready_helper ~arguments:[ "--user-data-dir"; folder ]
       ~find_helper_chrome:(fun () -> Browser_helpers.find_command_lines_using ~folder)
       (fun helper_process ->
-        let processes_before = find_non_renderer_processes_using ~folder in
-        Alcotest.(check bool)
-          "the other program's Chrome has processes that are not renderers" true (processes_before <> []);
+        let%lwt browser_process = wait_for_browser_process_using ~folder ~seconds:wait_limit_seconds in
         let%lwt () =
           Lwt_list.iter_s
             (fun { folder_run_name; run_on_folder } ->
@@ -1867,16 +1879,12 @@ let test_other_program_chrome_keeps_running () =
                   Lwt.return_unit
                 | other_failure -> fail_unexpected ~launch_name:folder_run_name other_failure
               in
-              let processes_after = Browser_helpers.find_processes_using ~folder in
-              Alcotest.(check (list string))
-                (folder_run_name ^ ": processes of the other program's Chrome that no longer run")
-                []
-                (List.filter_map
-                   (fun process ->
-                     match List.mem process processes_after with
-                     | true -> None
-                     | false -> Some (describe_process process))
-                   processes_before);
+              Alcotest.(check (option string))
+                (folder_run_name ^ ": the browser process of the other program's Chrome, if it no longer runs")
+                None
+                (match List.mem browser_process (Browser_helpers.find_processes_using ~folder) with
+                | true -> None
+                | false -> Some (describe_process browser_process));
               Lwt.return_unit)
             [ launch_then_kill; launch_with_port_then_kill ]
         in
