@@ -638,6 +638,16 @@ let flood_line = String.make 99 'x'
 
 let flood_line_count = 2000
 
+(* reads the clock in a loop until [seconds] passed, with no sleep call *)
+let wait_without_sleeping ~seconds =
+  let ends_at = Unix.gettimeofday () +. seconds in
+  let rec check_clock () =
+    match Unix.gettimeofday () >= ends_at with
+    | true -> ()
+    | false -> check_clock ()
+  in
+  check_clock ()
+
 (* runs [scenario] next to a loop that wakes every 10 ms; returns the longest time between two wakes, up to the end *)
 let measure_longest_tick_gap scenario =
   let last_tick = ref (Unix.gettimeofday ()) in
@@ -670,7 +680,7 @@ let test_slow_on_stderr_line_under_flood () =
         match String.equal line flood_line with
         | false -> ()
         | true ->
-          Unix.sleepf 0.0015;
+          wait_without_sleeping ~seconds:0.0015;
           incr flood_lines_taken
       in
       with_go_file ~name:"cdp-test-flood.go" (fun go_file ->
