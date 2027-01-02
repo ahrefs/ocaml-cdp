@@ -19,8 +19,8 @@
 - `cdp-lwt`: `chrome.transport` carries one connection: pass it to
   `Connection.create` or `with_connection` once. Closing that connection,
   with `Connection.close` or at the end of `with_connection`, ends Chrome;
-  `kill` still removes the profile folder. For more than one connection to
-  one Chrome, use `launch_with_port`. Two connections on one
+  `kill` still removes the temporary profile folder. For more than one
+  connection to one Chrome, use `launch_with_port`. Two connections on one
   `chrome.transport` never share Chrome's messages: the transport's `receive`
   fails with `Invalid_argument` while another one runs, and the connection
   whose `receive` failed is closed at once. A write to a Chrome that already
@@ -41,7 +41,7 @@
   Each still ends with `; stderr: ` and Chrome's last lines when it wrote
   any. A `~max_message_size` (see Added) below the size of Chrome's answer, a
   few hundred bytes, fails `launch` with `Transport.Message_too_large`, after
-  it stopped Chrome and removed the profile folder.
+  it stopped Chrome and removed the temporary profile folder.
 - `cdp-lwt`: `Curl_transport.Message_too_large` is now
   `Transport.Message_too_large`, which both transports raise.
   `Curl_transport.Message_too_large` is the same exception, so a match on
@@ -50,7 +50,7 @@
   `Cdp_lwt.Curl_transport.Message_too_large: cap 64 bytes`.
 - `cdp-lwt`: `launch` and `with_launch` fail with `Invalid_argument` when an
   `extra_args` argument starts with `--remote-debugging-` or
-  `-remote-debugging-`, which Chrome takes too, also after spaces or tabs,
+  `-remote-debugging-`, which Chrome takes too, also after whitespace,
   which Chrome drops, before they start anything.
   For example, `~extra_args:[ "--remote-debugging-port=9222" ]`
   fails with
@@ -110,13 +110,29 @@
   with `Session_detached`, not `Target_crashed`. The connection remembers the
   last 4,096 sessions that detached or were forgotten. Code that matched
   -32001 still gets it for an older session. (#55)
+- `cdp-lwt`: `Chrome.Exited_early` has a new field, `exit_status`, how Chrome
+  ended (see Added). A pattern that lists its fields, such as
+  `Exited_early { stderr }`, now gets warning 9; add `exit_status = _`. Code
+  that builds an `Exited_early` must give `exit_status` too.
+- `cdp-lwt`: `launch`, `with_launch`, `launch_with_port` and
+  `with_launch_with_port` fail with `Invalid_argument` before they start
+  anything when an `extra_args` argument's switch is `user-data-dir`, with two
+  dashes or one, also with whitespace around it. Pass the folder as
+  `~user_data_dir` instead (see Added). For example,
+  `~extra_args:[ "--user-data-dir=/tmp/p" ]` fails with
+  `Cdp_lwt.Chrome.launch: extra_args has --user-data-dir=/tmp/p; pass the profile folder as ~user_data_dir`.
+- `cdp-lwt`: an early exit with an exit code prints that code, for example
+  `Cdp_lwt.Chrome.Launch_failed: Chrome exited with code 1 before it was ready`.
+  An exit by a signal, or an `Exited_early` with `exit_status = None`, keeps
+  `Chrome exited before it was ready` (see above). Each still ends with
+  `; stderr: ` and Chrome's last lines when it wrote any.
 
 ## Fixed
 
-- `cdp-lwt`: `Chrome.kill` sometimes left the profile folder behind: Chrome's
-  helper processes outlived the browser for a moment and wrote their cache
-  after the folder was removed. Like chromedp, `kill` now stops Chrome, then
-  kills every process still using its profile (found through `/proc` on
+- `cdp-lwt`: `Chrome.kill` sometimes left the temporary profile folder behind:
+  Chrome's helper processes outlived the browser for a moment and wrote their
+  cache after the folder was removed. Like chromedp, `kill` now stops Chrome,
+  then kills every process still using its profile (found through `/proc` on
   Linux, so no `ps` is needed), then removes the folder. Chromes still running
   at a normal program exit are cleaned up too, and a child the program forks
   never touches its parent's Chrome.
@@ -170,9 +186,9 @@
 - `cdp-lwt`: on OCaml 5, `launch` and `launch_with_port` work in a program
   that already called `Domain.spawn`. Before, `launch` failed with
   `Failure "Unix.fork may not be called after any domain has been spawned"`
-  and left the profile folder behind. A launch whose spawn fails, for
-  example with `E2BIG` for a very long `extra_args`, now removes the profile
-  folder, then fails with the spawn's `Unix.Unix_error`.
+  and left the temporary profile folder behind. A launch whose spawn fails,
+  for example with `E2BIG` for a very long `extra_args`, now removes the
+  temporary profile folder, then fails with the spawn's `Unix.Unix_error`.
 
 ## Added
 
@@ -230,6 +246,29 @@
 - `cdp-lwt`: `Transport.default_max_message_size`, 256 MiB, the default cap
   of both transports. `Curl_transport.default_max_message_size` has the same
   value.
+- `cdp-lwt`: `launch`, `with_launch`, `launch_with_port` and
+  `with_launch_with_port` take `?user_data_dir`, the profile folder instead
+  of a fresh temporary one. The launch makes it when it is missing, with its
+  parents, mode 0o700, and the folder is never removed, also when the launch
+  made it. For example, after `kill`, a new launch with
+  `~user_data_dir:"/tmp/p1"` starts with what Chrome wrote there. A launch
+  fails with `Invalid_argument` before anything starts when the path is
+  empty, ends in whitespace, is not a folder, or is at or inside the folder
+  of a running Chrome of this program. Other failures to make or check the
+  folder raise `Unix.Unix_error`. Use one folder per running Chrome.
+- `cdp-lwt`: `launch`, `with_launch`, `launch_with_port` and
+  `with_launch_with_port` take `?on_stderr_line`, called with each line Chrome
+  writes to stderr, without the line end and cut at 4,096 bytes, until its
+  stderr ends or `kill` returns or is cancelled; later lines are read and
+  dropped. For example, `~on_stderr_line:prerr_endline` copies Chrome's
+  stderr to the program's. An exception from it goes to
+  `Lwt.async_exception_hook`, whose default prints it and exits the program;
+  an exception from the program's own hook is dropped.
+- `cdp-lwt`: `Chrome.Exited_early` carries `exit_status`, how Chrome ended
+  when it died before it was ready, for example `Some (Unix.WEXITED 1)` for
+  an exit with code 1. It is `None` when Chrome still ran 1 s after the end
+  of its pipe (`launch`) or its stderr (`launch_with_port`), or when the
+  program reaped it itself.
 
 ## Changed
 
@@ -282,6 +321,12 @@
   WebSocket. For example, a 32 MiB reply grows the process by 128 MiB at its
   peak, and a 64 MiB reply by 256 MiB. As on the WebSocket, nothing stays
   after the reply.
+- `cdp-lwt`: `kill`, for both kinds of launch and with or without
+  `on_stderr_line`, waits up to 1 s for the end of Chrome's stderr after
+  Chrome exited, for example while a process Chrome started still holds it.
+  A launch that fails, by an early exit or by a timeout, waits up to 1 s more
+  after `kill` before it takes the last lines for its error; that wait takes
+  the full 1 s only when something still holds Chrome's stderr open.
 
 ## Packaging
 
